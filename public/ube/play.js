@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.4.0', page: location.pathname + location.search,
+  app: 'Ube 1.5.0', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -80,7 +80,7 @@ hint();
 // The engine's own status lines are technical; show them only while starting, and never raw 'undefined' noise.
 const status = (m) => { const t = String(m || ''); $('#statusLine').textContent = running || /undefined|worker sent an error/i.test(t) ? '' : t; };
 const audio = new AudioController();
-const host = new EmulatorHost({ canvas, onFrame, onStatus: (m) => { L.log('engine', m); status(m); }, onMode: () => {} });
+const host = new EmulatorHost({ canvas, onFrame, onStatus: (m) => { if (/Unknown upstream worker message: (pause|start)/.test(m)) return; L.log('engine', m); status(m); }, onMode: () => {} });
 audio.setSource((frames) => host.mixAudio(frames));
 audio.setTransportBridge((config) => host.configureAudioWorklet(config));
 
@@ -177,7 +177,7 @@ startBtn.onclick = async () => {
     if (!started) {
       startBtn.textContent = 'Starting…';
       note2('start');
-      if (S.getSettings().renderer === 'auto' && params.get('safe') !== '1') {
+      if (S.getSettings().renderer === 'auto' && params.get('safe') !== '1' && !params.get('video')) {
         const p = lookupGameProfile(game.gameId);
         if (p) L.log('ube', `game profile: ${p.renderer} (${p.why || ''})`);
         if (p) host.applyVideoBackend(p.renderer === 'hardware' ? 'WebGPU-Real' : 'Software Renderer');
@@ -233,7 +233,7 @@ function sampler() {
     lag: r1(i.presentationFrameLag), qage: r1(i.presentationQueueAgeMs),
     snd: audio.muted ? 'off' : (a.activeTransport || '?'), ctx: ctx ? ctx.state.slice(0, 3) : '-', ctxadv: r1(ctxAdv),
     under: d('underrunCount'), over: d('overrunCount'), miss: d('pumpMissCount'), gapmax: r1(a.pumpGapMaxMs), mix: r1(a.mixRoundTripAverageMs),
-    lead: r1((a.scheduleLeadSeconds || 0) * 1000), ringfill: ring.availableFrames ?? ring.fill ?? '', ringunder: ring.underrunEvents ?? '',
+    lead: r1((a.scheduleLeadSeconds || 0) * 1000), buf: ring.fillFrames != null ? Math.round(ring.fillFrames / 48) : '', empty: ring.producerEmptyMixes ?? '', pgap: r1(ring.producerTimerGapMaxMs), src: (i.visualSampleSource || '').slice(0, 6),
     raf: r1(maxRafGap), drift: r1(drift), inp: inputChanges,
   });
   prevAudio = a; maxRafGap = 0; inputChanges = 0;
@@ -261,10 +261,23 @@ function watchdog() {
   }, 30000);
 }
 
-function resume() { L.log('ube', 'run'); host.start(); running = true; sessionStart = performance.now(); status(''); }
+// The engine ignores plain pause/start ("Unknown upstream worker message"), so pause the core itself.
+// It also tells the speed system the stop is on purpose, so it doesn't switch itself off after a long break.
+function corePause(paused) {
+  if (host.mode !== 'dolphin' || !host.adapter?.request) return;
+  host.adapter.request('validationSetCorePaused', { paused })
+    .then((r) => L.log('ube', `core ${paused ? 'paused' : 'resumed'}${r?.coreStateName ? ` (${r.coreStateName})` : ''}${r?.error ? ` ${r.error}` : ''}`))
+    .catch((e) => L.log('ube', `core pause failed: ${e.message}`));
+}
+function resume() {
+  L.log('ube', 'run');
+  corePause(false); host.start(); running = true; sessionStart = performance.now(); status('');
+  if (!audio.muted && audio.context?.state === 'suspended') audio.context.resume().catch(() => {});
+}
 function pause() {
   if (!running) return;
-  L.log('ube', 'pause'); host.pause(); running = false; touch.releaseAll();
+  L.log('ube', 'pause'); host.pause(); corePause(true); running = false; touch.releaseAll();
+  audio.context?.suspend?.().catch(() => {});
   const ms = performance.now() - sessionStart;
   const g = S.getGame(game.id); if (g) S.updateGame(game.id, { playMs: (g.playMs || 0) + ms, lastPlayed: Date.now() });
 }
@@ -326,6 +339,7 @@ async function openMenu() {
       ${document.body.classList.contains('tour') ? `<label class="row"><span class="tx"><b>Zoom to fill</b><small>Fills the height, trims the sides</small></span>${switchHtml('mZoom', document.body.classList.contains('zoom'))}</label>` : ''}
       <label class="row"><span class="tx"><b>Show speed and FPS</b></span>${switchHtml('mHud', S.getSettings().showHud)}</label>
       <button class="row" type="button" id="mControls">${I.controls}<span class="tx"><b>Controls for this game</b><small>${S.hasOwnProfile(game.key) ? 'Custom layout' : 'Using your default layout'}</small></span></button>
+      <button class="row" type="button" id="mRenderer"><span class="tx"><b>Renderer: ${params.get('video') === 'wgpu' || (!params.get('video') && lookupGameProfile(game.gameId)?.renderer === 'hardware') ? 'Graphics chip' : 'Processor'}</b><small>Tap to restart this game on the other one</small></span></button>
       <button class="row" type="button" id="mReport"><span class="tx"><b>Copy debug report</b><small>Everything Claude needs to fix a problem</small></span></button>
       <button class="row" type="button" id="mRestart"><span class="tx"><b>Restart game</b></span></button>
       <a class="row" href="./" id="mQuit">${I.back}<span class="tx"><b>Quit to library</b></span></a>
@@ -340,6 +354,12 @@ async function openMenu() {
   };
   el.querySelector('#mZoom')?.addEventListener('change', (e) => { document.body.classList.toggle('zoom', e.target.checked); S.setSettings({ view: e.target.checked ? 'zoom' : 'fit' }); });
   el.querySelector('#mHud').onchange = (e) => { S.setSettings({ showHud: e.target.checked }); settings.showHud = e.target.checked; $('#hud').hidden = !e.target.checked; };
+  el.querySelector('#mRenderer').onclick = () => {
+    const onGpu = params.get('video') === 'wgpu' || (!params.get('video') && lookupGameProfile(game.gameId)?.renderer === 'hardware');
+    const q = new URLSearchParams(location.search); q.set('video', onGpu ? 'software' : 'wgpu'); q.delete('slot');
+    L.log('ube', `switching renderer to ${onGpu ? 'Processor' : 'Graphics chip'}`); L.maybeSave(true);
+    location.href = `play?${q}`;
+  };
   el.querySelector('#mReport').onclick = () => { copyReport(); };
   el.querySelector('#mControls').onclick = () => { reopening = true; close(); openControls(wasRunning); };
   el.querySelector('#mRestart').onclick = () => { if (confirm('Restart the game? Unsaved progress is lost.')) { close(); location.reload(); } };
