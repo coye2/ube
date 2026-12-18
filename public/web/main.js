@@ -14,6 +14,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 // Ube Lab (web/lab.js) sets test settings in window.ubeOverrides; otherwise they come from the address
 const ubeOverrides = (window.ubeOverrides ||= {});
+const ubeCore = () => (ubeParam('core') === 'shipped' ? 'shipped' : 'next');
 const ubeParam = (k) => (k in ubeOverrides ? String(ubeOverrides[k]) : params.has(k) ? params.get(k) : null);
 const logEl = $('log');
 const ubeLogQueue = [];
@@ -163,8 +164,8 @@ class Instance {
     this.canvas = document.createElement('canvas'); this.canvas.width = 640; this.canvas.height = 480;
     const tag = document.createElement('div'); tag.className = 'tag'; tag.textContent = label;
     view.append(this.canvas, tag); $('views').appendChild(view); this.view = view;
-    // Ube change: ?core=next runs Ube's own rebuilt core (web/next/), for testing it against the shipped one
-    const wurl = new URL(ubeParam('core') === 'next' ? './next/host-worker.js' : './host-worker.js', import.meta.url);
+    // Ube change: Ube's own rebuilt core (web/next/) is the default; ?core=shipped runs gamecube-webgpu's original build
+    const wurl = new URL(ubeCore() === 'next' ? './next/host-worker.js' : './host-worker.js', import.meta.url);
     const budget = emulatorMemoryBudget({
       coarse: matchMedia('(pointer:coarse)').matches,
       userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints,
@@ -232,7 +233,8 @@ class Instance {
     Atomics.store(this.u32, (this.shared + S.JIT_OFF) >> 2, ubeJitOff());
     // Ube change: translator tuning (?tune=hot,batch,slices,max), only on a core that has the tuning words
     if (this.u32[(this.shared + S.TUNE + 28) >> 2] === 0x31454255) {
-      const t = String(ubeParam('tune') || '').split(',').map((x) => Math.max(0, Number(x) || 0));
+      // default: translate at most 8 blocks per time slice, so scene changes do not stall in one long burst
+      const t = String(ubeParam('tune') ?? '24,32,12,8').split(',').map((x) => Math.max(0, Number(x) || 0));
       for (let k = 0; k < 4; k++) this.u32[((this.shared + S.TUNE) >> 2) + k] = t[k] || 0;
     }
     this.meas = null; this.speedAvg = null; this.pending = null;
@@ -734,6 +736,7 @@ const ubeHist = [], ubeSamples = [];
 let ubeJit0 = null, ubeDisc0 = null;   // jit sample: dispatches/s, interpreter calls/s, chain stat 0/s, chain stat 1/s, blocks, modules, fallbacks
 const ubeProf = { worker: null, heap: null, cpu: null, gpu: null };
 function ubeProfile(i) {
+  if (!params.has('lab') && !params.has('prof')) return;   // only while testing: it keeps a thread awake
   if (!i?.ready || ubeProf.heap === i.heap) return;
   ubeProf.worker?.terminate(); ubeProf.heap = i.heap;
   const src = `onmessage = (e) => { const u = new Uint32Array(e.data.buf), c = (e.data.off + ${S.PH_CPU}) >> 2, g = (e.data.off + ${S.PH_GPU}) >> 2;
@@ -750,7 +753,7 @@ const ubeRun = Math.random().toString(36).slice(2, 10);
 let ubeSampleSent = 0;
 function ubeConfig() {
   return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
-    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), core: ubeParam('core') || 'shipped', sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
+    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), core: ubeCore(), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
 }
 window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
@@ -792,7 +795,25 @@ setInterval(() => {
   if (ubeHist.length > 10) ubeHist.shift();
   ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${ubeJitOff()}, oc ${ubeOc()}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
   ubeBusy0 = busy; ubeT0 = now; ubeGap = 0;
+  ubeWatch(i0, sample);
 }, 1000);
+// Ube change: freeze watchdog. If a running game makes no progress for 10 s while the page is on screen, say so
+// and offer a one-tap restart (the profiler showed such freezes never recover by themselves); a report is sent.
+let ubeStuck = 0, ubeRan = false;
+function ubeWatch(i, sample) {
+  if (!i?.ready || sample.state !== 'running' || document.visibilityState !== 'visible' || params.has('lab')) { ubeStuck = 0; return; }
+  if (sample.speed > 1) { ubeRan = true; ubeStuck = 0; $('ubefreeze')?.remove(); return; }
+  if (!ubeRan || ++ubeStuck !== 10) return;
+  window.ubeReport?.('freeze');
+  const box = document.createElement('div');
+  box.id = 'ubefreeze';
+  box.style.cssText = 'position:fixed;z-index:300;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));padding:12px 14px;border-radius:14px;'
+    + 'background:#120d19f0;color:#efeaff;font:14px/1.4 system-ui;box-shadow:0 8px 24px #0009;display:flex;gap:10px;align-items:center';
+  box.innerHTML = '<span style="flex:1">The game stopped responding.</span>'
+    + '<button style="padding:8px 14px;border-radius:999px;border:0;background:#7c6cf0;color:#fff;font:600 14px system-ui">Restart game</button>';
+  box.querySelector('button').onclick = () => { box.remove(); ubeStuck = 0; ubeRan = false; if (current) load(current.file, current.name); };
+  document.body.appendChild(box);
+}
 // Everything useful for a bug report, copied in one tap (phones have no developer console).
 $('diagbtn').addEventListener('click', async () => {
   const g = instances.find((i) => i.gpuInfo), gs = g?.gpu?.stats || {};

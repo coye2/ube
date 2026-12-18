@@ -46,9 +46,9 @@ async function loop(say) {
       try { job = await (await fetch('/__ube/next', { cache: 'no-store' })).json(); } catch { /* offline: try again */ }
       if (!job.id) { say('waiting for the next test… (checks every 15 s)'); await sleep(15000); continue; }
       // the core is chosen when the page starts: for another core, reload with it and carry the test over
-      const want = job.params?.core || 'shipped', have = q.get('core') || 'shipped';
+      const want = job.params?.core === 'shipped' ? 'shipped' : 'next', have = q.get('core') === 'shipped' ? 'shipped' : 'next';
       if (want !== have) {
-        location.replace('/?lab=1&resume=1' + (want !== 'shipped' ? '&core=' + encodeURIComponent(want) : '') + '&job=' + encodeURIComponent(JSON.stringify(job)));
+        location.replace('/?lab=1&resume=1' + (want === 'shipped' ? '&core=shipped' : '') + '&job=' + encodeURIComponent(JSON.stringify(job)));
         return;
       }
     }
