@@ -188,7 +188,8 @@ class Instance {
     else if (m.t === 'memory') {
       this.heap = m.buffer; this.shared = m.shared;
       this.u8 = new Uint8Array(m.buffer); this.u32 = new Uint32Array(m.buffer); this.i32 = new Int32Array(m.buffer); this.f32 = new Float32Array(m.buffer);
-      if (m.audio && instances[0] === this) attachAudio(m.buffer, m.audio);  // sound from the first picture only
+      // Ube change: ?sound=0 leaves the sound unattached, for testing whether sound affects a freeze.
+      if (m.audio && instances[0] === this && params.get('sound') !== '0') attachAudio(m.buffer, m.audio);  // sound from the first picture only
       this.maybeReady();
     } else if (m.t === 'notify') {
       if (m.kind === 'ready') { this.coreReady = true; log(`[${this.label}] [startup] core ready`); this.maybeReady(); }
