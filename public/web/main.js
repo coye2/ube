@@ -723,6 +723,7 @@ const ubeHist = [], ubeSamples = [];
 // of time per phase. CPU: 0 finding code, 1 running translated code, 2 translating, 3 waiting for the graphics thread,
 // 5 slow memory/IO, 6 graphics FIFO hand-over, 7 interpreter, 8 compiling. Graphics: 0 idle, 1 drawing, 2 texture
 // upload, 3 waiting for the page to take commands, 4 waiting for the page to show frames.
+let ubeJit0 = null;   // jit sample: dispatches/s, interpreter calls/s, chain stat 0/s, chain stat 1/s, blocks, modules, fallbacks
 const ubeProf = { worker: null, heap: null, cpu: null, gpu: null };
 function ubeProfile(i) {
   if (!i?.ready || ubeProf.heap === i.heap) return;
@@ -763,7 +764,15 @@ setInterval(() => {
   const i0 = instances[0];
   ubeProfile(i0);
   const u = i0?.ready ? new Uint32Array(i0.heap) : null, sh = i0 ? i0.shared >> 2 : 0;
-  const sample = { cpu: ubeProf.cpu, gpu: ubeProf.gpu,
+  // translator counters per second: dispatches from C++ (block returns), interpreter calls, chain hits/attempts
+  let jit = null;
+  if (u) {
+    const cur = [u[sh + ((S.JIT_CNT + 12) >> 2)], u[sh + ((S.JIT_CNT + 8) >> 2)], u[sh + (S.CHAIN_STATS >> 2)], u[sh + ((S.CHAIN_STATS + 4) >> 2)],
+      u[sh + (S.JIT_BLOCKS >> 2)], u[sh + (S.JIT_MODULES >> 2)], u[sh + (S.JIT_FALLBACK >> 2)]];
+    if (ubeJit0 && ubeJit0.heap === i0.heap) jit = cur.map((v, k) => (k < 4 ? (v - ubeJit0.v[k]) >>> 0 : v)).join(',');
+    ubeJit0 = { heap: i0.heap, v: cur };
+  }
+  const sample = { jit, cpu: ubeProf.cpu, gpu: ubeProf.gpu,
     behind: u ? u[sh + (S.FRAMES_SENT >> 2)] - u[sh + (S.FRAMES_DONE >> 2)] : null, ring: u ? u[sh + (S.CMD_W >> 2)] !== u[sh + (S.CMD_R >> 2)] ? 1 : 0 : null,
     busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
     fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
