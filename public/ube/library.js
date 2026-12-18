@@ -3,8 +3,9 @@ import * as S from './store.js';
 import { I, esc, toast, sheet, coverHtml, switchHtml } from './ui.js';
 import { readGameId } from '../src/game-profiles.js';
 import { profileEditor } from './library-profile.js';
+import { lastReport } from './logger.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -229,11 +230,17 @@ async function renderSettings() {
       <small style="color:var(--muted);display:block;margin-top:8px">Games live in Ube’s private storage on this phone. Add Ube to your Home Screen so iOS keeps them.</small></div></div>
     <h2>About</h2>
     <div class="list">
+      <button class="row" type="button" id="copyReport"><span class="tx"><b>Copy last game’s debug report</b><small>Saved as you play, even if the game froze</small></span></button>
       <div class="row"><img src="icons/mark.png" alt="" style="width:40px;height:40px;border-radius:12px"><span class="tx"><b>Ube ${VERSION}</b><small>Plays games you dumped from your own discs. No games or system files are included.</small></span></div>
       <a class="row" href="https://github.com/coye2/ube" target="_blank" rel="noopener"><span class="tx"><b>Source code</b><small>github.com/coye2/ube</small></span></a>
       <a class="row" href="LICENSE" target="_blank"><span class="tx"><b>Licenses</b><small>Ube and its emulator core are GPLv2+, built on Dolphin and wasm-dolphin. The 7z unpacker is 7-Zip (LGPL).</small></span></a>
     </div>`;
   page.querySelector('#res').onchange = (e) => S.setSettings({ resolution: e.target.value });
+  page.querySelector('#copyReport').onclick = async () => {
+    const r = lastReport();
+    if (!r) return toast('No report yet. Play a game first.');
+    try { await navigator.clipboard.writeText(r); toast('Report copied. Paste it to Claude.'); } catch { toast('Couldn’t copy'); }
+  };
   page.querySelector('#snd').onchange = (e) => S.setSettings({ soundEngine: e.target.value });
   page.querySelector('#lay').onchange = (e) => S.setSettings({ layout: e.target.value });
   page.querySelector('#view').onchange = (e) => S.setSettings({ view: e.target.value });

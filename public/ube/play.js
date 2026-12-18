@@ -7,6 +7,7 @@ import { EmulatorHost } from '../src/core-host.js';
 import { AudioController } from '../src/audio.js';
 import { inputStateFromPressed, readGamepadInput, selectPreferredGamepad } from '../src/input.js';
 import { lookupGameProfile } from '../src/game-profiles.js';
+import { Logger, r1 } from './logger.js';
 
 const $ = (q) => document.querySelector(q);
 const params = new URLSearchParams(location.search);
@@ -16,19 +17,32 @@ const canvas = $('#screen');
 const overlay = $('#startOverlay');
 const startBtn = $('#startBtn');
 const note = $('#startNote');
-// A short launch log, so a failed start can say what actually happened.
-const log = [];
-const note2 = (m) => { log.push(`${new Date().toTimeString().slice(0, 8)} ${String(m).slice(0, 300)}`); if (log.length > 60) log.shift(); };
-addEventListener('error', (e) => note2(`error: ${e.message || e}`));
-addEventListener('unhandledrejection', (e) => note2(`rejected: ${e.reason?.message || e.reason}`));
+// Master logger: everything needed to debug a session, saved as it goes (see logger.js).
+const L = new Logger({
+  app: 'Ube 1.3.0', page: location.pathname + location.search,
+  device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
+  cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
+  webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
+  game: game ? `${game.title} · ${game.gameId || 'no id'} · ${game.ext} · ${Math.round((game.size || 0) / 1048576)} MB` : 'missing',
+  settings: JSON.stringify(settings),
+});
+const log = { push() {} };
+const note2 = (m) => L.log('ube', m);
+addEventListener('error', (e) => L.log('error', `${e.message || e} ${e.filename ? `${e.filename.split('/').pop()}:${e.lineno}` : ''}`));
+addEventListener('unhandledrejection', (e) => L.log('error', `rejected: ${e.reason?.stack || e.reason?.message || e.reason}`));
+addEventListener('resize', () => L.log('screen', `${innerWidth}x${innerHeight}`));
+addEventListener('pagehide', () => { L.log('page', 'hidden (left the page)'); L.maybeSave(true); });
+document.addEventListener('visibilitychange', () => { L.log('page', document.hidden ? 'app in background' : 'app back'); L.maybeSave(true); });
 function showLog(extra) {
   if (extra) note2(extra);
   const ua = navigator.userAgent.match(/OS [\d_]+|Version\/[\d.]+/g)?.join(' ') || '';
-  $('#logText').textContent = [`Ube ${location.search}`, `isolated ${crossOriginIsolated} · ${ua}`, ...log].join('\n');
+  L.maybeSave(true);
+  $('#logText').textContent = L.text();
   $('#logBox').hidden = false;
   $('#safeBtn').hidden = params.get('safe') === '1';
 }
-$('#copyLog').onclick = async () => { try { await navigator.clipboard.writeText($('#logText').textContent); toast('Copied'); } catch { toast('Couldn’t copy'); } };
+const copyReport = async () => { L.maybeSave(true); try { await navigator.clipboard.writeText(L.text()); toast('Report copied. Paste it to Claude.'); } catch { toast('Couldn’t copy'); } };
+$('#copyLog').onclick = copyReport;
 // Safe start: only the settings Ube 1.0 launched with, nothing experimental.
 $('#safeBtn').onclick = () => { location.href = `play?${new URLSearchParams({ g: game.id, present: 'full', speed: '1', safe: '1' })}`; };
 $('#waitBtn').onclick = () => { overlay.hidden = true; resume(); };
@@ -66,14 +80,14 @@ hint();
 // The engine's own status lines are technical; show them only while starting, and never raw 'undefined' noise.
 const status = (m) => { const t = String(m || ''); $('#statusLine').textContent = running || /undefined|worker sent an error/i.test(t) ? '' : t; };
 const audio = new AudioController();
-const host = new EmulatorHost({ canvas, onFrame, onStatus: (m) => { note2(m); status(m); }, onMode: () => {} });
+const host = new EmulatorHost({ canvas, onFrame, onStatus: (m) => { L.log('engine', m); status(m); }, onMode: () => {} });
 audio.setSource((frames) => host.mixAudio(frames));
 audio.setTransportBridge((config) => host.configureAudioWorklet(config));
 
 let hudAt = 0;
 function onFrame(info) {
   lastInfo = info;
-  if (started && !gotFrame && ((info.presentationFps ?? info.fps ?? 0) > 0 || (info.gameSpeed ?? 0) > 0)) { gotFrame = true; note2('first frames'); }
+  if (started && !gotFrame && ((info.presentationFps ?? info.fps ?? 0) > 0 || (info.gameSpeed ?? 0) > 0)) { gotFrame = true; L.log('video', 'first game frames'); }
   const now = performance.now();
   if (!settings.showHud || now - hudAt < 500) return;
   hudAt = now;
@@ -83,7 +97,7 @@ function onFrame(info) {
 }
 
 // Input: touch plus any Bluetooth controller, sent only when it changes.
-let lastSent = '';
+let lastSent = '', lastNames = '', inputChanges = 0, lastRaf = 0, maxRafGap = 0;
 function pumpInput() {
   const t = touch.read();
   let pressed = t.pressed, analog = t.analog;
@@ -102,7 +116,14 @@ function pumpInput() {
   }
   const state = inputStateFromPressed(pressed, analog);
   const key = JSON.stringify(state);
-  if (key !== lastSent) { lastSent = key; host.setInputState(state); }
+  if (key !== lastSent) {
+    lastSent = key; host.setInputState(state); inputChanges += 1;
+    const names = [...pressed].sort().join('+');
+    if (names !== lastNames) { L.log('input', names || 'released'); lastNames = names; }
+  }
+  const now = performance.now();
+  if (lastRaf) maxRafGap = Math.max(maxRafGap, now - lastRaf);
+  lastRaf = now;
   requestAnimationFrame(pumpInput);
 }
 
@@ -158,6 +179,7 @@ startBtn.onclick = async () => {
       note2('start');
       if (S.getSettings().renderer === 'auto' && params.get('safe') !== '1') {
         const p = lookupGameProfile(game.gameId);
+        if (p) L.log('ube', `game profile: ${p.renderer} (${p.why || ''})`);
         if (p) host.applyVideoBackend(p.renderer === 'hardware' ? 'WebGPU-Real' : 'Software Renderer');
       }
       await host.mountFile(file);
@@ -185,6 +207,38 @@ startBtn.onclick = async () => {
   }
 };
 
+// Once a second: video, sound and main-thread health, plus warnings when something stalls.
+let prevAudio = null, prevTick = 0, prevCtxTime = 0, prevFrame = -1, frameAt = 0, flags = {};
+function sampler() {
+  const now = performance.now();
+  const drift = prevTick ? now - prevTick - 1000 : 0; prevTick = now;
+  const i = lastInfo || {};
+  const a = audio.causalTelemetry?.() || {};
+  const d = (k) => (prevAudio ? (a[k] || 0) - (prevAudio[k] || 0) : 0);
+  const ctx = audio.context;
+  const ctxAdv = ctx ? ctx.currentTime - prevCtxTime : 0; prevCtxTime = ctx?.currentTime || 0;
+  if (i.frame !== prevFrame) { prevFrame = i.frame; frameAt = now; }
+  const ring = a.workletRing || {};
+  L.sample({
+    run: running ? 1 : 0, fps: r1(i.presentationFps ?? i.fps), core: r1(i.coreFps), spd: r1(i.gameSpeed),
+    vis: r1(i.visualChangeFps), maxms: r1(i.presentationMaxIntervalMs), long: i.presentationLongFrameCount ?? '', drop: i.presentationLifetimeDropCount ?? '',
+    lag: r1(i.presentationFrameLag), qage: r1(i.presentationQueueAgeMs),
+    snd: audio.muted ? 'off' : (a.activeTransport || '?'), ctx: ctx ? ctx.state.slice(0, 3) : '-', ctxadv: r1(ctxAdv),
+    under: d('underrunCount'), over: d('overrunCount'), miss: d('pumpMissCount'), gapmax: r1(a.pumpGapMaxMs), mix: r1(a.mixRoundTripAverageMs),
+    lead: r1((a.scheduleLeadSeconds || 0) * 1000), ringfill: ring.availableFrames ?? ring.fill ?? '', ringunder: ring.underrunEvents ?? '',
+    raf: r1(maxRafGap), drift: r1(drift), inp: inputChanges,
+  });
+  prevAudio = a; maxRafGap = 0; inputChanges = 0;
+  if (!running || !started) return;
+  const warn = (k, on, msg) => { if (on && !flags[k]) L.log('warn', msg); if (!on && flags[k]) L.log('ok', `${k} recovered`); flags[k] = on; };
+  warn('game', now - frameAt > 2500, 'game frame counter stopped (emulation stalled)');
+  warn('picture', (i.presentationFps ?? 0) === 0 && (i.coreFps ?? 0) > 0, 'picture stopped while the game still runs (video output stalled)');
+  warn('mainthread', drift > 400, `page was blocked for ${Math.round(drift)} ms`);
+  warn('sound', !audio.muted && ctx && ctx.state !== 'running', `sound context is ${ctx?.state}`);
+  if (d('underrunCount') > 3) L.log('sound', `${d('underrunCount')} gaps in the sound this second`);
+}
+setInterval(sampler, 1000);
+
 // If no picture shows up, say so instead of sitting on a black screen.
 function watchdog() {
   setTimeout(() => {
@@ -199,10 +253,10 @@ function watchdog() {
   }, 30000);
 }
 
-function resume() { host.start(); running = true; sessionStart = performance.now(); status(''); }
+function resume() { L.log('ube', 'run'); host.start(); running = true; sessionStart = performance.now(); status(''); }
 function pause() {
   if (!running) return;
-  host.pause(); running = false; touch.releaseAll();
+  L.log('ube', 'pause'); host.pause(); running = false; touch.releaseAll();
   const ms = performance.now() - sessionStart;
   const g = S.getGame(game.id); if (g) S.updateGame(game.id, { playMs: (g.playMs || 0) + ms, lastPlayed: Date.now() });
 }
@@ -264,6 +318,7 @@ async function openMenu() {
       ${document.body.classList.contains('tour') ? `<label class="row"><span class="tx"><b>Zoom to fill</b><small>Fills the height, trims the sides</small></span>${switchHtml('mZoom', document.body.classList.contains('zoom'))}</label>` : ''}
       <label class="row"><span class="tx"><b>Show speed and FPS</b></span>${switchHtml('mHud', S.getSettings().showHud)}</label>
       <button class="row" type="button" id="mControls">${I.controls}<span class="tx"><b>Controls for this game</b><small>${S.hasOwnProfile(game.key) ? 'Custom layout' : 'Using your default layout'}</small></span></button>
+      <button class="row" type="button" id="mReport"><span class="tx"><b>Copy debug report</b><small>Everything Claude needs to fix a problem</small></span></button>
       <button class="row" type="button" id="mRestart"><span class="tx"><b>Restart game</b></span></button>
       <a class="row" href="./" id="mQuit">${I.back}<span class="tx"><b>Quit to library</b></span></a>
     </div>`, { onClose: () => { if (wasRunning && overlay.hidden && !reopening) resume(); reopening = false; } });
@@ -277,6 +332,7 @@ async function openMenu() {
   };
   el.querySelector('#mZoom')?.addEventListener('change', (e) => { document.body.classList.toggle('zoom', e.target.checked); S.setSettings({ view: e.target.checked ? 'zoom' : 'fit' }); });
   el.querySelector('#mHud').onchange = (e) => { S.setSettings({ showHud: e.target.checked }); settings.showHud = e.target.checked; $('#hud').hidden = !e.target.checked; };
+  el.querySelector('#mReport').onclick = () => { copyReport(); };
   el.querySelector('#mControls').onclick = () => { reopening = true; close(); openControls(wasRunning); };
   el.querySelector('#mRestart').onclick = () => { if (confirm('Restart the game? Unsaved progress is lost.')) { close(); location.reload(); } };
 }

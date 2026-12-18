@@ -214,3 +214,6 @@ body.tour .key.small { padding: 0 12px; }
 .launch-log summary { cursor: pointer; text-align: center; padding: 6px; }
 .launch-log pre { max-height: 32vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; background: rgba(0,0,0,.35); border-radius: 12px; padding: 10px; margin: 6px 0; }
 .start-overlay button[hidden] { display: none; }
+/* Full-screen layout reaches the very bottom edge (no lighter strip under the keys). */
+html:has(body.play), body.play { background: #05030a; }
+body.tour .play-root { height: auto; bottom: 0; background: #05030a; }
