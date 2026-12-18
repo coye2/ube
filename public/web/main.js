@@ -718,7 +718,23 @@ function ubeGameIni() {
 // used, the longest gap between animation frames (a stall on the main thread), and the core's speed then.
 let ubeLoad = 'measuring', ubeBusy0 = 0, ubeT0 = performance.now(), ubeGap = 0, ubeLastRaf = 0;
 const ubeHist = [], ubeSamples = [];
-let ubeGpuSum0 = 0, ubeGpuN0 = 0;
+// Ube change: a profiler. The core marks what its CPU thread and its graphics thread are doing in two shared words
+// (PH_CPU, PH_GPU); a small worker reads them about 2000 times a second, and each second's sample keeps the share
+// of time per phase. CPU: 0 finding code, 1 running translated code, 2 translating, 3 waiting for the graphics thread,
+// 5 slow memory/IO, 6 graphics FIFO hand-over, 7 interpreter, 8 compiling. Graphics: 0 idle, 1 drawing, 2 texture
+// upload, 3 waiting for the page to take commands, 4 waiting for the page to show frames.
+const ubeProf = { worker: null, heap: null, cpu: null, gpu: null };
+function ubeProfile(i) {
+  if (!i?.ready || ubeProf.heap === i.heap) return;
+  ubeProf.worker?.terminate(); ubeProf.heap = i.heap;
+  const src = `onmessage = (e) => { const u = new Uint32Array(e.data.buf), c = (e.data.off + ${S.PH_CPU}) >> 2, g = (e.data.off + ${S.PH_GPU}) >> 2;
+    const z = new Int32Array(new SharedArrayBuffer(4)); let hc = new Array(10).fill(0), hg = new Array(6).fill(0), n = 0, t = performance.now();
+    for (;;) { Atomics.wait(z, 0, 0, 0.5); hc[Math.min(9, u[c])]++; hg[Math.min(5, u[g])]++; n++;
+      const now = performance.now(); if (now - t >= 1000) { postMessage({ hc: hc.map((x) => Math.round(100 * x / n)), hg: hg.map((x) => Math.round(100 * x / n)) }); hc.fill(0); hg.fill(0); n = 0; t = now; } } };`;
+  ubeProf.worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  ubeProf.worker.onmessage = (e) => { ubeProf.cpu = e.data.hc.join(','); ubeProf.gpu = e.data.hg.join(','); };
+  ubeProf.worker.postMessage({ buf: i.heap, off: i.shared });
+}
 // Ube change: reports go to this site's own Worker (/__ube/report, stored in the owner's Cloudflare D1), every 30 s
 // while a game runs and when Ube Lab asks; nothing goes anywhere else. ?noreport turns it off.
 const ubeRun = Math.random().toString(36).slice(2, 10);
@@ -745,9 +761,11 @@ addEventListener('pagehide', () => { if (current) window.ubeReport('leave'); });
 setInterval(() => {
   const g = instances.find((i) => i.gpu), now = performance.now(), busy = g?.gpu?.stats?.busyMs || 0;
   const i0 = instances[0];
-  const gst = g?.gpu?.stats || {}, gpuMs = gst.gpuMsN > (ubeGpuN0 || 0) ? Math.round((gst.gpuMsSum - ubeGpuSum0) / (gst.gpuMsN - ubeGpuN0)) : null;
-  ubeGpuSum0 = gst.gpuMsSum || 0; ubeGpuN0 = gst.gpuMsN || 0;
-  const sample = { gpuMs,  busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
+  ubeProfile(i0);
+  const u = i0?.ready ? new Uint32Array(i0.heap) : null, sh = i0 ? i0.shared >> 2 : 0;
+  const sample = { cpu: ubeProf.cpu, gpu: ubeProf.gpu,
+    behind: u ? u[sh + (S.FRAMES_SENT >> 2)] - u[sh + (S.FRAMES_DONE >> 2)] : null, ring: u ? u[sh + (S.CMD_W >> 2)] !== u[sh + (S.CMD_R >> 2)] ? 1 : 0 : null,
+    busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
     fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
   ubeSamples.push(sample); if (ubeSamples.length > 600) ubeSamples.shift();
   ubeHist.push(`${sample.busy}%/${sample.gap}ms/${sample.speed}%`);
