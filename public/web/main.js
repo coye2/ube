@@ -701,7 +701,7 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 // work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
 function ubeGameIni() {
   const lines = [];
-  const oc = params.has('oc') ? Number(params.get('oc')) : 0;
+  const oc = params.has('oc') ? Number(params.get('oc')) : (isIOS() ? 70 : 0);   // iPhone/iPad default: 70%
   if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
   return lines.length ? lines.join('\n') + '\n' : '';
 }
@@ -715,7 +715,7 @@ setInterval(() => {
   const i0 = instances[0];
   ubeHist.push(`${Math.round(100 * (busy - ubeBusy0) / (now - ubeT0))}%/${Math.round(ubeGap)}ms/${Math.round((i0?.speed || 0) * 100)}%`);
   if (ubeHist.length > 10) ubeHist.shift();
-  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${params.has('jitoff') ? params.get('jitoff') : defaultJitOff()}, oc ${params.get("oc") || 100}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
+  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${params.has('jitoff') ? params.get('jitoff') : defaultJitOff()}, oc ${params.get("oc") || (isIOS() ? 70 : 100)}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
   ubeBusy0 = busy; ubeT0 = now; ubeGap = 0;
 }, 1000);
 // Everything useful for a bug report, copied in one tap (phones have no developer console).
