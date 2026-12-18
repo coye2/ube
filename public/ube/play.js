@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.5.0', page: location.pathname + location.search,
+  app: 'Ube 1.5.1', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -128,6 +128,11 @@ function pumpInput() {
 }
 
 let file = null, gotFrame = false, audioReady = null;
+// The engine's Graphics chip renderer is unfinished: on iPhone it ran Mario Kart at 11-35 fps and then stopped the
+// picture, while the Processor renderer held 60. So game profiles that ask for it only apply off iPhone.
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const profileRenderer = () => (isIOS ? null : lookupGameProfile(game.gameId)?.renderer);
+const onGraphicsChip = () => params.get('video') === 'wgpu' || (!params.get('video') && S.getSettings().renderer === 'wgpu') || (!params.get('video') && S.getSettings().renderer === 'auto' && profileRenderer() === 'hardware');
 
 /* ---------- Sound ---------- */
 // Runs inside the tap: iOS only lets a page make sound if it asks during a tap. 'playback' also keeps the
@@ -179,7 +184,8 @@ startBtn.onclick = async () => {
       note2('start');
       if (S.getSettings().renderer === 'auto' && params.get('safe') !== '1' && !params.get('video')) {
         const p = lookupGameProfile(game.gameId);
-        if (p) L.log('ube', `game profile: ${p.renderer} (${p.why || ''})`);
+        if (p) L.log('ube', `game profile: ${p.renderer} (${p.why || ''})${isIOS && p.renderer === 'hardware' ? ' — skipped on iPhone, using Processor' : ''}`);
+        if (p && isIOS) p.renderer = 'software';
         if (p) host.applyVideoBackend(p.renderer === 'hardware' ? 'WebGPU-Real' : 'Software Renderer');
       }
       const t = performance.now();
@@ -240,7 +246,9 @@ function sampler() {
   if (!running || !started) return;
   const warn = (k, on, msg) => { if (on && !flags[k]) L.log('warn', msg); if (!on && flags[k]) L.log('ok', `${k} recovered`); flags[k] = on; };
   warn('game', now - frameAt > 2500, 'game frame counter stopped (emulation stalled)');
-  warn('picture', (i.presentationFps ?? 0) === 0 && (i.coreFps ?? 0) > 0, 'picture stopped while the game still runs (video output stalled)');
+  const stalled = (i.presentationFps ?? 0) === 0 && (i.coreFps ?? 0) > 0;
+  if (stalled && !flags.picture) status(onGraphicsChip() ? 'The picture stopped. Pause → Renderer to switch to Processor.' : 'The picture stopped. Pause → Restart if it doesn’t come back.');
+  warn('picture', stalled, `picture stopped while the game still runs (video output stalled, ${onGraphicsChip() ? 'Graphics chip' : 'Processor'})`);
   warn('mainthread', drift > 400, `page was blocked for ${Math.round(drift)} ms`);
   warn('sound', !audio.muted && ctx && ctx.state !== 'running', `sound context is ${ctx?.state}`);
   if (d('underrunCount') > 3) L.log('sound', `${d('underrunCount')} gaps in the sound this second`);
@@ -339,7 +347,7 @@ async function openMenu() {
       ${document.body.classList.contains('tour') ? `<label class="row"><span class="tx"><b>Zoom to fill</b><small>Fills the height, trims the sides</small></span>${switchHtml('mZoom', document.body.classList.contains('zoom'))}</label>` : ''}
       <label class="row"><span class="tx"><b>Show speed and FPS</b></span>${switchHtml('mHud', S.getSettings().showHud)}</label>
       <button class="row" type="button" id="mControls">${I.controls}<span class="tx"><b>Controls for this game</b><small>${S.hasOwnProfile(game.key) ? 'Custom layout' : 'Using your default layout'}</small></span></button>
-      <button class="row" type="button" id="mRenderer"><span class="tx"><b>Renderer: ${params.get('video') === 'wgpu' || (!params.get('video') && lookupGameProfile(game.gameId)?.renderer === 'hardware') ? 'Graphics chip' : 'Processor'}</b><small>Tap to restart this game on the other one</small></span></button>
+      <button class="row" type="button" id="mRenderer"><span class="tx"><b>Renderer: ${onGraphicsChip() ? 'Graphics chip (experimental)' : 'Processor'}</b><small>Tap to restart this game on the other one</small></span></button>
       <button class="row" type="button" id="mReport"><span class="tx"><b>Copy debug report</b><small>Everything Claude needs to fix a problem</small></span></button>
       <button class="row" type="button" id="mRestart"><span class="tx"><b>Restart game</b></span></button>
       <a class="row" href="./" id="mQuit">${I.back}<span class="tx"><b>Quit to library</b></span></a>
@@ -355,7 +363,7 @@ async function openMenu() {
   el.querySelector('#mZoom')?.addEventListener('change', (e) => { document.body.classList.toggle('zoom', e.target.checked); S.setSettings({ view: e.target.checked ? 'zoom' : 'fit' }); });
   el.querySelector('#mHud').onchange = (e) => { S.setSettings({ showHud: e.target.checked }); settings.showHud = e.target.checked; $('#hud').hidden = !e.target.checked; };
   el.querySelector('#mRenderer').onclick = () => {
-    const onGpu = params.get('video') === 'wgpu' || (!params.get('video') && lookupGameProfile(game.gameId)?.renderer === 'hardware');
+    const onGpu = onGraphicsChip();
     const q = new URLSearchParams(location.search); q.set('video', onGpu ? 'software' : 'wgpu'); q.delete('slot');
     L.log('ube', `switching renderer to ${onGpu ? 'Processor' : 'Graphics chip'}`); L.maybeSave(true);
     location.href = `play?${q}`;
