@@ -19,9 +19,10 @@ export const isAccepted = (name) => DISC_EXTS.includes(extOf(name)) || ARCHIVE_E
 export const DEFAULT_SETTINGS = Object.freeze({
   resolution: 'full',     // full | 0.75 | half  (the core's "present" scale)
   renderer: 'auto',       // auto (per-game profile) | software | wgpu
+  layout: 'tour',         // tour: game fills the screen, see-through controls on top | split: game above, pad below
+  view: 'fit',            // tour view: fit (whole picture) | zoom (fills the height, crops the sides)
   picture: '1',           // the core's fastsw: 0 sharp (slowest) | 1 balanced | 3 fast
   cpuClock: '1',          // the core's oc: emulated CPU clock (lower is faster on slow phones)
-  soundBuffer: '0.25',    // seconds of sound queued ahead (the core's audiolead)
   speed: '1',             // 1 | unlimited
   showHud: true,
   controlsOpacity: 1,

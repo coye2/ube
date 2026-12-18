@@ -176,3 +176,36 @@ a.row .tx small { color: var(--muted); }
 /* The keys sit right above the home bar instead of leaving a dead strip under them. */
 .controls { padding-bottom: max(8px, calc(var(--safe-b) - 14px)); }
 .play-root { height: 100dvh; bottom: auto; }
+
+/* Tour layout: the game fills the whole screen and see-through controls float on top of it. */
+body.tour .play-root { padding-top: 0; }
+body.tour .screen-wrap { position: absolute; inset: 0; width: auto; height: auto; max-height: none; aspect-ratio: auto; }
+body.tour .screen-wrap canvas { object-fit: contain; }
+body.tour.zoom .screen-wrap canvas { object-fit: cover; }
+body.tour .hud { top: calc(8px + var(--safe-t)); left: calc(10px + var(--safe-l)); }
+body.tour .screen-btns { top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); z-index: 3; }
+body.tour .status-line { bottom: auto; top: calc(56px + var(--safe-t)); }
+body.tour .controls { position: absolute; inset: 0; z-index: 2; background: none;
+  padding: calc(60px + var(--safe-t)) calc(12px + var(--safe-r)) calc(14px + var(--safe-b)) calc(12px + var(--safe-l)); }
+body.tour .shoulders { gap: 12px; }
+body.tour .key { background: rgba(18, 13, 25, .32); border-color: rgba(255, 255, 255, .28); color: rgba(255, 255, 255, .9);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .6); backdrop-filter: none; }
+body.tour .key.on { background: rgba(200, 166, 255, .45); border-color: var(--primary); }
+body.tour .shoulders .key { height: 42px; max-width: 110px; }
+body.tour .shoulders .key[data-btn="Z"] { max-width: 80px; }
+body.tour .key.round { width: 62px; height: 62px; }
+body.tour .key[data-btn="A"] { width: 72px; height: 72px; font-size: 22px; }
+body.tour .pad { background: none; border: none; border-radius: 0; min-height: 0; }
+body.tour .pad .hint { color: rgba(255, 255, 255, .75); text-shadow: 0 1px 3px rgba(0, 0, 0, .8); transition: opacity .4s; }
+body.tour .pad .hint b { color: #fff; }
+body.tour .pad.used .hint { opacity: 0; }
+body.tour .ring { background: rgba(255, 255, 255, .06); }
+@media (orientation: landscape) and (max-height: 520px) {
+  body.tour .play-root { flex-direction: column; }
+  body.tour .screen-wrap { height: auto; width: auto; }
+  body.tour .controls { padding-top: calc(10px + var(--safe-t)); padding-left: calc(70px + var(--safe-l)); padding-right: calc(70px + var(--safe-r)); }
+}
+body.tour .keys { gap: 8px; }
+body.tour .key.round { width: 56px; height: 56px; }
+body.tour .key[data-btn="A"] { width: 66px; height: 66px; }
+body.tour .key.small { padding: 0 12px; }

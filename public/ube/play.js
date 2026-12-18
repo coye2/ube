@@ -20,6 +20,9 @@ let running = false, started = false, lastInfo = null, sessionStart = 0, reopeni
 
 $('#menuBtn').innerHTML = I.pause;
 $('#hud').hidden = !settings.showHud;
+if ((settings.layout || 'tour') === 'tour') document.body.classList.add('tour');
+if (settings.view === 'zoom') document.body.classList.add('zoom');
+$('#pad').addEventListener('pointerdown', () => setTimeout(() => $('#pad').classList.add('used'), 2500), { once: true });
 document.documentElement.style.setProperty('--controls-opacity', settings.controlsOpacity);
 
 if (!game) {
