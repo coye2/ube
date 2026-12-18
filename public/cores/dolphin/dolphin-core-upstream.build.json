@@ -1,54 +1,72 @@
 {
   "schemaVersion": 1,
-  "createdAt": "2026-12-15T14:49:00.136Z",
-  "coreId": "sha256:4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c",
+  "createdAt": "2026-11-09T16:15:10.179Z",
+  "coreId": "sha256:35400b411249a6369c5653df9ceff54a2879eea0921a633eabfe26d1620ec9e6",
   "repository": {
-    "commit": "5e6f17c7f1334ff74852fa93f97130cbb51646f0",
-    "status": "M cores/dolphin/dolphin-core-upstream.wasm",
+    "commit": "b2c3917fb00e1b356b872e36fd3946bc9873d059",
+    "status": "",
     "cleanTree": true
   },
   "source": {
     "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
-    "patchSeriesSha256": "a71f241906bd80887a5e840adb67b232a9408f8104c8af910e8a0d129287dc7a",
-    "vendorResultTree": "736ac8a575aa48d30dfba25ac34be95cbe9b4d7e",
-    "sourceLockSha256": "b4c966843554fee2100286e11a93c618773caa5daf744364b96503b27cce5f1c",
-    "vendorSnapshotSha256": "4af2daef332bb70e88a3f2d961e450da057016084df3e8e1b24b73a159d582c1",
-    "localInputsSha256": "1b018c2900a2a224a1fab31c55e31fbc26cf023c53336d0001978e70c8cdf17c",
+    "patchSeriesSha256": "5ff006d20b87f2ec0dfd45c69a19ce29a2871c3c91f0a9b5d65125a98a0d04a5",
+    "vendorResultTree": "25c83d0a06af0c4bcc881edf4f84bd80d6170c37",
+    "sourceLockSha256": "ffe992d7b8afebce1fad527490b45092011c176533db8f78aa61822dd8f59217",
+    "vendorSnapshotSha256": "cdd718753a245d56db6742a308241b53a2e3595d7786f9cc6c8228b1edcc4718",
+    "localInputsSha256": "0a80d93a96863eadba31ea9a88b23a41460ebc14a9a93b1d16d469c06ff39e36",
     "localInputs": [
       {
         "path": "core/upstream/dolphin_web_core.cpp",
-        "size": 46573,
-        "sha256": "e53b95674b054b1d93d106f5039f72c0ee25f14d71cad77bb4d27e2a71d18f68",
+        "size": 80536,
+        "sha256": "c9fe8f882df26ec00a32ad8bac90940a27ee79754a37931c310ec2dc0fb435d5",
+        "hashMode": "lf-normalized"
+      },
+      {
+        "path": "core/upstream/dolphin_web_direct_pad.h",
+        "size": 9259,
+        "sha256": "15549f181e014024ddd03599f7608c9204e0257c74e9857f4c6cada51d75524c",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_discio.cpp",
-        "size": 46978,
-        "sha256": "c7d4eea5c2dd7951a7b0b500ba226e92ebe5cadeca5f490b7059355823fc542b",
+        "size": 86522,
+        "sha256": "3840d0126a482a3a09bdc877639512d897f5ccded5345c9afcf488cb2577e275",
+        "hashMode": "lf-normalized"
+      },
+      {
+        "path": "core/upstream/dolphin_web_fma.h",
+        "size": 6585,
+        "sha256": "6b3c457fb03e3f33170c176ddbe2f6e6f1456df54e46935aad61d489a6a47812",
+        "hashMode": "lf-normalized"
+      },
+      {
+        "path": "core/upstream/dolphin_web_pad_latch.h",
+        "size": 1003,
+        "sha256": "a231429af9b4964802daed8d63900cc668f6ea231438017a675b6069e9a61d45",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_raster_profile.h",
-        "size": 34085,
+        "size": 33186,
         "sha256": "cbd5bd078934d2a22b7220543e15f5d2185682c92953a7dc63e2e8663b932162",
         "hashMode": "lf-normalized"
       },
       {
         "path": "core/upstream/dolphin_web_xfb_fastpaths.h",
-        "size": 3028,
+        "size": 2948,
         "sha256": "a0262feec1d2044dc576b6f67240a8a99b36a4ba27cf37013cc99d855f3c755e",
         "hashMode": "lf-normalized"
       },
       {
         "path": "tools/jit-cache-prejs.js",
-        "size": 5317,
+        "size": 5209,
         "sha256": "387202bfdf5608f36d7e25a24c44a0089e458b5c1174aa4b31da0a5acb00499f",
         "hashMode": "lf-normalized"
       }
     ]
   },
   "toolchain": {
-    "lockSha256": "064e9f17a92b9c1667d77cb42054a3cdb5702fba68085b3944853de20dd3c7ba",
+    "lockSha256": "21d10251cdc9f417d1d3fe819b12eb9efde3133d6bfe1d7edacc2f4fce395962",
     "emscriptenVersion": "5.0.7",
     "emscriptenCompilerCommit": "263db4cffa6f9fc2ec514a70abac81362ea41849",
     "emsdkCommit": "bafd64c26bdaf10bd829163d1575b50b759a72d8",
@@ -60,155 +78,60 @@
     "nagaDependencyVersion": "26.0.0",
     "cargoLockSha256": "1f9dbc6ae36abff7af42626c17fb899275bcd7e134d36ec24a78ef79c8c4ce78",
     "observed": {
-      "schemaVersion": 1,
-      "platform": "win32-x64",
-      "runner": {
-        "path": "C:\\Program Files\\nodejs\\node.exe",
-        "sha256": "2ffe3acc0458fdde999f50d11809bbe7c9b7ef204dcf17094e325d26ace101d8",
-        "version": "v24.12.0"
+      "platform": "linux-x64",
+      "emsdkCommit": "bafd64c26bdaf10bd829163d1575b50b759a72d8",
+      "emscriptenVersion": "5.0.7",
+      "emccVersion": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 5.0.7 (263db4cffa6f9fc2ec514a70abac81362ea41849)",
+      "emscriptenTreeSha256": "ed41ee8626124ebd6339088a058cd6f4e6736265597b16fc49633e0217f56dd5",
+      "emscriptenTreeFiles": 6043,
+      "clangVersion": "clang version 23.0.0git (https:/github.com/llvm/llvm-project 7b58716d96c3ae4c0c4e6f72e29b16137bb6224b)",
+      "cmakeVersion": "cmake version 4.3.2",
+      "ninjaVersion": "1.13.0.git.kitware.jobserver-pipe-1",
+      "rustcVersion": "rustc 1.97.0-nightly (7c3c88f42 2026-05-14)",
+      "rustcCommit": "7c3c88f42ad444f4688b865591d84660be4ece2f",
+      "rustSrcPresent": true,
+      "hashes": {
+        "clangSha256": "1b251c7453ba8f7c7d751151f98ca35637493d9092209d8b4ebcf296728b9a00",
+        "wasmLdSha256": "c041439a76fd714e5343eb10d962ed90f2028244cb954076ad3a2560f8f7459b",
+        "wasmOptSha256": "879bd5d240e97b0d3d4cfeac430f0a0f096f0490c3c3236cd3a5e1d8c62d88bd",
+        "rustcSha256": "e3eb90defdeb5c84d4431f5697925d13274d2b22a8acaa4363e7c952061115d6",
+        "cargoSha256": "4915338d52569f9f4c8af911c50af943a87e99256ccaa6f5977fbb97551abbf5",
+        "cmakeSha256": "2cb2b2ed8a79eb5612bd611d010c882bf467feb51ad69dac288a245519080408",
+        "ninjaSha256": "696f9628a79d9ce50314cf9556d7cd1a1d1ec52b8fd52828f6f9db1719565b67"
       },
-      "tools": {
-        "node": {
-          "path": "C:\\Program Files\\nodejs\\node.exe",
-          "sha256": "2ffe3acc0458fdde999f50d11809bbe7c9b7ef204dcf17094e325d26ace101d8",
-          "version": "v24.12.0"
-        },
-        "emcc": {
-          "path": "C:\\Users\\douglaswhittingham\\emsdk\\upstream\\emscripten\\emcc.bat",
-          "sha256": "96d44a6651660dff43fc04e55236577a10b7aa3a1410dd317d9edc2e99f10d12",
-          "version": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 5.0.7 (263db4cffa6f9fc2ec514a70abac81362ea41849)\r\nCopyright (C) 2026 the Emscripten authors (see AUTHORS.txt)\r\nThis is free and open source software under the MIT license.\r\nThere is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
-        },
-        "emcmake": {
-          "path": "C:\\Users\\douglaswhittingham\\emsdk\\upstream\\emscripten\\emcmake.bat",
-          "sha256": "bcf53c641417b7d386ad96780b6e3200239a92eaeb9756120caf3d072b56dc76"
-        },
-        "cmake": {
-          "path": "C:\\Program Files\\CMake\\bin\\cmake.exe",
-          "sha256": "9eb660bd159bb79ae45110b4af67392bb510c9be3e91e01f3ba3c8254436fe3c",
-          "version": "cmake version 4.3.2\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake)."
-        },
-        "ninja": {
-          "path": "C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\ninja.exe",
-          "sha256": "cb4590bad18f01607e819908d536fba71afbe36eb0f1d5a13c60d88d635ca959",
-          "version": "1.13.0.git.kitware.jobserver-pipe-1"
-        },
-        "rustc": {
-          "path": "C:\\Users\\douglaswhittingham\\.rustup\\toolchains\\nightly-x86_64-pc-windows-msvc\\bin\\rustc.exe",
-          "sha256": "35fae85c1e5eae99dc2644a545b150d4fb955bd8538d6645ec4fd38c14094bd4",
-          "version": "rustc 1.97.0-nightly (7c3c88f42 2026-05-14)\nbinary: rustc\ncommit-hash: 7c3c88f42ad444f4688b865591d84660be4ece2f\ncommit-date: 2026-05-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.97.0-nightly\nLLVM version: 22.1.4"
-        },
-        "cargo": {
-          "path": "C:\\Users\\douglaswhittingham\\.rustup\\toolchains\\nightly-x86_64-pc-windows-msvc\\bin\\cargo.exe",
-          "sha256": "f81d732063358c4f517b9ab7b24807b8a6eac884c05220a7b184d726fac8bce1",
-          "version": "cargo 1.97.0-nightly (a343accce 2026-05-08)\nrelease: 1.97.0-nightly\ncommit-hash: a343accce8526b128adc517d33348573d22920a3\ncommit-date: 2026-05-08\nhost: x86_64-pc-windows-msvc\nlibgit2: 1.9.2 (sys:0.20.4 vendored)\nlibcurl: 8.20.0-DEV (sys:0.4.88+curl-8.20.0 vendored ssl:Schannel)\nos: Windows 10.0.26300 (Windows 11 Professional) [64-bit]"
-        },
-        "rustup": {
-          "path": "C:\\Users\\douglaswhittingham\\.cargo\\bin\\rustup.exe",
-          "sha256": "00f139da614dced87d3c3d4121c43eebdac3c1bf8a5ee86b9d80dfd71c8d70fd"
-        },
-        "clangxx": {
-          "path": "C:\\Users\\douglaswhittingham\\emsdk\\upstream\\bin\\clang++.exe",
-          "sha256": "8a2869747ed3cfa923dfce988ef032d56ce1a7b8098bec8cb0649c44222a4d3f"
-        },
-        "python": {
-          "path": "C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
-          "sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
-          "version": "Python 3.12.10"
-        }
-      },
-      "emsdk": {
-        "path": "C:\\Users\\douglaswhittingham\\emsdk",
-        "commit": "bafd64c26bdaf10bd829163d1575b50b759a72d8"
-      }
+      "toolchainDir": "/opt/wasm-toolchain"
     }
   },
   "configure": {
-    "buildDir": "G:\\wasm-dolphin\\build\\dolphin-wasm",
-    "outputDir": "G:\\wasm-dolphin\\cores\\dolphin",
-    "nagaLibrarySha256": "f3b436b94904bdcfcb78f32b6b0627ece116931930a62a4a403d06b39f8b2b34",
-    "nagaArtifact": {
-      "path": "G:\\wasm-dolphin\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
-      "packageId": "path+file:///G:/wasm-dolphin/tools/naga-spirv-wgsl#0.1.0",
-      "targetName": "naga_spirv_wgsl",
-      "fresh": true
-    },
-    "toolchainObserved": {
-      "schemaVersion": 1,
-      "platform": "win32-x64",
-      "runner": {
-        "path": "C:\\Program Files\\nodejs\\node.exe",
-        "sha256": "2ffe3acc0458fdde999f50d11809bbe7c9b7ef204dcf17094e325d26ace101d8",
-        "version": "v24.12.0"
-      },
-      "tools": {
-        "node": {
-          "path": "C:\\Program Files\\nodejs\\node.exe",
-          "sha256": "2ffe3acc0458fdde999f50d11809bbe7c9b7ef204dcf17094e325d26ace101d8",
-          "version": "v24.12.0"
-        },
-        "emcc": {
-          "path": "C:\\Users\\douglaswhittingham\\emsdk\\upstream\\emscripten\\emcc.bat",
-          "sha256": "96d44a6651660dff43fc04e55236577a10b7aa3a1410dd317d9edc2e99f10d12",
-          "version": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 5.0.7 (263db4cffa6f9fc2ec514a70abac81362ea41849)\r\nCopyright (C) 2026 the Emscripten authors (see AUTHORS.txt)\r\nThis is free and open source software under the MIT license.\r\nThere is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
-        },
-        "emcmake": {
-          "path": "C:\\Users\\douglaswhittingham\\emsdk\\upstream\\emscripten\\emcmake.bat",
-          "sha256": "bcf53c641417b7d386ad96780b6e3200239a92eaeb9756120caf3d072b56dc76"
-        },
-        "cmake": {
-          "path": "C:\\Program Files\\CMake\\bin\\cmake.exe",
-          "sha256": "9eb660bd159bb79ae45110b4af67392bb510c9be3e91e01f3ba3c8254436fe3c",
-          "version": "cmake version 4.3.2\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake)."
-        },
-        "ninja": {
-          "path": "C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\ninja.exe",
-          "sha256": "cb4590bad18f01607e819908d536fba71afbe36eb0f1d5a13c60d88d635ca959",
-          "version": "1.13.0.git.kitware.jobserver-pipe-1"
-        },
-        "rustc": {
-          "path": "C:\\Users\\douglaswhittingham\\.rustup\\toolchains\\nightly-x86_64-pc-windows-msvc\\bin\\rustc.exe",
-          "sha256": "35fae85c1e5eae99dc2644a545b150d4fb955bd8538d6645ec4fd38c14094bd4",
-          "version": "rustc 1.97.0-nightly (7c3c88f42 2026-05-14)\nbinary: rustc\ncommit-hash: 7c3c88f42ad444f4688b865591d84660be4ece2f\ncommit-date: 2026-05-14\nhost: x86_64-pc-windows-msvc\nrelease: 1.97.0-nightly\nLLVM version: 22.1.4"
-        },
-        "cargo": {
-          "path": "C:\\Users\\douglaswhittingham\\.rustup\\toolchains\\nightly-x86_64-pc-windows-msvc\\bin\\cargo.exe",
-          "sha256": "f81d732063358c4f517b9ab7b24807b8a6eac884c05220a7b184d726fac8bce1",
-          "version": "cargo 1.97.0-nightly (a343accce 2026-05-08)\nrelease: 1.97.0-nightly\ncommit-hash: a343accce8526b128adc517d33348573d22920a3\ncommit-date: 2026-05-08\nhost: x86_64-pc-windows-msvc\nlibgit2: 1.9.2 (sys:0.20.4 vendored)\nlibcurl: 8.20.0-DEV (sys:0.4.88+curl-8.20.0 vendored ssl:Schannel)\nos: Windows 10.0.26300 (Windows 11 Professional) [64-bit]"
-        },
-        "rustup": {
-          "path": "C:\\Users\\douglaswhittingham\\.cargo\\bin\\rustup.exe",
-          "sha256": "00f139da614dced87d3c3d4121c43eebdac3c1bf8a5ee86b9d80dfd71c8d70fd"
-        },
-        "clangxx": {
-          "path": "C:\\Users\\douglaswhittingham\\emsdk\\upstream\\bin\\clang++.exe",
-          "sha256": "8a2869747ed3cfa923dfce988ef032d56ce1a7b8098bec8cb0649c44222a4d3f"
-        },
-        "python": {
-          "path": "C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
-          "sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
-          "version": "Python 3.12.10"
-        }
-      },
-      "emsdk": {
-        "path": "C:\\Users\\douglaswhittingham\\emsdk",
-        "commit": "bafd64c26bdaf10bd829163d1575b50b759a72d8"
-      }
-    },
+    "buildDir": "/wasm-dolphin/build/repro/linux-x64/dolphin-wasm",
+    "outputDir": "/wasm-dolphin/build/repro/linux-x64/core",
+    "nagaLibrarySha256": "1f7f053755a4e4cde239645bfefbeddc1a3fd825e9fe6b1c0181eb3272218338",
     "wasmMemoryPages": 24576,
     "fastBranchInline": "1",
     "fallbackMapDiagnostics": "0",
     "fallbackMapBits": "16",
     "directWasmBlockDispatch": "0",
-    "wasmCompileFlags": "-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0",
+    "detTrace": "0",
+    "wasmCompileFlags": "-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0 -DDOLPHIN_WEB_DET_TRACE=0 -ffile-prefix-map=/wasm-dolphin=/wasm-dolphin",
+    "sourcePathFlags": [
+      "-ffile-prefix-map=/wasm-dolphin=/wasm-dolphin"
+    ],
+    "rustRemapFlags": [
+      "--remap-path-prefix=/opt/cargo=/cargo",
+      "--remap-path-prefix=/opt/cargo/registry/src/index.crates.io-1949cf8c6b5b557f=/cargo/registry/src/crates.io",
+      "--remap-path-prefix=/opt/rustup/toolchains/nightly-2026-05-15-x86_64-unknown-linux-gnu/lib/rustlib/src/rust=/rustc/7c3c88f42ad444f4688b865591d84660be4ece2f",
+      "--remap-path-prefix=/wasm-dolphin=/wasm-dolphin"
+    ],
     "cmakeArgs": [
-      "C:\\Program Files\\CMake\\bin\\cmake.exe",
+      "/opt/wasm-toolchain/python/bin/cmake",
       "-S",
-      "G:\\wasm-dolphin\\vendor\\dolphin",
+      "/wasm-dolphin/vendor/dolphin",
       "-B",
-      "G:\\wasm-dolphin\\build\\dolphin-wasm",
+      "/wasm-dolphin/build/repro/linux-x64/dolphin-wasm",
       "-GNinja",
-      "-DCMAKE_MAKE_PROGRAM=C:\\Users\\douglaswhittingham\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\ninja.exe",
+      "-DCMAKE_MAKE_PROGRAM=/opt/wasm-toolchain/python/bin/ninja",
       "-DCMAKE_BUILD_TYPE=Release",
+      "-DDOLPHIN_WEB_GAMESETTINGS_DIR=/wasm-dolphin/build/repro/linux-x64/dolphin-wasm/gamesettings",
       "-DCMAKE_TRY_COMPILE_CONFIGURATION=Debug",
       "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
       "-DUSE_SYSTEM_LIBS=OFF",
@@ -243,118 +166,95 @@
       "-DWITH_AVX512=OFF",
       "-DWITH_AVX512VNNI=OFF",
       "-DWITH_VPCLMULQDQ=OFF",
-      "-DCMAKE_C_FLAGS:STRING=-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0",
-      "-DCMAKE_CXX_FLAGS:STRING=-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0",
+      "-DCMAKE_C_FLAGS:STRING=-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0 -DDOLPHIN_WEB_DET_TRACE=0 -ffile-prefix-map=/wasm-dolphin=/wasm-dolphin",
+      "-DCMAKE_CXX_FLAGS:STRING=-O3 -pthread -msimd128 -flto -DXXH_VECTOR=0 -DDOLPHIN_WEB_HOT_COUNTERS=0 -DDOLPHIN_WEB_INLINE_FAST_BRANCH=1 -DDOLPHIN_WEB_FALLBACK_MAP_DIAGNOSTICS=0 -DDOLPHIN_WEB_FALLBACK_MAP_BITS=16 -DDOLPHIN_WEB_DIRECT_WASM_BLOCK_DISPATCH=0 -DDOLPHIN_WEB_DET_TRACE=0 -ffile-prefix-map=/wasm-dolphin=/wasm-dolphin",
       "-DCMAKE_C_FLAGS_DEBUG:STRING=-O0 -fno-lto",
       "-DCMAKE_CXX_FLAGS_DEBUG:STRING=-O0 -fno-lto",
-      "-DDOLPHIN_WASM_NAGA_WGSL_LIB=G:\\wasm-dolphin\\tools\\naga-spirv-wgsl\\target\\wasm32-unknown-emscripten\\release\\libnaga_spirv_wgsl.a",
-      "-DDOLPHIN_WASM_JIT_CACHE_PRE_JS=G:\\wasm-dolphin\\tools\\jit-cache-prejs.js",
+      "-DDOLPHIN_WASM_NAGA_WGSL_LIB=/wasm-dolphin/build/repro/linux-x64/naga-target/wasm32-unknown-emscripten/release/libnaga_spirv_wgsl.a",
+      "-DDOLPHIN_WASM_JIT_CACHE_PRE_JS=/wasm-dolphin/tools/jit-cache-prejs.js",
       "-DDOLPHIN_WASM_MEMORY_PAGES=24576",
-      "-DDOLPHIN_WASM_PROJECT_ROOT=G:/wasm-dolphin",
-      "-DDOLPHIN_WASM_PROFILING_FUNCS=ON",
-      "-DCMAKE_EXE_LINKER_FLAGS:STRING=--profiling-funcs",
-      "-DDOLPHIN_WASM_BRIDGE_SOURCE=G:\\wasm-dolphin\\core\\upstream\\dolphin_web_discio.cpp",
-      "-DDOLPHIN_WASM_SHARED_SOURCE_DIR=G:\\wasm-dolphin\\core\\upstream",
-      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\cores\\dolphin",
-      "-DDOLPHIN_WASM_CORE_SOURCE=G:\\wasm-dolphin\\core\\upstream\\dolphin_web_core.cpp",
-      "-DDOLPHIN_WASM_OUTPUT_DIR=G:\\wasm-dolphin\\cores\\dolphin"
+      "-DDOLPHIN_WASM_PROJECT_ROOT=/wasm-dolphin",
+      "-DCMAKE_DISABLE_FIND_PACKAGE_Git=ON",
+      "-DGIT_FOUND=ON",
+      "-DGIT_EXECUTABLE=/wasm-dolphin/build/repro/linux-x64/dolphin-wasm/scm-git.sh",
+      "-UCMAKE_C_COMPILER_LAUNCHER",
+      "-UCMAKE_CXX_COMPILER_LAUNCHER",
+      "-DDOLPHIN_WASM_BRIDGE_SOURCE=/wasm-dolphin/core/upstream/dolphin_web_discio.cpp",
+      "-DDOLPHIN_WASM_SHARED_SOURCE_DIR=/wasm-dolphin/core/upstream",
+      "-DDOLPHIN_WASM_OUTPUT_DIR=/wasm-dolphin/build/repro/linux-x64/core",
+      "-DDOLPHIN_WASM_CORE_SOURCE=/wasm-dolphin/core/upstream/dolphin_web_core.cpp",
+      "-DDOLPHIN_WASM_OUTPUT_DIR=/wasm-dolphin/build/repro/linux-x64/core"
     ],
-    "cmakeCacheSha256": "55b650cf43322dcc1cabba4026413533d8f42194aebaa21ad97d1b6c7cafc067"
-  },
-  "runtimeContract": {
-    "requiredRuntimeMethods": [
-      "FS",
-      "HEAPU8",
-      "PThread",
-      "UTF8ToString",
-      "ccall",
-      "cwrap"
-    ],
-    "filesystemRegistry": [
-      "MEMFS"
-    ],
-    "filesystems": [
-      {
-        "name": "WORKERFS",
-        "via": [
-          "Module"
-        ]
-      }
-    ]
+    "cmakeCacheSha256": "934482a45d0175a1c6f69914f0f78420e45d7827f9f31ec23ee76b58292f6db2"
   },
   "artifacts": {
     "js": {
-      "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.js",
-      "size": 267092,
-      "sha256": "421051e5e433dba6523f11e235666b40655fc84a67fb83ab92106bfb95b672a8",
+      "path": "/wasm-dolphin/build/repro/linux-x64/core/dolphin-core-upstream.js",
+      "size": 291841,
+      "sha256": "a1d570438e9aa2a5dc97403834b8e6693b98f80dc2f0f701e516406eb5e4cbce",
       "hashMode": "lf-normalized"
     },
     "wasm": {
-      "path": "G:\\wasm-dolphin\\cores\\dolphin\\dolphin-core-upstream.wasm",
-      "size": 15222548,
-      "sha256": "4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c",
+      "path": "/wasm-dolphin/build/repro/linux-x64/core/dolphin-core-upstream.wasm",
+      "size": 13256670,
+      "sha256": "35400b411249a6369c5653df9ceff54a2879eea0921a633eabfe26d1620ec9e6",
       "hashMode": "raw"
     },
     "wasmSections": [
       {
         "id": 1,
-        "size": 2005,
-        "sha256": "6e7c43882e61608260f4cc89e78095197febeb10fe6e60af94b0a6ac4144d68a"
+        "size": 2012,
+        "sha256": "394b7075e7f8427e64ce495ec2dfe140e7ca969dd7632cfba8060cc68a937271"
       },
       {
         "id": 2,
-        "size": 2421,
-        "sha256": "0d3ef554e2334fb7f60ab884d5d4f89f2ad541e857e9a0a9561b6e40d0a3d207"
+        "size": 2457,
+        "sha256": "6477fa951d60224b04fc534a16cad756770811a147513a4c7999ce28d5be4157"
       },
       {
         "id": 3,
-        "size": 12466,
-        "sha256": "3c8c25d9ca731c2725b81b3600b6261340943a3e2a6701163e154e959a9cdd76"
+        "size": 12716,
+        "sha256": "985854349a6f7fb891cc9428adb93433932400da65274c641192041439a62eea"
       },
       {
         "id": 4,
         "size": 5,
-        "sha256": "fc21d40e520f554d32ed4f7f3f1d0ddb4cb8edcda627c58d2f37621d31e56724"
+        "sha256": "cfe5612d9f68fb3a885117e1d9a16f5aef8b496fbdf781c7f30825f973497d06"
       },
       {
         "id": 6,
         "size": 49,
-        "sha256": "a99a1c27199879e0c428c8baa121f3dc27a40764d46f3dd13b605c0bc8e38d30"
+        "sha256": "565bca1725e338be27ad3999b0687ba65814046b5552a78b6eb3b06c1ae5d1a0"
       },
       {
         "id": 7,
-        "size": 1069,
-        "sha256": "0a5e64db2b7cff50ce1e959a382418ea3071dec31e310ec1c52044b02365cba9"
+        "size": 2131,
+        "sha256": "e460b30ecee62a521de9cfacadc159b6e85a923576d76f10d134653323b78426"
       },
       {
         "id": 8,
         "size": 2,
-        "sha256": "2c9e78a7f2a5871da743ba1496e71d2cf6f01b5e8721f1f6943c6b1bde30e2ae"
+        "sha256": "9e0b8f49e7f9e577f3722a284532b4852bacc50b650106f69947afeaa3a9cc82"
       },
       {
         "id": 9,
-        "size": 22561,
-        "sha256": "e4a957938c2ad7f04fd04cb264a9f64a8e2810f5b5ba1de040f25c72bd300792"
+        "size": 22634,
+        "sha256": "d75cca5d46e53634e24cd9c45d36ffb2524128e5a5ac44766c68762566876b72"
       },
       {
         "id": 12,
         "size": 2,
-        "sha256": "76813e3162f6e7c93a7ca7a62ab667d5e6dc13e66408b85b80929e6a54581a79"
+        "sha256": "e393cd71c9bfc6caa0afd14531659df390e2184f8996ba570002762dc2550808"
       },
       {
         "id": 10,
-        "size": 10522160,
-        "sha256": "31f263f44d1b5a68fff0bb0da3360ceeafbb124dd38907307c2da7502eec493f"
+        "size": 10743505,
+        "sha256": "77fb0420c7e58b40be93922e55cbb6d71591adaaa8d07a3593f06bcf2499d9d6"
       },
       {
         "id": 11,
-        "size": 2449765,
-        "sha256": "694cfeefee7edf6a0e38946f1046ead34a3ebbc4b0ffe3bf294f3b16f6963a0b"
-      },
-      {
-        "id": 0,
-        "size": 2209996,
-        "sha256": "9f98943a52d6f6b9ba1f5a0a3fd782c99cf8f26c845b33b1ce30bf4bd98aebe8"
+        "size": 2471115,
+        "sha256": "f4697b5369a2a4800565c4e19e7bb1b15ca25af32de498b71eecc830f19ae1b9"
       }
     ]
   }

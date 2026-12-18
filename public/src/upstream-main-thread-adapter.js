@@ -1,6 +1,9 @@
+import { DEFAULT_UPSTREAM_CORE_SHA256 } from "./default-core.js";
+import { CORE_CONTROL_OPS, runCoreControl } from "./core-control.js";
+import { widenU32Counter } from "./u32-counter.js";
 import { parseDolHeader } from "./dol.js";
+import { PadPortRequests } from "./input-transport.js";
 import {
-  DEFAULT_UPSTREAM_CORE_SHA256,
   DEFAULT_UPSTREAM_CORE_URL,
   WORKERFS_MOUNT_DIR,
   sanitizeDiscFileName,
@@ -50,6 +53,8 @@ export class UpstreamMainThreadAdapter {
     this.xfbFastPaths = (Number(xfbFastPaths) || 0) & 3;
     this.module = null;
     this.api = null;
+    // Requests made before the core is loaded are applied once it is.
+    this.padPorts = new PadPortRequests();
     this.loaded = false;
     this.mounted = false;
     this.width = 640;
@@ -75,6 +80,7 @@ export class UpstreamMainThreadAdapter {
     this.cpuCoreName = "";
     this.ppcWasmBlockCompileCount = 0;
     this.ppcWasmBlockRunCount = 0;
+    this.widenBlockRunCount = widenU32Counter();
     this.ppcWasmHelperStats = "";
     this.frameProfileStats = "-";
     this.coreBoot = { attempted: false, accepted: false, path: "", skippedReason: "" };
@@ -118,6 +124,7 @@ export class UpstreamMainThreadAdapter {
     });
 
     this.api = this.bindApi(this.module);
+    for (const port of this.padPorts.requestedPorts()) this.applyPadState(port);
     this.api.setVideoBackend?.(this.videoBackend);
     this.api.setCpuThread?.(Boolean(this.cpuThread));
     this.api.setCpuCore?.(this.cpuCore);
@@ -153,6 +160,12 @@ export class UpstreamMainThreadAdapter {
       setXfbFastPaths: optionalCwrap("SetXfbFastPaths", "number", ["number"]),
       bootDisc: optionalCwrap("BootDisc", "number", ["string"]),
       setCorePaused: optionalCwrap("SetCorePaused", "number", ["number"]),
+      // 0209: pause, resume and slot saves/loads on the core's control
+      // pthread (they wait for the GPU thread, whose GL calls this page runs)
+      requestCoreControl: optionalCwrap("RequestCoreControl", "number", ["number", "string"]),
+      requestCoreControlSlot: optionalCwrap("RequestCoreControlSlot", "number", ["number", "number"]),
+      coreControlResult: optionalCwrap("CoreControlResult", "number", ["number"]),
+      coreControlAbandon: optionalCwrap("CoreControlAbandon", null, ["number"]),
       resetCore: optionalCwrap("ResetCore", "number", []),
       saveCoreState: optionalCwrap("SaveCoreState", "number", ["number"]),
       loadCoreState: optionalCwrap("LoadCoreState", "number", ["number"]),
@@ -188,6 +201,30 @@ export class UpstreamMainThreadAdapter {
                 null,
                 ["number", "number", "number", "number", "number", "number", "number", "number", "number", "number"],
                 [
+                  state.mask >>> 0,
+                  state.stickX | 0,
+                  state.stickY | 0,
+                  state.cStickX | 0,
+                  state.cStickY | 0,
+                  state.triggerLeft | 0,
+                  state.triggerRight | 0,
+                  state.analogA | 0,
+                  state.analogB | 0,
+                  state.inputGeneration >>> 0
+                ]
+              )
+          : null,
+      // Ports 0-3 with hot-plug; absent from cores built before multi-port.
+      setPadState:
+        typeof module._SetPadState === "function"
+          ? (port, state) =>
+              ccall(
+                "SetPadState",
+                "number",
+                ["number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number"],
+                [
+                  port | 0,
+                  state.connected === false ? 0 : 1,
                   state.mask >>> 0,
                   state.stickX | 0,
                   state.stickY | 0,
@@ -401,7 +438,7 @@ export class UpstreamMainThreadAdapter {
     this.ppcPc = this.api.getPpcPc?.() ?? 0;
     this.cpuCoreName = this.api.getCpuCoreName?.() ?? "";
     this.ppcWasmBlockCompileCount = this.api.getPpcWasmBlockCompileCount?.() ?? 0;
-    this.ppcWasmBlockRunCount = this.api.getPpcWasmBlockRunCount?.() ?? 0;
+    this.ppcWasmBlockRunCount = this.widenBlockRunCount(this.api.getPpcWasmBlockRunCount?.() ?? 0);
     this.ppcWasmHelperStats = joinedStats(
       this.api.getPpcWasmHelperStats?.(),
       this.api.getPpcProfileStats?.(),
@@ -434,12 +471,36 @@ export class UpstreamMainThreadAdapter {
     return high * 4294967296 + (low >>> 0);
   }
 
+  // A mask with neutral analog state, through the same per-port cache as
+  // setPadState, so a later identical state is not wrongly deduplicated.
   setInputMask(mask) {
-    this.api?.setInputMask(mask >>> 0);
+    this.setPadState(0, { mask: mask >>> 0 });
   }
 
   setInputState(state) {
-    this.api?.setInputState?.(state);
+    this.setPadState(0, state);
+  }
+
+  // Same contract as UpstreamWorkerAdapter.setPadState, applied directly.
+  setPadState(port, state, { connected = true } = {}) {
+    if (connected && !state) return;
+    if (this.padPorts.request(port, state, connected) && this.api) this.applyPadState(port);
+  }
+
+  connectPad(port, connected) {
+    if (this.padPorts.connect(port, Boolean(connected)) && this.api) this.applyPadState(port);
+  }
+
+  applyPadState(port) {
+    const { connected, state } = this.padPorts.ports[port];
+    const padState = { ...state, connected, inputGeneration: this.padPorts.nextGeneration(port) };
+    if (this.api.setPadState) {
+      this.api.setPadState(port, padState);
+    } else if (port === 0 && connected) {
+      // A core without SetPadState drives port 1 only.
+      if (this.api.setInputState) this.api.setInputState(padState);
+      else this.api.setInputMask?.(padState.mask);
+    }
   }
 
   readFrameRgba() {
@@ -482,11 +543,35 @@ export class UpstreamMainThreadAdapter {
   }
 
   start() {
-    this.api?.setCorePaused?.(0);
+    return this.setCorePaused(false);
   }
 
   pause() {
-    this.api?.setCorePaused?.(1);
+    return this.setCorePaused(true);
+  }
+
+  // 0209: a pause waits for the CPU thread, behind the GPU thread, whose GL
+  // calls run on this page: awaited from the event loop on the core's control
+  // pthread, never inside a synchronous call (a core without it: as before).
+  setCorePaused(paused) {
+    const api = this.api;
+    if (api?.requestCoreControl && api?.coreControlResult) {
+      return runCoreControl({
+        request: api.requestCoreControl, result: api.coreControlResult, abandon: api.coreControlAbandon ?? undefined,
+        op: paused ? CORE_CONTROL_OPS.pause : CORE_CONTROL_OPS.resume, what: paused ? "pause" : "resume"
+      }).then(() => 1, (error) => { this.onStatus?.(error.message); return 0; });
+    }
+    return api?.setCorePaused?.(paused ? 1 : 0);
+  }
+
+  // A Dolphin slot through the control pthread (saved: the CPU thread wrote
+  // the file; loaded: the core applied it), else the synchronous exports.
+  slotRequest(op, slot, what) {
+    const api = this.api;
+    return runCoreControl({
+      request: (kind) => api.requestCoreControlSlot(kind, slot | 0), result: api.coreControlResult,
+      abandon: api.coreControlAbandon ?? undefined, op, what
+    }).then(() => 1, (error) => { this.onStatus?.(error.message); return 0; });
   }
 
   reset() {
@@ -496,10 +581,16 @@ export class UpstreamMainThreadAdapter {
   }
 
   saveState(slot) {
+    if (this.api?.requestCoreControlSlot && this.api?.coreControlResult) {
+      return this.slotRequest(CORE_CONTROL_OPS.saveFile, slot, `Save slot ${slot}`);
+    }
     return this.api?.saveCoreState?.(slot | 0) || this.api?.saveState(slot | 0);
   }
 
   loadState(slot) {
+    if (this.api?.requestCoreControlSlot && this.api?.coreControlResult) {
+      return this.slotRequest(CORE_CONTROL_OPS.loadFile, slot, `Load slot ${slot}`);
+    }
     return this.api?.loadCoreState?.(slot | 0) || this.api?.loadState(slot | 0);
   }
 }

@@ -6,7 +6,7 @@ import { profileEditor } from './library-profile.js';
 import { EmulatorHost } from '../src/core-host.js';
 import { AudioController } from '../src/audio.js';
 import { inputStateFromPressed, readGamepadInput, selectPreferredGamepad } from '../src/input.js';
-import { lookupGameProfile } from '../src/game-profiles.js';
+import { lookupGameProfile } from './game-profiles.js';
 import { Logger, r1 } from './logger.js';
 
 const $ = (q) => document.querySelector(q);
@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.7.0', page: location.pathname + location.search,
+  app: 'Ube 2.0.0', engine: 'Remenby31/wasm-dolphin aff2fd5', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -80,13 +80,17 @@ hint();
 // The engine's own status lines are technical; show them only while starting, and never raw 'undefined' noise.
 const status = (m) => { const t = String(m || ''); $('#statusLine').textContent = running || /undefined|worker sent an error/i.test(t) ? '' : t; };
 const audio = new AudioController();
-const host = new EmulatorHost({ canvas, onFrame, onStatus: (m) => { if (/Unknown upstream worker message: (pause|start)/.test(m)) return; L.log('engine', m); status(m); }, onMode: () => {} });
+const host = new EmulatorHost({ canvas, onFrame,
+  onGpuDeviceLost: (e) => L.log('gpu-error', `device lost: ${JSON.stringify(e).slice(0, 300)}`),
+  onGpuRecovering: (e) => L.log('gpu', `recovering: ${JSON.stringify(e ?? {}).slice(0, 200)}`),
+  onStatus: (m) => { if (/Unknown upstream worker message: (pause|start)/.test(m)) return; L.log('engine', m); status(m); }, onMode: () => {} });
 audio.setSource((frames) => host.mixAudio(frames));
 audio.setTransportBridge((config) => host.configureAudioWorklet(config));
 
 let hudAt = 0;
 function onFrame(info) {
   lastInfo = info;
+  audio.update?.(info.buttonMask, info.running);
   if (started && !gotFrame && ((info.presentationFps ?? info.fps ?? 0) > 0 || (info.gameSpeed ?? 0) > 0)) { gotFrame = true; L.log('video', 'first game frames'); }
   const now = performance.now();
   if (!settings.showHud || now - hudAt < 500) return;
@@ -154,7 +158,9 @@ async function enableSound() {
   if (S.getSettings().sound === false) { host.setAudioMuted(true); return; }
   try {
     await audioReady;
-    if (audio.requestedTransport === 'worklet' && audio.activeTransport !== 'worklet') await audio.tryEnableWorkletTransport();
+    // As the engine's own page does: retry the worklet now that a core exists, then unmute.
+    if (audio.retryWorkletTransport) await audio.retryWorkletTransport();
+    else if (audio.requestedTransport === 'worklet' && audio.activeTransport !== 'worklet') await audio.tryEnableWorkletTransport();
     await audio.setMuted(false);
   } catch (e) { note2(`sound: ${e.message}`); }
   host.setAudioMuted(audio.muted);

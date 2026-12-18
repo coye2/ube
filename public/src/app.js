@@ -1,17 +1,20 @@
-import { lookupGameProfile, readGameId } from "./game-profiles.js";
 import { AudioController } from "./audio.js";
 import { EmulatorHost } from "./core-host.js";
 import { startMainThreadProfiler } from "./main-profiler.js";
 import { createCausalTelemetry, deepMerge } from "./causal-telemetry.js";
+import { formatRefreshHistogram } from "./wgpu-game-pacer.js";
 import {
   CONTROL_LABELS,
+  CORE_DEFAULT_PLUGGED,
+  PAD_PORT_COUNT,
+  assignGamepadPorts,
+  composePortInputs,
   formatControlLabel,
   gamepadInputsEqual,
-  inputStateFromPressed,
   mergePressedSets,
+  portUpdates,
   readGamepadInput,
   resolveKeyboardButton,
-  selectPreferredGamepad,
   updatePressedSet
 } from "./input.js";
 import {
@@ -30,7 +33,6 @@ const elements = {
   controlPanel: document.querySelector("#controlPanel"),
   volumeDial: document.querySelector("#volumeDial"),
   aspectSelect: document.querySelector("#aspectSelect"),
-  autoProfile: document.querySelector("#settingAutoProfile"),
   lcdTitle: document.querySelector("#lcdTitle"),
   lcdMeta: document.querySelector("#lcdMeta"),
   adapterStatus: document.querySelector("#adapterStatus"),
@@ -85,6 +87,7 @@ const elements = {
   hudUnderDrop: document.querySelector("#hudUnderDrop"),
   hudQueue: document.querySelector("#hudQueue"),
   hudJitCache: document.querySelector("#hudJitCache"),
+  hudRefresh: document.querySelector("#hudRefresh"),
   hudRunloop: document.querySelector("#hudRunloop"),
   hudWgx: document.querySelector("#hudWgx"),
   hudStatus: document.querySelector("#hudStatus"),
@@ -109,8 +112,6 @@ const elements = {
   settingJitTier: document.querySelector("#settingJitTier"),
   settingOglProxy: document.querySelector("#settingOglProxy"),
   settingPacing: document.querySelector("#settingPacing"),
-  settingPresentHold: document.querySelector("#settingPresentHold"),
-  settingSteadyTimer: document.querySelector("#settingSteadyTimer"),
   settingMetrics: document.querySelector("#settingMetrics"),
   settingPresenter: document.querySelector("#settingPresenter"),
   settingQueue: document.querySelector("#settingQueue"),
@@ -130,9 +131,13 @@ const OSD_PREF_KEY = "wasm-dolphin.osd-visible";
 
 const keyboardPressed = new Set();
 let touchPressed = new Set();
-let gamepadPressed = new Set();
-let gamepadInputState = null;
-let lastGamepadInput = null;
+// Gamepad API index on each GameCube port (connection order), the last input
+// read from each assigned pad, and which ports this page has plugged in.
+let gamepadPorts = new Array(PAD_PORT_COUNT).fill(null);
+const lastGamepadInputs = new Map();
+const pluggedPorts = [...CORE_DEFAULT_PLUGGED];
+// ?keyboardport=1-4 moves the keyboard (and touch) off P1; =none detaches it.
+const keyboardPort = readKeyboardPort(new URLSearchParams(window.location.search).get("keyboardport"));
 let combinedPressed = new Set();
 let lastFrameInfo = null;
 let lastCausalTelemetry = null;
@@ -159,6 +164,8 @@ const host = new EmulatorHost({
 });
 audio.setSource((frames) => host.mixAudio(frames));
 audio.setTransportBridge((config) => host.configureAudioWorklet(config));
+// for the telemetry: the mixer's queue the core boots with (0: its 80 ms)
+audio.mixerBufferMs = host.audioBufferMs || 80;
 // §28cx: expose the host so the main-thread profiler can read the existing
 // >20ms stall counters (rAF loop vs worker→main message handler). LoAF's
 // 50ms floor is blind to the 33-50ms band that actually starves the audio
@@ -254,6 +261,8 @@ wireTransport();
 wireKeyboard();
 wireTouchControls();
 wireGamepadPolling();
+// Match the core's ports to this page's devices before the first input.
+syncPorts();
 
 // §28cx main-thread profiler — activates only with ?mainprof=1. Diagnoses
 // what eats main-thread time (LoAF script attribution) and whether the audio
@@ -380,11 +389,11 @@ function wireTransport() {
     syncGameInfo(host.game);
   });
 
-  // Working save-state path (the slot Save/Load above are stubbed in
-  // the discio core): DL State captures a version-matched .sav via
-  // SaveStateFile and downloads it; UL State loads a .sav via
-  // LoadStateFile. Both go through the real State::SaveToFileSync /
-  // State::LoadAs path that §24 made functional.
+  // DL State captures a version-matched .sav via SaveStateFile and
+  // downloads it. The upload input takes a .sav (checked against the running
+  // game and the core's state version, then loaded) or a memory card file
+  // (.gci/.raw, saves of the running game copied onto card A; Dolphin reads
+  // the card at boot, so they show up after the next boot).
   elements.dlStateButton.addEventListener("click", async () => {
     const btn = elements.dlStateButton;
     const old = btn.textContent;
@@ -414,17 +423,18 @@ function wireTransport() {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const a = host.adapter;
-      if (!a || typeof a.loadStateFile !== "function") {
-        setStatus("Upload state: adapter has no loadStateFile", "error");
+      if (!a?.importSaveState) {
+        setStatus("Upload: no Dolphin core loaded", "error");
         return;
       }
-      const r = await a.loadStateFile(bytes);
-      setStatus(
-        r && r.loaded
-          ? `Save state loaded (${r.afterState || "running"})`
-          : `Save state load failed (rc=${r?.rc ?? "?"}${
-              r?.error ? " " + r.error : ""})`,
-        r && r.loaded ? undefined : "error");
+      if (/\.(gci|raw)$/i.test(file.name)) {
+        const r = await a.importMemcard(bytes, { slot: "A" });
+        const stored = r.persisted?.persistent ? "" : ` (not stored: ${r.persisted?.error || r.persisted?.reason || "saves off"})`;
+        setStatus(`Memory card: ${r.imported.length} save(s) imported${r.restartRequired ? ", boot again to see them" : ""}${stored}`);
+        return;
+      }
+      const r = await a.importSaveState(bytes);
+      setStatus(`Save state loaded (${r.afterState || "running"})`);
     } catch (e) {
       setStatus(`Upload state failed: ${e?.message || e}`, "error");
     }
@@ -469,12 +479,8 @@ function wireSettings() {
 }
 
 function wireDiagnostics() {
-  let debugOpen = false;
-  let osdVisible = true;
-  try {
-    debugOpen = localStorage.getItem(DEBUG_PREF_KEY) === "1";
-    osdVisible = localStorage.getItem(OSD_PREF_KEY) !== "0";
-  } catch {}
+  const debugOpen = localStorage.getItem(DEBUG_PREF_KEY) === "1";
+  const osdVisible = localStorage.getItem(OSD_PREF_KEY) !== "0";
 
   setDebugOpen(debugOpen);
   setOverlayVisible(osdVisible);
@@ -496,8 +502,6 @@ function populateSettingsForm(settings) {
   elements.settingCpu.value = settings.cpu;
   elements.settingPresenter.value = settings.presenter;
   elements.settingPacing.value = settings.pacing;
-  elements.settingPresentHold.value = settings.presenthold;
-  elements.settingSteadyTimer.checked = settings.steadytimer === "1";
   elements.settingOglProxy.value = settings.oglproxy;
   elements.settingQueue.value = settings.queue;
   elements.settingFastSw.value = settings.fastsw;
@@ -516,8 +520,6 @@ function collectSettingsForm() {
     cpu: elements.settingCpu.value,
     presenter: elements.settingPresenter.value,
     pacing: elements.settingPacing.value,
-    presenthold: elements.settingPresentHold.value,
-    steadytimer: elements.settingSteadyTimer.checked ? "1" : "0",
     oglproxy: elements.settingOglProxy.value,
     queue: elements.settingQueue.value,
     fastsw: elements.settingFastSw.value,
@@ -537,7 +539,7 @@ function setDebugOpen(open) {
   elements.debugToggle.setAttribute("aria-expanded", String(open));
   elements.debugToggle.classList.toggle("active", open);
   elements.debugToggle.textContent = open ? "DBG on" : "DBG";
-  try { localStorage.setItem(DEBUG_PREF_KEY, open ? "1" : "0"); } catch {}
+  localStorage.setItem(DEBUG_PREF_KEY, open ? "1" : "0");
   if (open && lastFrameInfo) {
     updateDebugMetrics(lastFrameInfo);
   }
@@ -597,7 +599,7 @@ function setOverlayVisible(visible) {
   elements.overlayToggle.setAttribute("aria-pressed", String(visible));
   elements.overlayToggle.classList.toggle("active", visible);
   elements.overlayToggle.textContent = visible ? "FPS on" : "FPS";
-  try { localStorage.setItem(OSD_PREF_KEY, visible ? "1" : "0"); } catch {}
+  localStorage.setItem(OSD_PREF_KEY, visible ? "1" : "0");
 }
 
 
@@ -684,13 +686,20 @@ function wireAspectSelect() {
   const apply = (value) => {
     const [w, h] = String(value).split(":");
     const root = document.documentElement;
-    root.style.setProperty("--aspect-w", String(Number(w) || 16));
-    root.style.setProperty("--aspect-h", String(Number(h) || 9));
+    root.style.setProperty("--aspect-w", String(Number(w) || 4));
+    root.style.setProperty("--aspect-h", String(Number(h) || 3));
   };
   let saved = null;
   try { saved = localStorage.getItem("wasmDolphinAspect"); } catch {}
   if (saved && [...select.options].some((o) => o.value === saved)) select.value = saved;
+  // Widescreen (patch 0178) draws 16:9: the screen follows the picture,
+  // at boot and when it is switched (core-host's "wgpuaspect").
+  if (host.enhancements?.widescreen) select.value = "16:9";
   apply(select.value);
+  window.addEventListener("wgpuaspect", (event) => {
+    select.value = `${event.detail.w}:${event.detail.h}`;
+    apply(select.value);
+  });
   select.addEventListener("change", () => {
     apply(select.value);
     try { localStorage.setItem("wasmDolphinAspect", select.value); } catch {}
@@ -820,6 +829,12 @@ function updateScreenHud(info) {
   const jitc = /\bjitc:(\d+)\/(\d+)/.exec(helper);
   elements.hudJitCache.textContent = jitc ? `${jitc[1]}/${jitc[2]}` : "0/0";
 
+  // ?presentvsync: refreshes each game frame stayed on screen, as shares of
+  // the frames (1/2/3/4+ refreshes), the refreshes beyond each frame's share
+  // (a repeat), the screen's rate and whether the game pace is on (the
+  // default; ?presentpace=off or =observe turn it off).
+  if (elements.hudRefresh) elements.hudRefresh.textContent = formatRefreshHistogram(helper);
+
   // §28cn per-slice CPU pthread profiler: avg/max/runOnlyMax wall time per
   // CoreTiming slice. max > 16000us = blew one 60Hz frame; runOnlyMax
   // separated from max so we can see whether the spike was compile-burst
@@ -843,36 +858,11 @@ function updateScreenHud(info) {
 }
 
 
-// Pick the renderer from measured per-game results before the core loads.
-//
-// The id is read straight from the disc file rather than from the mounted core,
-// because by the time the core can report it the backend is already fixed --
-// changing it then would mean a restart, and the file selection is gone.
-//
-// Only applies when the user has not chosen a renderer explicitly, either by
-// URL flag or in the settings panel. A measured default is a good guess, not a
-// reason to override someone who has already decided.
-async function applyGameProfile(file) {
-  if (!elements.autoProfile?.checked) return;
-  if (new URLSearchParams(window.location.search).has("video")) return;
-  let gameId = null;
-  try {
-    gameId = await readGameId(file);
-  } catch {
-    return;  // unreadable header is not a reason to fail the mount
-  }
-  const profile = lookupGameProfile(gameId);
-  if (!profile) return;
-  const backend = profile.renderer === "hardware" ? "WebGPU-Real" : "Software Renderer";
-  if (host.applyVideoBackend(backend)) {
-    setStatus(`${gameId}: ${profile.renderer} renderer (${profile.why})`);
-  }
-}
-
 async function mountFile(file) {
   try {
-    await applyGameProfile(file);
     const game = await host.mountFile(file);
+    // sound turned on before this disc fell back to legacy (no core yet)
+    await audio.retryWorkletTransport();
     // Auto-unmute on disc boot. AudioController defaults to muted because
     // the AudioContext can only be created after a user gesture; the disc
     // mount click is the user gesture, so unmute here so audio actually
@@ -976,13 +966,6 @@ function wireKeyboard() {
     keyboardPressed.delete(button);
     syncInput("Keyboard");
   });
-
-  window.addEventListener("blur", () => {
-    if (keyboardPressed.size) {
-      keyboardPressed.clear();
-      syncInput(gamepadPressed.size ? "Gamepad" : touchPressed.size ? "Touch" : "Keyboard");
-    }
-  });
 }
 
 function wireTouchControls() {
@@ -1053,16 +1036,14 @@ function wireGamepadPolling() {
   // gamepad input. setInterval at 2ms cuts that floor to ~2ms.
   const poll = () => {
     const pads = navigator.getGamepads?.() ?? [];
-    // §28ck device selection. `pads.find(Boolean)` (the old code) picked
-    // index [0] regardless of whether it was a real controller or a
-    // phantom HID device with empty mapping and axes stuck at extremes
-    // (e.g. Xbox accessory at Product 0x03c3 with all axes pinned to -1).
-    // Prefer pads with W3C `mapping === "standard"` — those are real
-    // controllers whose button/axis indexes match our STANDARD_GAMEPAD_*
-    // assumptions. Fall back to first non-null only if no standard pad
-    // is present. Among multiple standard pads, the one with the highest
-    // button count usually wins (Xbox Wireless = 17, generic = fewer).
-    const firstPad = selectPreferredGamepad(pads);
+    // Every pad gets its own port, in connection order (see
+    // assignGamepadPorts for the phantom-device rule).
+    const nextPorts = assignGamepadPorts(gamepadPorts, pads);
+    let changed = nextPorts.some((index, port) => index !== gamepadPorts[port]);
+    gamepadPorts = nextPorts;
+    for (const index of [...lastGamepadInputs.keys()]) {
+      if (!gamepadPorts.includes(index)) lastGamepadInputs.delete(index);
+    }
 
     if (debugGamepad) {
       const now = performance.now();
@@ -1098,16 +1079,21 @@ function wireGamepadPolling() {
       }
     }
 
-    const nextGamepadInput = firstPad ? readGamepadInput(firstPad) : null;
-    if (!legacyGamepadPoll && gamepadInputsEqual(lastGamepadInput, nextGamepadInput)) {
+    let anyPressed = false;
+    for (const gamepad of pads) {
+      const index = gamepad?.index;
+      if (index == null || !gamepadPorts.includes(index)) continue;
+      const input = readGamepadInput(gamepad);
+      anyPressed ||= input.pressed.size > 0;
+      if (!legacyGamepadPoll && gamepadInputsEqual(lastGamepadInputs.get(index), input)) continue;
+      lastGamepadInputs.set(index, input);
+      changed = true;
+    }
+    if (!changed) {
       return;
     }
 
-    lastGamepadInput = nextGamepadInput;
-    gamepadPressed = nextGamepadInput?.pressed ?? new Set();
-    gamepadInputState = nextGamepadInput?.state ?? null;
-
-    if (gamepadPressed.size > 0) {
+    if (anyPressed) {
       syncInput("Gamepad");
     } else {
       syncInput(elements.inputSource.textContent === "Gamepad" ? "Keyboard" : elements.inputSource.textContent);
@@ -1118,13 +1104,37 @@ function wireGamepadPolling() {
 }
 
 function syncInput(source) {
-  combinedPressed = mergePressedSets(keyboardPressed, touchPressed, gamepadPressed);
-  host.setInputState(inputStateFromPressed(combinedPressed, gamepadInputState));
+  const inputs = syncPorts();
+  // The control chips show P1.
+  combinedPressed = inputs[0].pressed;
   elements.inputSource.textContent = source;
 
   for (const chip of elements.controlGrid.children) {
     chip.classList.toggle("active", combinedPressed.has(chip.dataset.control));
   }
+}
+
+function syncPorts() {
+  const inputs = composePortInputs({
+    ports: gamepadPorts,
+    gamepadInputs: lastGamepadInputs,
+    keyboardPressed: mergePressedSets(keyboardPressed, touchPressed),
+    keyboardPort
+  });
+  for (const { port, action, state } of portUpdates(pluggedPorts, inputs)) {
+    if (action === "set") host.setPad(port, state);
+    else host.connectPad(port, false);
+  }
+  inputs.forEach(({ connected }, port) => {
+    pluggedPorts[port] = connected;
+  });
+  return inputs;
+}
+
+function readKeyboardPort(value) {
+  if (value === "none") return null;
+  const port = Number(value) - 1;
+  return Number.isInteger(port) && port >= 0 && port < PAD_PORT_COUNT ? port : 0;
 }
 
 function renderControlGrid() {
@@ -1211,14 +1221,14 @@ function formatImageSizes(rawSize, dataSize) {
 
 async function runSmokeScenario() {
   const scenario = new URLSearchParams(window.location.search).get("smoke");
-  if (scenario !== "melee") {
+  if (scenario !== "disc") {
     return;
   }
 
   const header = new Uint8Array(0x3000);
-  header.set(new TextEncoder().encode("GALE01"), 0);
+  header.set(new TextEncoder().encode("GXXE01"), 0);
   header.set([0xc2, 0x33, 0x9f, 0x3d], 0x1c);
-  header.set(new TextEncoder().encode("Super Smash Bros. Melee"), 0x20);
+  header.set(new TextEncoder().encode("Smoke Test Disc"), 0x20);
   header.set([0x00, 0x00, 0x00, 0x01], 0x458);
   header.set(new TextEncoder().encode("2026/05/05"), 0x2440);
   writeU32BE(header, 0x420, 0x1000);
@@ -1241,7 +1251,7 @@ async function runSmokeScenario() {
   header.set(new TextEncoder().encode("opening.bnr"), 0x2818);
   header.set(new TextEncoder().encode("BNR1"), 0x2900);
 
-  const file = new File([header], "Super Smash Bros Melee.iso", {
+  const file = new File([header], "smoke-test-disc.iso", {
     type: "application/octet-stream"
   });
   await mountFile(file);

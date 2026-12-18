@@ -1,6 +1,6 @@
 :root {
-  --aspect-w: 16;
-  --aspect-h: 9;
+  --aspect-w: 4;
+  --aspect-h: 3;
   color-scheme: dark;
   --bg: #111312;
   --surface: #1d201b;
@@ -228,7 +228,7 @@ h1 {
      with no JS. The 1.32 fudge this replaced was 4:3 baked in, which meant
      16:9 could not use the extra width. --crt-chrome is the header, LCD strip
      and footer that sit outside the picture. */
-  width: min(100%, calc((100dvh - var(--crt-chrome, 210px)) * var(--aspect-w, 16) / var(--aspect-h, 9)));
+  width: min(100%, calc((100dvh - var(--crt-chrome, 210px)) * var(--aspect-w, 4) / var(--aspect-h, 3)));
   /* No fixed cap: at 16:9 the console should be free to fill a wide window. */
   max-width: 100%;
   min-width: min(100%, 360px);
@@ -240,9 +240,7 @@ h1 {
   box-shadow:
     0 22px 70px rgba(0, 0, 0, 0.42),
     0 0 0 1px rgba(0, 0, 0, 0.4) inset;
-  /* Slim top/bottom: the picture is 16:9 by default, so tall 4:3-era margins
-     just pushed the screen down. */
-  padding: 10px 18px 8px;
+  padding: 18px 18px 12px;
 }
 
 .crt-set.dragging {
@@ -258,14 +256,14 @@ h1 {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.08), transparent 18%),
     var(--cabinet-dark);
-  padding: 8px 18px;
+  padding: 18px;
 }
 
 .screen-viewport {
   position: relative;
   /* Driven by the aspect selector; fullscreen reuses the same numbers to
      compute a fit against the real display. */
-  aspect-ratio: var(--aspect-w, 16) / var(--aspect-h, 9);
+  aspect-ratio: var(--aspect-w, 4) / var(--aspect-h, 3);
   border: 2px solid #080908;
   border-radius: 8px;
   background: var(--glass);
