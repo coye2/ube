@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#05030a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Ube</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="ube/styles.css">
+</head>
+<body class="play">
+<div class="play-root">
+  <div class="screen-wrap">
+    <canvas id="screen" width="640" height="480" aria-label="Game screen"></canvas>
+    <div class="hud" id="hud" hidden><span id="hudFps">0</span> fps · <span id="hudSpeed">0%</span></div>
+    <div class="screen-btns">
+      <button type="button" id="menuBtn" aria-label="Pause menu"></button>
+    </div>
+    <div class="status-line" id="statusLine"></div>
+  </div>
+
+  <div class="controls" id="controls">
+    <div class="shoulders">
+      <button class="key" type="button" data-btn="L">L</button>
+      <button class="key" type="button" data-btn="Z">Z</button>
+      <button class="key" type="button" data-btn="R">R</button>
+    </div>
+    <div class="pad" id="pad" aria-label="Touch controller">
+      <div class="ring main"><div class="thumb"></div></div>
+      <div class="ring c"><div class="thumb"></div></div>
+      <div class="hint" id="padHint"></div>
+    </div>
+    <div class="keys">
+      <button class="key round" type="button" data-btn="Y">Y</button>
+      <button class="key round" type="button" data-btn="X">X</button>
+      <button class="key small" type="button" data-btn="START">START</button>
+      <button class="key round" type="button" data-btn="B">B</button>
+      <button class="key round" type="button" data-btn="A">A</button>
+    </div>
+  </div>
+</div>
+
+<div class="start-overlay" id="startOverlay">
+  <div class="col">
+    <img src="icons/icon-192.png" alt="">
+    <h2 id="startTitle">Ube</h2>
+    <p id="startNote">Getting the emulator ready…</p>
+    <button class="btn" type="button" id="startBtn" disabled>Loading…</button>
+    <a class="btn text" href="./">Back to library</a>
+  </div>
+</div>
+
+<script type="module" src="ube/play.js"></script>
+</body>
+</html>

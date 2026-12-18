@@ -1,0 +1,7 @@
+// Ube is all static files, served by Cloudflare with the isolation headers in public/_headers
+// (SharedArrayBuffer, which the emulator needs, only works on a cross-origin-isolated page).
+{
+  "name": "ube",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" }
+}

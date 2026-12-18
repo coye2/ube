@@ -1,0 +1,33 @@
+// Ube's service worker: opens instantly and works offline. The app shell is cached on install; the emulator engine
+// (about 16 MB) is cached the first time a game starts, so you can play on a plane after one online launch.
+const SHELL = 'ube-shell-v1';
+const ENGINE = 'ube-engine-f12a2ac';
+const SHELL_FILES = ['./', 'index.html', 'play.html', 'manifest.webmanifest', 'LICENSE',
+  'ube/styles.css', 'ube/store.js', 'ube/ui.js', 'ube/library.js', 'ube/library-profile.js', 'ube/play.js', 'ube/controls.js', 'ube/import-worker.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/mark.png'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SHELL && k !== ENGINE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+const isEngine = (path) => /\/(src|cores|provenance)\/|\/ube\/7z\//.test(path);
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return;
+  if (req.headers.has('range')) return; // byte ranges go straight to the network
+  if (isEngine(url.pathname)) {
+    // The engine only changes with a new Ube release (new cache name), so cache first.
+    e.respondWith(caches.open(ENGINE).then(async (c) => (await c.match(req)) || fetch(req).then((r) => { if (r.ok) c.put(req, r.clone()); return r; })));
+    return;
+  }
+  // The app: network first so updates arrive, the cached copy when offline.
+  e.respondWith(fetch(req).then((r) => {
+    if (r.ok) caches.open(SHELL).then((c) => c.put(req, r.clone()));
+    return r;
+  }).catch(async () => (await caches.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? caches.match('index.html') : Response.error())));
+});

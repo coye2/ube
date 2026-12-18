@@ -1,0 +1,575 @@
+{
+  "schemaVersion": 1,
+  "abiVersion": 1,
+  "coreId": "sha256:4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c",
+  "upstreamCommit": "e22551eae1c84a7e4d0b6a5c519ef4ed4ef69df1",
+  "artifacts": [
+    {
+      "path": "cores/dolphin/dolphin-core-upstream.js",
+      "hashMode": "lf-normalized",
+      "size": 267090,
+      "sha256": "421051e5e433dba6523f11e235666b40655fc84a67fb83ab92106bfb95b672a8"
+    },
+    {
+      "path": "cores/dolphin/dolphin-core-upstream.wasm",
+      "size": 15222548,
+      "sha256": "4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c"
+    }
+  ],
+  "contractSources": [
+    {
+      "path": "core/upstream/dolphin_web_discio.cpp",
+      "hashMode": "lf-normalized",
+      "size": 45648,
+      "sha256": "c7d4eea5c2dd7951a7b0b500ba226e92ebe5cadeca5f490b7059355823fc542b"
+    },
+    {
+      "path": "core/upstream/dolphin_web_raster_profile.h",
+      "hashMode": "lf-normalized",
+      "size": 33186,
+      "sha256": "cbd5bd078934d2a22b7220543e15f5d2185682c92953a7dc63e2e8663b932162"
+    },
+    {
+      "path": "core/upstream/dolphin_web_xfb_fastpaths.h",
+      "hashMode": "lf-normalized",
+      "size": 2948,
+      "sha256": "a0262feec1d2044dc576b6f67240a8a99b36a4ba27cf37013cc99d855f3c755e"
+    },
+    {
+      "path": "core/upstream/dolphin_web_core.cpp",
+      "hashMode": "lf-normalized",
+      "size": 45187,
+      "sha256": "e53b95674b054b1d93d106f5039f72c0ee25f14d71cad77bb4d27e2a71d18f68"
+    },
+    {
+      "path": "src/app.js",
+      "hashMode": "lf-normalized",
+      "size": 49392,
+      "sha256": "5fcc8482584f2f05166fc115970154a7d4c55bc5382031261e4833c9576e2469"
+    },
+    {
+      "path": "src/audio.js",
+      "hashMode": "lf-normalized",
+      "size": 13055,
+      "sha256": "66a0273c05c49987cb20bf9801e0605a6b56b708aae8e27331049145eac7a943"
+    },
+    {
+      "path": "src/audio-pcm-ring.js",
+      "hashMode": "lf-normalized",
+      "size": 7901,
+      "sha256": "470a22753ad5b0563ab68f18c72a044aa700d6e51b780a1861c2a9faf4710dbc"
+    },
+    {
+      "path": "src/audio-pcm-producer.js",
+      "hashMode": "lf-normalized",
+      "size": 5434,
+      "sha256": "6b5f8dc493d25212d7dc5f1753ee69e6006b66603312d1a4730cd48e3eb37225"
+    },
+    {
+      "path": "src/audio-worklet-processor.js",
+      "hashMode": "lf-normalized",
+      "size": 838,
+      "sha256": "30095d01d380741be97b540ed77490ad9e12b076d7c0712d67c0cc96346fc139"
+    },
+    {
+      "path": "src/causal-telemetry.js",
+      "hashMode": "lf-normalized",
+      "size": 68725,
+      "sha256": "b589b191b3bad9c8bc53680e1528a34dbbce7022eb0e69219b256aaee2b3342b"
+    },
+    {
+      "path": "src/core-host.js",
+      "hashMode": "lf-normalized",
+      "size": 65928,
+      "sha256": "305c9d930d119157676f66ec958c4c154e42fbcda7e970488966a926021a22b2"
+    },
+    {
+      "path": "src/diagnostic-log-filter.js",
+      "hashMode": "lf-normalized",
+      "size": 1947,
+      "sha256": "ea865f1059d093411437f5a666e0126903f0d1f8ee3639db3a64a9ee4895943c"
+    },
+    {
+      "path": "src/gpu-completion-telemetry.js",
+      "hashMode": "lf-normalized",
+      "size": 4560,
+      "sha256": "8ee06e05e6062cb0e805ac5cd9a44d6aabc80a3ec6a5b607c593c2f2d25aa051"
+    },
+    {
+      "path": "src/input-latency-telemetry.js",
+      "hashMode": "lf-normalized",
+      "size": 6293,
+      "sha256": "f5717dc093fc7db8c56063ef45fd9ae2dcbff2495c28e39f82232d6453d12923"
+    },
+    {
+      "path": "src/input-transport.js",
+      "hashMode": "lf-normalized",
+      "size": 2802,
+      "sha256": "4890d0a507543bf0e8d2f71ad10b72fa2775fb1b571b13e05f2225127a6facfa"
+    },
+    {
+      "path": "src/input-visual-marker.js",
+      "hashMode": "lf-normalized",
+      "size": 18580,
+      "sha256": "8e8e0ea23bf2ba3b536563bf0e2345277a7d049b0495eb6a3163201fd4a4febe"
+    },
+    {
+      "path": "src/frame-reuse-telemetry.js",
+      "hashMode": "lf-normalized",
+      "size": 1695,
+      "sha256": "92edb198e314d429cbf6671b289a64e17d3e4d258921af2dff2ed71eb21da519"
+    },
+    {
+      "path": "src/main-profiler.js",
+      "hashMode": "lf-normalized",
+      "size": 16968,
+      "sha256": "9301ee171741924eeb07409d783858d44f85e2fea510cfc05c939e5df1b762a8"
+    },
+    {
+      "path": "src/presentation-pacing.js",
+      "hashMode": "lf-normalized",
+      "size": 480,
+      "sha256": "1f120148b0a715a0ed5e3df30af0eded2b276d5126868c67243a112d2ecbb198"
+    },
+    {
+      "path": "src/upstream-discio-worker.js",
+      "hashMode": "lf-normalized",
+      "size": 619714,
+      "sha256": "3213ea19ef2d5e9d8349aba519e2263809d053086736005415ae5ea698161e14"
+    },
+    {
+      "path": "src/wgpu-renderer-worker-probe.js",
+      "hashMode": "lf-normalized",
+      "size": 6410,
+      "sha256": "e3573d4406f6c2177ecb1bdb3c376f7776f1ba4b43433236b1b6734b4a877386"
+    },
+    {
+      "path": "src/wgpu-upload-probe-executor.js",
+      "hashMode": "lf-normalized",
+      "size": 28161,
+      "sha256": "ce77119ef6292def31d75967a8da9213f0746ba5c14d4ac9c0ab34ea616c4821"
+    },
+    {
+      "path": "src/upstream-main-thread-adapter.js",
+      "hashMode": "lf-normalized",
+      "size": 20246,
+      "sha256": "bd719473098f192545148df4733ec9539bd4300e19753c5e04098d1484312133"
+    },
+    {
+      "path": "src/upstream-worker-adapter.js",
+      "hashMode": "lf-normalized",
+      "size": 42140,
+      "sha256": "32be0331183a885949f80b6a459122854462fe3c7fcdfc3fad03e77f44550122"
+    },
+    {
+      "path": "src/upstream-worker-protocol.js",
+      "hashMode": "lf-normalized",
+      "size": 5096,
+      "sha256": "32cddca5ead598ba683b1d90a8be7d48543a2ac5a12a8e0cb1e75f8de901104f"
+    },
+    {
+      "path": "src/wgpu-pass-state-cache.js",
+      "hashMode": "lf-normalized",
+      "size": 20751,
+      "sha256": "5559c0ee184a188f6ca6e5f08093844ea59aac459b7e82df903992e27392ab58"
+    },
+    {
+      "path": "src/wgpu-dirty-range-projection.js",
+      "hashMode": "lf-normalized",
+      "size": 12787,
+      "sha256": "6ab98084f0ed55d7e841c62dbf2d870ab10f21df8cf19b488dc183bd54dd2720"
+    },
+    {
+      "path": "src/wgpu-replay-diagnostics.js",
+      "hashMode": "lf-normalized",
+      "size": 39205,
+      "sha256": "51d93e6463b7f234bb70eb4c1efa362c710c7ba03bc079870d12be8e6f73914a"
+    },
+    {
+      "path": "src/wgpu-replay-quiescence.js",
+      "hashMode": "lf-normalized",
+      "size": 3195,
+      "sha256": "9d09b59427ddc901b90b369f3b4d5c057f63c1ba635cb81b1e104d7283e9cf5d"
+    },
+    {
+      "path": "src/wgpu-upload-attribution.js",
+      "hashMode": "lf-normalized",
+      "size": 16466,
+      "sha256": "91ded4e08a71512a5be88695bdb33663b49c97704d6825f39cdf337e302a5e87"
+    },
+    {
+      "path": "src/wgpu-upload-watermark.js",
+      "hashMode": "lf-normalized",
+      "size": 2808,
+      "sha256": "00f9fb14c250c90ec65915b1b66b3b78b4b2fb1964fe7d18368fd656511fa51b"
+    },
+    {
+      "path": "src/wgpu-pass-package-projection.js",
+      "hashMode": "lf-normalized",
+      "size": 12368,
+      "sha256": "a2a927fb57920a07061ef8b3c77f38ee30760cf0cb9f8989bb48fa972a6dc818"
+    },
+    {
+      "path": "src/wgpu-ownership-trace.js",
+      "hashMode": "lf-normalized",
+      "size": 14338,
+      "sha256": "c9195290791e07666708d68834a02dc71333d20238d22d014bfad87246857bbf"
+    },
+    {
+      "path": "src/incremental-sha256.js",
+      "hashMode": "lf-normalized",
+      "size": 7793,
+      "sha256": "daea2976bf7588c8f9287e89a2dbd2d278de7f57e4833de81330c639d0178cc8"
+    },
+    {
+      "path": "src/wgpu-legacy-semantic-decoder.js",
+      "hashMode": "lf-normalized",
+      "size": 12733,
+      "sha256": "2f167fae7ba10525a74d3500503bfa4f98a9582b81e5889d9f75ec351a8fdd8c"
+    },
+    {
+      "path": "src/wgpu-semantic-digest.js",
+      "hashMode": "lf-normalized",
+      "size": 16543,
+      "sha256": "3a84ef49f902f3732231a1b7d22c1a6bf779b76d12a5b9cf4f2449e8c7c9aaed"
+    },
+    {
+      "path": "src/wgpu-ownership-command-correlator.js",
+      "hashMode": "lf-normalized",
+      "size": 36008,
+      "sha256": "d4636d72837faa5bc9353a582242d8ae28c0f7d695fa41ac80a7bf666241afba"
+    },
+    {
+      "path": "src/wgpu-resource-generation-tracker.js",
+      "hashMode": "lf-normalized",
+      "size": 26723,
+      "sha256": "9e471bb98eb7cbff4631e597d82e1d9f3720b05dd9029f23b71fe5229a77f290"
+    },
+    {
+      "path": "src/wgpu-semantic-parity-sink.js",
+      "hashMode": "lf-normalized",
+      "size": 8139,
+      "sha256": "613b99f30f90b67872d79df421e4ee06ee178096b313326b02e42d708ca9a92f"
+    },
+    {
+      "path": "src/wgpu-semantic-v2-decoder.js",
+      "hashMode": "lf-normalized",
+      "size": 21226,
+      "sha256": "577f78afae4bede505e3a4af123f63b37ebe364cca958a8e47eaac64a1be7407"
+    },
+    {
+      "path": "src/wgpu-consumer-reset-attestation.js",
+      "hashMode": "lf-normalized",
+      "size": 3385,
+      "sha256": "d3813888622b5377100e0b58a16a60cb8f5462e3e402606526ba13d95914532b"
+    },
+    {
+      "path": "src/wgpu-semantic-runtime.js",
+      "hashMode": "lf-normalized",
+      "size": 19573,
+      "sha256": "06cadaeb2b0285829d78c90916359146604b595a7c4545368884a127efea2b02"
+    },
+    {
+      "path": "src/wgpu-visual-cadence.js",
+      "hashMode": "lf-normalized",
+      "size": 3353,
+      "sha256": "6774b6d4bac85aba2fdf4d3f85bde36c44b1b696eed538dc341bb82e3c4bc676"
+    },
+    {
+      "path": "src/wgpu-sparse-ubo-copy-forward.js",
+      "hashMode": "lf-normalized",
+      "size": 7503,
+      "sha256": "08661edab9d9db7a4500587e4e6f9d24bf576b17b450e714fd0ac23cf6b926cc"
+    },
+    {
+      "path": "src/wgpu-mapped-staging-pool.js",
+      "hashMode": "lf-normalized",
+      "size": 33136,
+      "sha256": "e4a3ad1b169c5fb9e888e82f1433cc7cfdebbc44516835a8e56c67a542bebd4c"
+    },
+    {
+      "path": "src/jit-cache-identity.js",
+      "hashMode": "lf-normalized",
+      "size": 2470,
+      "sha256": "cefdd0471021456bd80bf90437cf8b9f5fe20e1fa6f414d56ea3792a3c3333c3"
+    },
+    {
+      "path": "src/wgpu-ubo-compute-projection.js",
+      "hashMode": "lf-normalized",
+      "size": 15475,
+      "sha256": "dd04e6619a238d829e0de74db608567525f8f25b252c106963840df134388cf4"
+    },
+    {
+      "path": "src/wgpu-upload-run-projection.js",
+      "hashMode": "lf-normalized",
+      "size": 11761,
+      "sha256": "f58874238197bcafd4ec37f171366f73a52776611714c9f269bd29e81459579c"
+    },
+    {
+      "path": "src/wgpu-ubo-compute-codec.js",
+      "hashMode": "lf-normalized",
+      "size": 13118,
+      "sha256": "e22b6018bb2500a699393971f395553fec8b43ac417820135a4a99cbb3710b6b"
+    },
+    {
+      "path": "src/wgpu-ubo-compute-reconstruction.js",
+      "hashMode": "lf-normalized",
+      "size": 22717,
+      "sha256": "d70ee7357fd8ab3c0d1ced427c6b561e35fc94b14ed258f4fd79ff11a0652c3a"
+    },
+    {
+      "path": "src/wgpu-renderer-runtime.js",
+      "hashMode": "lf-normalized",
+      "size": 14307,
+      "sha256": "a7f221188aaa9dc307dd9518488c60f8c4ccf52a5cecf5c4dffbc33c218cdb2e"
+    }
+  ],
+  "memoryContract": {
+    "wasmPageBytes": 65536,
+    "jsGlue": {
+      "initialMemoryBytes": 1610612736,
+      "initialPages": 24576
+    },
+    "wasmImports": [
+      {
+        "module": "a",
+        "name": "a",
+        "flags": 3,
+        "minimum": 24576,
+        "maximum": 24576,
+        "shared": true,
+        "memory64": false
+      }
+    ],
+    "wrapperDynamicJitPages": [
+      24576
+    ],
+    "activePatchSeries": {
+      "initialMemoryBytes": 1610612736,
+      "initialPages": 24576
+    }
+  },
+  "memoryContractStatus": "consistent",
+  "sourceOnlyExportsPendingRebuild": [],
+  "moduleExports": [
+    "_AcknowledgeWebGpuOwnershipTraceCapture",
+    "_AudioBuffer",
+    "_AudioBufferFrames",
+    "_AudioChannels",
+    "_AudioSampleRate",
+    "_BootDisc",
+    "_CoreInit",
+    "_DolphinWeb_RecordCacheHit",
+    "_DolphinWeb_RecordCacheMiss",
+    "_DolphinWeb_RecordInstanceUs",
+    "_DolphinWeb_RecordModuleUs",
+    "_FrameBuffer",
+    "_FrameHeight",
+    "_FrameWidth",
+    "_GetApploaderDate",
+    "_GetApploaderSize",
+    "_GetAudioStats",
+    "_GetBootDolOffset",
+    "_GetBootDolSize",
+    "_GetCPUCoreName",
+    "_GetCachedInterpreterDisableMask",
+    "_GetCoreState",
+    "_GetCoreStateName",
+    "_GetCoreStatus",
+    "_GetCoreTicksHigh",
+    "_GetCoreTicksLow",
+    "_GetCoreTicksPerSecond",
+    "_GetCoreTitle",
+    "_GetDataSize",
+    "_GetDiscNumber",
+    "_GetFrame",
+    "_GetFrameRingCapacity",
+    "_GetFrameRingEntryPtr",
+    "_GetFrameRingEntrySize",
+    "_GetFrameRingHead",
+    "_GetFrameSignalPtr",
+    "_GetFstOffset",
+    "_GetFstSize",
+    "_GetGameId",
+    "_GetGameTitle",
+    "_GetLastLoadedCheckpointGeneration",
+    "_GetLastLoadedCoreTicksHigh",
+    "_GetLastLoadedCoreTicksLow",
+    "_GetLastLoadedPPCPC",
+    "_GetMakerId",
+    "_GetPPCPC",
+    "_GetPlatform",
+    "_GetPpcProfileStats",
+    "_GetPpcWasmBlockCompileCount",
+    "_GetPpcWasmBlockRunCount",
+    "_GetPpcWasmHelperStats",
+    "_GetRawSize",
+    "_GetRegion",
+    "_GetRendererFeatureMask",
+    "_GetRootEntryCount",
+    "_GetRootEntryIsDirectory",
+    "_GetRootEntryName",
+    "_GetRootEntryOffset",
+    "_GetRootEntryPath",
+    "_GetRootEntrySize",
+    "_GetVideoStats",
+    "_GetWebGpuCommandStreamGeometrySmokeError",
+    "_GetWebGpuDenseUboSmokeError",
+    "_GetWebGpuOwnershipTraceCapacity",
+    "_GetWebGpuOwnershipTracePtr",
+    "_GetWebGpuStateCacheStats",
+    "_GetWebGpuVertexManagerGeometrySmokeError",
+    "_LoadCoreState",
+    "_LoadState",
+    "_LoadStateFile",
+    "_MixAudio",
+    "_MountDisc",
+    "_PumpHostJobs",
+    "_ReadDisc",
+    "_ReadDiscFile",
+    "_Reset",
+    "_ResetCore",
+    "_RunFrame",
+    "_RunPpcWasmAddiSmoke",
+    "_RunPpcWasmDolphinStateAddiSmoke",
+    "_RunPpcWasmDoublePrecisionArithmeticSmoke",
+    "_RunPpcWasmFloatCompareSmoke",
+    "_RunPpcWasmIntegerBlockSmoke",
+    "_RunPpcWasmMultipleWordMemorySmoke",
+    "_RunPpcWasmPairedQuantizedMemorySmoke",
+    "_RunPpcWasmSinglePrecisionArithmeticSmoke",
+    "_RunPpcWasmStateAddiSmoke",
+    "_RunWasmJitSmoke",
+    "_RunWebGpuCommandStreamGeometryParitySmoke",
+    "_RunWebGpuCommandStreamGeometryRollbackSmoke",
+    "_RunWebGpuDenseUboPacketSmoke",
+    "_RunWebGpuDenseUboRollbackSmoke",
+    "_RunWebGpuVertexManagerGeometryLifecycleSmoke",
+    "_RunWebGpuVertexManagerGeometryParitySmoke",
+    "_RunWebGpuVertexManagerGeometryRangeSmoke",
+    "_RunWebGpuVertexManagerGeometryRollbackSmoke",
+    "_SaveCoreState",
+    "_SaveState",
+    "_SaveStateFile",
+    "_SetAudioMuted",
+    "_SetCachedInterpreterDisableMask",
+    "_SetCorePaused",
+    "_SetCpuCore",
+    "_SetCpuOverclock",
+    "_SetCpuThread",
+    "_SetEmulationSpeed",
+    "_SetFastSoftwareRaster",
+    "_SetInputMask",
+    "_SetInputState",
+    "_SetPpcProfileEnabled",
+    "_SetPpcWasmJitEnabled",
+    "_SetPresentationScale",
+    "_SetRendererFeatureMask",
+    "_SetSoftwareRasterProfileEnabled",
+    "_SetSoftwareTevHotCaseMode",
+    "_SetVideoBackend",
+    "_SetWebGpuDrawProfileEnabled",
+    "_SetWebGpuGeometryPackEnabled",
+    "_SetWebGpuGeometryRangeEnabled",
+    "_SetWebGpuOwnershipTraceEnabled",
+    "_SetWebGpuProducerProfileEnabled",
+    "_SetWebGpuStateCacheEnabled",
+    "_SetWebGpuUboCacheEnabled",
+    "_SetWebGpuUboPackEnabled",
+    "_SetWebGpuUploadArenaMiB",
+    "_SetWgpuDeepDiagnosticsEnabled",
+    "_SetWgpuIdleFifoTailElisionEnabled",
+    "_SetXfbFastPaths",
+    "_StopCore",
+    "_TestDcbxLoopPattern",
+    "_TestPpcWasmDirectCandidate",
+    "_TestPpcWasmDirectCandidateCompiles",
+    "_free",
+    "_malloc"
+  ],
+  "runtimeMethods": [
+    "FS",
+    "HEAPU8",
+    "NODEFS",
+    "PThread",
+    "UTF8ToString",
+    "WORKERFS",
+    "ccall",
+    "cwrap"
+  ],
+  "workerProtocol": {
+    "requestEnvelopeFields": [
+      "id",
+      "type",
+      "payload",
+      "oneWay"
+    ],
+    "responseEnvelopeFields": [
+      "id",
+      "ok",
+      "error"
+    ],
+    "requestTypes": [
+      "bootProbe",
+      "configureAudioWorklet",
+      "load",
+      "loadState",
+      "loadStateFile",
+      "mixAudio",
+      "mountFile",
+      "rendererDiagnostics",
+      "reset",
+      "runFrame",
+      "saveState",
+      "saveStateFile",
+      "setAudioMuted",
+      "setInputMask",
+      "setInputState",
+      "validationBeginWgpuRendererProbeMeasurement",
+      "validationFinalizeWgpuMappedDrain",
+      "validationFinalizeWgpuRendererProbe",
+      "validationFinalizeWgpuReplay",
+      "validationReadCoreProgress",
+      "validationReadJitCacheReadiness",
+      "validationSetCorePaused"
+    ],
+    "notificationFields": {
+      "detachedOglFrame": [
+        "type",
+        "bitmap",
+        "width",
+        "height"
+      ],
+      "status": [
+        "type",
+        "message"
+      ]
+    }
+  },
+  "limitations": [
+    "Two independent builds matched the baked JS, WASM, code, and data identities; gameplay validation remains machine- and scene-specific.",
+    "Legacy patches 0001-0009 are research history and are deliberately excluded from the active source lock.",
+    "The true hardware WebGPU renderer remains experimental and GPU-dependent despite fixed-battle validation on one AMD GPU."
+  ],
+  "runtimeContract": {
+    "requiredRuntimeMethods": [
+      "FS",
+      "HEAPU8",
+      "PThread",
+      "UTF8ToString",
+      "ccall",
+      "cwrap"
+    ],
+    "filesystemRegistry": [
+      "MEMFS"
+    ],
+    "filesystems": [
+      {
+        "name": "WORKERFS",
+        "via": [
+          "Module"
+        ]
+      }
+    ]
+  }
+}
