@@ -5,7 +5,7 @@ import { readGameId } from '../src/game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.3.1';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -230,7 +230,7 @@ async function renderSettings() {
       <small style="color:var(--muted);display:block;margin-top:8px">Games live in Ube’s private storage on this phone. Add Ube to your Home Screen so iOS keeps them.</small></div></div>
     <h2>About</h2>
     <div class="list">
-      <button class="row" type="button" id="copyReport"><span class="tx"><b>Copy last game’s debug report</b><small>Saved as you play, even if the game froze</small></span></button>
+      <button class="row" type="button" id="copyReport"><span class="tx"><b>Copy debug reports</b><small>Your last 3 games, saved as you play, even if one froze</small></span></button>
       <div class="row"><img src="icons/mark.png" alt="" style="width:40px;height:40px;border-radius:12px"><span class="tx"><b>Ube ${VERSION}</b><small>Plays games you dumped from your own discs. No games or system files are included.</small></span></div>
       <a class="row" href="https://github.com/coye2/ube" target="_blank" rel="noopener"><span class="tx"><b>Source code</b><small>github.com/coye2/ube</small></span></a>
       <a class="row" href="LICENSE" target="_blank"><span class="tx"><b>Licenses</b><small>Ube and its emulator core are GPLv2+, built on Dolphin and wasm-dolphin. The 7z unpacker is 7-Zip (LGPL).</small></span></a>

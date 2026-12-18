@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.3.0', page: location.pathname + location.search,
+  app: 'Ube 1.3.1', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -182,8 +182,15 @@ startBtn.onclick = async () => {
         if (p) L.log('ube', `game profile: ${p.renderer} (${p.why || ''})`);
         if (p) host.applyVideoBackend(p.renderer === 'hardware' ? 'WebGPU-Real' : 'Software Renderer');
       }
-      await host.mountFile(file);
-      note2(`mounted, mode ${host.mode}`);
+      const t = performance.now();
+      const secs = () => Math.round((performance.now() - t) / 1000);
+      const tick = setInterval(() => {
+        startBtn.textContent = `Starting… ${secs()} s`;
+        if (secs() % 5 === 0) L.log('ube', `still starting (${secs()} s)${document.hidden ? ', app in background' : ''}`);
+        if (secs() === 20) note.textContent = 'The first start after an update can take a while. Keep Ube open.';
+      }, 1000);
+      try { await host.mountFile(file); } finally { clearInterval(tick); }
+      note2(`mounted in ${((performance.now() - t) / 1000).toFixed(1)} s, mode ${host.mode}`);
       if (host.mode !== 'dolphin') throw new Error('the emulator core didn’t start on this device');
       started = true;
       S.updateGame(game.id, { lastPlayed: Date.now() });
@@ -220,7 +227,7 @@ function sampler() {
   if (i.frame !== prevFrame) { prevFrame = i.frame; frameAt = now; }
   const ring = a.workletRing || {};
   L.sample({
-    run: running ? 1 : 0, fps: r1(i.presentationFps ?? i.fps), core: r1(i.coreFps), spd: r1(i.gameSpeed),
+    mode: host.mode === 'dolphin' ? 'game' : 'idle', run: running ? 1 : 0, fps: r1(i.presentationFps ?? i.fps), core: r1(i.coreFps), spd: r1(i.gameSpeed),
     vis: r1(i.visualChangeFps), maxms: r1(i.presentationMaxIntervalMs), long: i.presentationLongFrameCount ?? '', drop: i.presentationLifetimeDropCount ?? '',
     lag: r1(i.presentationFrameLag), qage: r1(i.presentationQueueAgeMs),
     snd: audio.muted ? 'off' : (a.activeTransport || '?'), ctx: ctx ? ctx.state.slice(0, 3) : '-', ctxadv: r1(ctxAdv),

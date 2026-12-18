@@ -1,7 +1,8 @@
 // Ube's master logger: records launch settings, device, every engine status line, errors, button presses,
 // and a once-a-second sample of video, sound and main-thread health. It saves itself every few seconds, so
 // the report survives a freeze or a reload and can be copied later from Settings.
-const KEY = 'ube.lastReport';
+const KEY = 'ube.reports'; // the last few sessions, newest last
+const KEEP = 5;
 const MAX_EVENTS = 600;
 const MAX_SAMPLES = 240; // four minutes of once-a-second samples
 
@@ -45,7 +46,15 @@ export class Logger {
     const now = performance.now();
     if (!this.dirty || (!force && now - this.savedAt < 3000)) return;
     this.savedAt = now; this.dirty = false;
-    try { localStorage.setItem(KEY, this.text()); } catch { /* storage full: keep going */ }
+    const id = this.header.started;
+    for (let keep = KEEP; keep > 0; keep -= 1) {
+      try {
+        const all = JSON.parse(localStorage.getItem(KEY) || '[]').filter((r) => r.id !== id);
+        all.push({ id, text: this.text() });
+        localStorage.setItem(KEY, JSON.stringify(all.slice(-keep)));
+        return;
+      } catch { /* storage full: keep fewer old sessions and try again */ }
+    }
   }
 
   text() {
@@ -58,5 +67,8 @@ export class Logger {
   }
 }
 
-export const lastReport = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
+// Newest first, separated, so one paste carries the session that went wrong even if a later one started.
+export const lastReport = (n = 3) => {
+  try { return JSON.parse(localStorage.getItem(KEY) || '[]').slice(-n).reverse().map((r) => r.text).join('\n\n######## OLDER SESSION ########\n\n'); } catch { return ''; }
+};
 export { r1 };
