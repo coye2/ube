@@ -698,7 +698,7 @@ $('diagbtn').addEventListener('click', async () => {
   let adapter = 'none';
   try { const a = await navigator.gpu?.requestAdapter(); adapter = a ? JSON.stringify(a.info || {}) : 'no adapter'; } catch (e) { adapter = 'error: ' + e.message; }
   const text = [
-    'gc-webgpu diagnostics ' + new Date().toISOString(),
+    'Ube diagnostics ' + new Date().toISOString(),
     'Browser: ' + navigator.userAgent,
     'Screen: ' + screen.width + 'x' + screen.height + ' @' + devicePixelRatio + ', touch: ' + matchMedia('(pointer:coarse)').matches,
     'WebGPU: ' + (navigator.gpu ? 'present' : 'missing') + ', adapter: ' + adapter + ', crossOriginIsolated: ' + self.crossOriginIsolated,

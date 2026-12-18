@@ -2,7 +2,7 @@
 // block size, then one byte per block saying whether that block is stored) followed by the stored blocks in order.
 // The result is a Blob made of slices of the original file, with one shared block of zeros standing in for every
 // block that is not stored, so reading it reads the original file and nothing is duplicated in storage or memory.
-// Used for engines that cannot read CISO themselves (the Cube engine).
+// Used because the engine cannot read CISO itself.
 const HEADER = 0x8000;
 
 export async function isCiso(file) {

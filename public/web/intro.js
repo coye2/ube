@@ -15,9 +15,7 @@ import { unlockAudio } from '../audio/audio.js';
 import { listGames, gameFile } from '../ube/store.js';
 import { asIsoBlob } from '../ube/ciso-blob.js';
 import { importGame } from '../ube/importer.js';
-import { getSettings, setSettings, updateGame } from '../ube/store.js';
-const ubeEngine = () => getSettings().engine || 'cube';
-window.ubeSetEngine = (v) => setSettings({ engine: v });
+import { updateGame } from '../ube/store.js';
 import { THEMES, savedTheme, saveTheme } from './themes.js';
 const gc = createConsole($('scene'), { onPower: powerOn, onConsole: () => explain(), tag: $('powertag') }).catch((e) => { console.error(e); return null; });
 
@@ -233,8 +231,6 @@ async function powerOn(event) {
     return;
   }
   if (!chosen) { say('Choose a disc first'); flashShelf(); return; }
-  // Ube change: with the Ube engine chosen, a library game opens in Ube's player instead.
-  if (chosen.ubeId && ubeEngine() === 'ube') { location.href = `play?g=${encodeURIComponent(chosen.ubeId)}`; return; }
   busy = true;
   // Unlock audio before fullscreen can consume activation; don't await either.
   unlockAudio(event);
@@ -578,7 +574,7 @@ document.addEventListener('touchend', (e) => {
     window.gcwTrack?.('previous_crash', { game: /\.dol$/i.test(last.game || '') ? pretty(last.game) : 'own game', stats: last.stats, renderer: last.renderer,
       cpu: last.cpu, jitoff: last.jitoff, memory_mib: last.memMiB, jit: last.jit, info: last.info });
     $('crashcopy').onclick = async () => {
-      try { await navigator.clipboard.writeText('gc-webgpu crash report\n' + text); $('crashcopy').textContent = '✓ Copied'; }
+      try { await navigator.clipboard.writeText('Ube crash report\n' + text); $('crashcopy').textContent = '✓ Copied'; }
       catch { const w = open('', '_blank'); if (w) w.document.body.innerText = text; }
     };
     $('crashsafe').onclick = () => { location.search = '?safe'; };          // software renderer
