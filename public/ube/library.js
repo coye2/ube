@@ -5,7 +5,7 @@ import { readGameId } from '../src/game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '1.6.1';
+export const VERSION = '1.6.2';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -32,8 +32,11 @@ function playUrl(game, slot) {
   const s = S.getSettings();
   // jitwarmup=700 and the rest follow wasm-dolphin's recommended playable settings: the speed compiler starts after
   // about 12 s of stable video instead of about a minute.
-  const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed, core: 'upstream', cpu: 'dual', wasmjit: '1', jitwarmup: '700', pacing: 'tick', fastsw: s.picture, oc: s.cpuClock });
+  const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed, core: 'upstream', cpu: 'dual', wasmjit: '1', jitwarmup: '700', fastsw: s.picture, oc: s.cpuClock });
   if (s.renderer !== 'auto') q.set('video', s.renderer);
+  // pacing=tick re-paints the last frame on a steady 60 Hz tick: right for the Processor renderer, but the engine notes it
+  // flickers a stale frame on the Graphics chip, which presents on its own (the engine then uses smooth).
+  if (s.renderer !== 'wgpu') q.set('pacing', 'tick');
   // The engine's saved speed-ups (its JIT cache) grow past 20,000 pieces and can run an iPhone out of memory at start.
   if (!s.jitCache) q.set('nojitcache', '1');
   // Keep the speed booster (JIT) on: its self-shutoff caused 3-5 s near-freezes at 4% speed on iPhone.
@@ -49,6 +52,7 @@ function clearJitCache() {
     try { const r = indexedDB.deleteDatabase('dolphin-jit-cache'); r.onsuccess = r.onerror = r.onblocked = () => resolve(); } catch { resolve(); }
   });
 }
+try { if (!localStorage.getItem('ube.jitcacheOff2')) { S.setSettings({ jitCache: false }); localStorage.setItem('ube.jitcacheOff2', '1'); } } catch { /* fine */ }
 try { if (!localStorage.getItem('ube.jitCleared')) clearJitCache().then(() => localStorage.setItem('ube.jitCleared', '1')); } catch { /* fine */ }
 
 async function renderLibrary() {
@@ -243,7 +247,7 @@ async function renderSettings() {
     <h2>About</h2>
     <div class="list">
       <label class="row"><span class="tx"><b>Speed booster always on</b><small>Stops the multi-second slowdowns. Turn off if a game crashes</small></span>${switchHtml('jitOn', s.jitAlwaysOn !== false)}</label>
-      <label class="row"><span class="tx"><b>Remember speed-ups</b><small>Experimental. Faster first minute, but can stop games starting on iPhone</small></span>${switchHtml('jitc', !!s.jitCache)}</label>
+      <label class="row"><span class="tx"><b>Remember speed-ups</b><small>Experimental. Saving each new speed-up froze games for about a second at a time</small></span>${switchHtml('jitc', !!s.jitCache)}</label>
       <button class="row" type="button" id="clearJit"><span class="tx"><b>Clear saved speed-ups</b><small>Fixes a game that hangs on Starting…</small></span></button>
       <button class="row" type="button" id="copyReport"><span class="tx"><b>Copy debug reports</b><small>Your last 3 games, saved as you play, even if one froze</small></span></button>
       <div class="row"><img src="icons/mark.png" alt="" style="width:40px;height:40px;border-radius:12px"><span class="tx"><b>Ube ${VERSION}</b><small>Plays games you dumped from your own discs. No games or system files are included.</small></span></div>

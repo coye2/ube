@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.6.1', page: location.pathname + location.search,
+  app: 'Ube 1.6.2', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -395,6 +395,7 @@ async function openMenu() {
   el.querySelector('#mRenderer').onclick = () => {
     const onGpu = onGraphicsChip();
     const q = new URLSearchParams(location.search); q.set('video', onGpu ? 'software' : 'wgpu'); q.delete('slot');
+    if (onGpu) q.set('pacing', 'tick'); else q.delete('pacing');
     L.log('ube', `switching renderer to ${onGpu ? 'Processor' : 'Graphics chip'}`); L.maybeSave(true);
     location.href = `play?${q}`;
   };
