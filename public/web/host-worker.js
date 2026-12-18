@@ -14,6 +14,9 @@ let lastMount = null;
 let waitForCardWrites = async () => {};
 let pendingBoots = 0;
 const post = (m, transfer) => self.postMessage(m, transfer || []);
+// Ube change: a heartbeat with disc-read counters (web/dolphin.js counts WORKERFS reads). If this worker is stuck
+// (for example inside a disc read), the heartbeats stop, which the page reports.
+setInterval(() => { const d = globalThis.ubeDisc; post({ t: 'hb', d: d ? { reads: d.reads, bytes: d.bytes, busyMs: d.busy ? Math.round(performance.now() - d.busy) : 0, maxMs: Math.round(d.maxMs) } : null }); if (d) d.maxMs = 0; }, 1000);
 
 function command(text) {
   const p = M.stringToNewUTF8(text);

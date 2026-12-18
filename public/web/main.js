@@ -185,6 +185,7 @@ class Instance {
       notice('Could not access browser storage for in-game saves. Progress may not survive closing this page.');
       return;
     }
+    if (m.t === 'hb') { this.hb = { t: performance.now(), d: m.d }; return; }
     if (m.t === 'log') { if (!/^\s*$/.test(m.s)) log(`[${this.label}] ${m.s}`); }
     else if (m.t === 'fatal') { log(`[${this.label}] FATAL ${m.s}`); $('info').textContent = 'The emulator core failed to start: ' + m.s; }
     else if (m.t === 'memory') {
@@ -723,7 +724,7 @@ const ubeHist = [], ubeSamples = [];
 // of time per phase. CPU: 0 finding code, 1 running translated code, 2 translating, 3 waiting for the graphics thread,
 // 5 slow memory/IO, 6 graphics FIFO hand-over, 7 interpreter, 8 compiling. Graphics: 0 idle, 1 drawing, 2 texture
 // upload, 3 waiting for the page to take commands, 4 waiting for the page to show frames.
-let ubeJit0 = null;   // jit sample: dispatches/s, interpreter calls/s, chain stat 0/s, chain stat 1/s, blocks, modules, fallbacks
+let ubeJit0 = null, ubeDisc0 = null;   // jit sample: dispatches/s, interpreter calls/s, chain stat 0/s, chain stat 1/s, blocks, modules, fallbacks
 const ubeProf = { worker: null, heap: null, cpu: null, gpu: null };
 function ubeProfile(i) {
   if (!i?.ready || ubeProf.heap === i.heap) return;
@@ -772,7 +773,10 @@ setInterval(() => {
     if (ubeJit0 && ubeJit0.heap === i0.heap) jit = cur.map((v, k) => (k < 4 ? (v - ubeJit0.v[k]) >>> 0 : v)).join(',');
     ubeJit0 = { heap: i0.heap, v: cur };
   }
-  const sample = { jit, cpu: ubeProf.cpu, gpu: ubeProf.gpu,
+  const hb = i0?.hb, d = hb?.d;
+  const disc = hb ? { age: Math.round(now - hb.t), reads: d ? d.reads - (ubeDisc0?.reads || 0) : null, mb: d ? Math.round((d.bytes - (ubeDisc0?.bytes || 0)) / 1e5) / 10 : null, maxMs: d?.maxMs ?? null, busyMs: d?.busyMs ?? null } : null;
+  if (d) ubeDisc0 = { reads: d.reads, bytes: d.bytes };
+  const sample = { disc, jit, cpu: ubeProf.cpu, gpu: ubeProf.gpu,
     behind: u ? u[sh + (S.FRAMES_SENT >> 2)] - u[sh + (S.FRAMES_DONE >> 2)] : null, ring: u ? u[sh + (S.CMD_W >> 2)] !== u[sh + (S.CMD_R >> 2)] ? 1 : 0 : null,
     busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
     fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
