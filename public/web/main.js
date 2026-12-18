@@ -169,6 +169,9 @@ class Instance {
     if (budget.fixed) wurl.searchParams.set('grow', '0');
     this.worker = new Worker(wurl, { type: 'module' });
     this.readyPromise = new Promise((res) => { this._res = res; });
+    // Ube change: say in the log when the core is slow to report ready, so a stuck start shows where it stopped.
+    const t0 = performance.now();
+    const watch = setInterval(() => { if (this.ready) return clearInterval(watch); log(`[${label}] [startup] still waiting for the core: ${this.heap ? 'memory shared' : 'no memory yet'}, ${this.coreReady ? 'core ready' : 'core not ready'} after ${Math.round((performance.now() - t0) / 1000)} s`); }, 15000);
     this.worker.onmessage = (e) => this.onMessage(e.data);
     this.worker.onerror = (e) => log(`[${label}] worker error: ${e.message}`);
   }
@@ -188,7 +191,7 @@ class Instance {
       if (m.audio && instances[0] === this) attachAudio(m.buffer, m.audio);  // sound from the first picture only
       this.maybeReady();
     } else if (m.t === 'notify') {
-      if (m.kind === 'ready') { this.coreReady = true; this.maybeReady(); }
+      if (m.kind === 'ready') { this.coreReady = true; log(`[${this.label}] [startup] core ready`); this.maybeReady(); }
       else if (m.kind === 'title') this.title = m.text;
       else log(`[${this.label}] ${m.kind}: ${m.text}`);
       if (m.kind === 'error' || m.kind === 'alert') $('info').textContent = m.text;
@@ -223,6 +226,7 @@ class Instance {
     // release a core that is waiting for a frame go-ahead, so it can stop
     this.releaseFrameWait();
     this.worker.postMessage({ t: 'file', file, name });
+    log(`[${this.label}] [startup] game sent to the core (${file.size} bytes)`);   // Ube change: startup trail for reports
   }
   releaseFrameWait() {
     Atomics.store(this.u32, (this.shared + S.ABORT_WAIT) >> 2, 1);
