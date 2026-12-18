@@ -1,8 +1,8 @@
 // Ube's service worker: opens instantly and works offline. The app shell is cached on install; the emulator engine
 // (about 16 MB) is cached the first time a game starts, so you can play on a plane after one online launch.
-const SHELL = 'ube-shell-v1';
+const SHELL = 'ube-shell-v2';
 const ENGINE = 'ube-engine-f12a2ac';
-const SHELL_FILES = ['./', 'index.html', 'play.html', 'manifest.webmanifest', 'LICENSE',
+const SHELL_FILES = ['./', 'play', 'manifest.webmanifest', 'LICENSE',
   'ube/styles.css', 'ube/store.js', 'ube/ui.js', 'ube/library.js', 'ube/library-profile.js', 'ube/play.js', 'ube/controls.js', 'ube/import-worker.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/mark.png'];
 
@@ -29,5 +29,5 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(fetch(req).then((r) => {
     if (r.ok) caches.open(SHELL).then((c) => c.put(req, r.clone()));
     return r;
-  }).catch(async () => (await caches.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? caches.match('index.html') : Response.error())));
+  }).catch(async () => (await caches.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? caches.match('./') : Response.error())));
 });

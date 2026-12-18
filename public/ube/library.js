@@ -32,7 +32,7 @@ function playUrl(game, slot) {
   const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed });
   if (s.renderer !== 'auto') q.set('video', s.renderer);
   if (slot != null) q.set('slot', slot);
-  return `play.html?${q}`;
+  return `play?${q}`;
 }
 
 async function renderLibrary() {
