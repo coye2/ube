@@ -5,7 +5,7 @@ import { readGameId } from '../src/game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '1.6.2';
+export const VERSION = '1.7.0';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -41,6 +41,8 @@ function playUrl(game, slot) {
   if (!s.jitCache) q.set('nojitcache', '1');
   // Keep the speed booster (JIT) on: its self-shutoff caused 3-5 s near-freezes at 4% speed on iPhone.
   if (s.jitAlwaysOn !== false) q.set('forcejit', '1');
+  // Background compiling is built into Ube's default core; off loads the untouched upstream core instead.
+  if (s.asyncJit === false) q.set('coreid', '4684fa49fd71dcb09ce4f0c305decc224f665f58306f0faf7ce322c2765a9c3c');
   if ((s.soundEngine || 'smooth') === 'smooth') q.set('audiotransport', 'worklet');
   if (slot != null) q.set('slot', slot);
   return `play?${q}`;
@@ -246,6 +248,7 @@ async function renderSettings() {
       <small style="color:var(--muted);display:block;margin-top:8px">Games live in Ube’s private storage on this phone. Add Ube to your Home Screen so iOS keeps them.</small></div></div>
     <h2>About</h2>
     <div class="list">
+      <label class="row"><span class="tx"><b>Background compiling</b><small>Compiles new game code without freezing the game. Turns itself off if it can’t help</small></span>${switchHtml('ajit', s.asyncJit !== false)}</label>
       <label class="row"><span class="tx"><b>Speed booster always on</b><small>Stops the multi-second slowdowns. Turn off if a game crashes</small></span>${switchHtml('jitOn', s.jitAlwaysOn !== false)}</label>
       <label class="row"><span class="tx"><b>Remember speed-ups</b><small>Experimental. Saving each new speed-up froze games for about a second at a time</small></span>${switchHtml('jitc', !!s.jitCache)}</label>
       <button class="row" type="button" id="clearJit"><span class="tx"><b>Clear saved speed-ups</b><small>Fixes a game that hangs on Starting…</small></span></button>
@@ -255,6 +258,7 @@ async function renderSettings() {
       <a class="row" href="LICENSE" target="_blank"><span class="tx"><b>Licenses</b><small>Ube and its emulator core are GPLv2+, built on Dolphin and wasm-dolphin. The 7z unpacker is 7-Zip (LGPL).</small></span></a>
     </div>`;
   page.querySelector('#res').onchange = (e) => S.setSettings({ resolution: e.target.value });
+  page.querySelector('#ajit').onchange = (e) => S.setSettings({ asyncJit: e.target.checked });
   page.querySelector('#jitOn').onchange = (e) => S.setSettings({ jitAlwaysOn: e.target.checked });
   page.querySelector('#jitc').onchange = (e) => S.setSettings({ jitCache: e.target.checked });
   page.querySelector('#clearJit').onclick = async () => { await clearJitCache(); toast('Saved speed-ups cleared'); };

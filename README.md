@@ -24,7 +24,7 @@ npx -y wrangler@3 deploy
 | Part | Where |
 |---|---|
 | Ube's app: library, game screen, controls, storage, offline | `public/ube/`, `public/index.html`, `public/play.html`, `public/sw.js` |
-| Emulator engine: [wasm-dolphin](https://github.com/dougchansan/wasm-dolphin) (Dolphin compiled to WebAssembly), unmodified | `public/src/`, `public/cores/`, `public/provenance/` (from commit f12a2ac0056a) |
+| Emulator engine: [wasm-dolphin](https://github.com/dougchansan/wasm-dolphin) (Dolphin compiled to WebAssembly), with Ube's changes listed below | `public/src/`, `public/cores/`, `public/provenance/` (from commit f12a2ac0056a) |
 | 7z unpacker: [7-Zip](https://www.7-zip.org/) compiled to WebAssembly ([7z-wasm](https://www.npmjs.com/package/7z-wasm) 1.2.0) | `public/ube/7z/` |
 
 ## License and credits
@@ -34,5 +34,13 @@ Ube is free software under the **GNU General Public License v2 or later** (see `
 - **Dolphin** (GPLv2+) by the Dolphin Emulator Project: https://github.com/dolphin-emu/dolphin
 - **wasm-dolphin** (GPLv2+): the WebAssembly port and JavaScript host Ube runs on. Its source, build records and the Dolphin sources it vendors are at https://github.com/dougchansan/wasm-dolphin, and `public/provenance/` pins exactly which ones built the included core.
 - **7-Zip** by Igor Pavlov (GNU LGPL + unRAR restriction): see `public/ube/7z/License.txt` and `public/ube/7z/unRarLicense.txt`.
+
+### Ube's changes to wasm-dolphin
+
+All changes are under GPLv2-or-later, like the files they change, and are marked `Ube change` in the code. The compiled core (`dolphin-core-upstream.wasm`) is byte-for-byte upstream.
+
+- `public/cores/dolphin/dolphin-core-upstream.js`: background JIT tier-up (`UbeAsyncJitLookup`). New blocks compile with `WebAssembly.compile` in the background and run interpreted until ready, instead of a synchronous compile that froze the core during bursts. Falls back to the upstream path on its own if it cannot help.
+- `public/src/upstream-discio-worker.js`: relays the background compiler's reports to the status log.
+- `public/build/core-candidates/4684fa49…/`: the untouched upstream core, used when Settings → Background compiling is off.
 
 Ube is not affiliated with Nintendo or the Dolphin project. GameCube is a trademark of Nintendo.

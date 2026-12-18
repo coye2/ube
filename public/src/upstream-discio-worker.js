@@ -5993,6 +5993,13 @@ async function waitForDolphinJitPthreadBarrier(timeoutMs = 30_000) {
   return false;
 }
 
+// Ube change: relay the core's background-compile reports into the status log.
+function handleUbeAsyncJit(event) {
+  const d = event?.data;
+  if (!d || d.type !== "ube-asyncjit") return;
+  postStatus(`background compile ${d.what}${d.why ? ` (${d.why})` : ""}: started ${d.started}, done ${d.done}, used ${d.hits}, waiting ${d.pending}, failed ${d.fails}`);
+}
+
 export async function installDolphinPthreadChannels(
   moduleInstance,
   { jitCacheEnabled = true } = {}
@@ -6015,7 +6022,9 @@ export async function installDolphinPthreadChannels(
   const transportListeners = [
     ["detached OGL frame", handleDetachedOglFrame],
     ["WebGPU show-image", handleWebGpuShowImage],
-    ["WebGPU command ring", handleWebGpuCmdRing]
+    ["WebGPU command ring", handleWebGpuCmdRing],
+    // Ube: background JIT tier-up reports (see the Ube change in dolphin-core-upstream.js).
+    ["Ube async JIT", handleUbeAsyncJit]
   ];
   for (const worker of workers) {
     for (const [label, listener] of transportListeners) {
