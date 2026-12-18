@@ -55,6 +55,23 @@ export async function createConsole(host, { onPower, onConsole, tag }) {
   disc.visible = false;
   // the lid's round dimple is dark grey in the model, which reads as a disc already inside: make it indigo
   model.traverse((o) => { if (o.isMesh && o.material?.name === 'dimple') { o.material = o.material.clone(); o.material.color.set(0x3d3296); } });
+  // Ube change: console color themes (web/themes.js). The shell, front-panel and dimple materials, with their
+  // original values kept so Indigo returns to the model as shipped.
+  const themed = {};
+  model.traverse((o) => {
+    const m = o.isMesh && o.material;
+    if (m && ['indigo', 'grey', 'dimple'].includes(m.name)) {
+      (themed[m.name] ||= new Set()).add(m);
+      m.userData.orig ||= { color: m.color.clone(), metal: m.metalness, rough: m.roughness };
+    }
+  });
+  const each = (name, fn) => themed[name]?.forEach(fn);
+  function setTheme(t) {
+    const restore = (m) => { m.color.copy(m.userData.orig.color); m.metalness = m.userData.orig.metal; m.roughness = m.userData.orig.rough; };
+    each('indigo', (m) => { restore(m); if (t.body) { m.color.set(t.body); m.metalness = t.metal ?? 0; m.roughness = t.rough ?? m.roughness; } });
+    each('grey', (m) => { restore(m); if (t.accent) m.color.set(t.accent); });
+    each('dimple', (m) => { if (t.body) m.color.set(t.body).multiplyScalar(0.7); else m.color.set(0x3d3296); });
+  }
 
   // a soft halo over the power button, pulsing while it waits to be pressed (hidden when the console is in the way)
   const powerCenter = new THREE.Box3().setFromObject(power).getCenter(new THREE.Vector3());
@@ -169,6 +186,7 @@ export async function createConsole(host, { onPower, onConsole, tag }) {
   });
 
   return {
+    setTheme,
     // the lid opens, the disc is lowered in from above while it turns, settles on the spindle, the lid shuts
     // quick: for returning visitors, the disc is simply in (no lid or disc animation) and the console
     // turns to the power button straight away

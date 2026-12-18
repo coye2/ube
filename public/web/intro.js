@@ -18,6 +18,7 @@ import { importGame } from '../ube/importer.js';
 import { getSettings, setSettings, updateGame } from '../ube/store.js';
 const ubeEngine = () => getSettings().engine || 'cube';
 window.ubeSetEngine = (v) => setSettings({ engine: v });
+import { THEMES, savedTheme, saveTheme } from './themes.js';
 const gc = createConsole($('scene'), { onPower: powerOn, onConsole: () => explain(), tag: $('powertag') }).catch((e) => { console.error(e); return null; });
 
 // ---- remembered discs (file handles kept in IndexedDB; Chrome and Edge only) ----
@@ -493,6 +494,20 @@ function chime() {
   } catch { /* no sound */ }
 }
 
+// Ube change: console color theme picker (footer), applied to the 3D console and the page accent.
+function applyTheme(t) {
+  document.documentElement.style.setProperty('--acc', t.ui);
+  gc.then((c) => c?.setTheme?.(t));
+}
+{
+  const pick = $('ubeTheme');
+  if (pick) {
+    pick.innerHTML = THEMES.map((t) => `<option value="${t.id}">${t.name}</option>`).join('');
+    pick.value = savedTheme().id;
+    pick.addEventListener('change', () => { const t = THEMES.find((x) => x.id === pick.value) || THEMES[0]; saveTheme(t.id); applyTheme(t); });
+  }
+  applyTheme(savedTheme());
+}
 // Ube change: ?g=<id> opens that Ube game straight away.
 fillShelf().then(() => {
   const want = new URLSearchParams(location.search).get('g');

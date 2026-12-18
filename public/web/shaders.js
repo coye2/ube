@@ -681,7 +681,7 @@ struct FOut {
   if (ps.rgba6_format != 0u) { rgb = vec3f(TevResult.rgb >> vec3u(2u)) / 63.0; }
   else { rgb = vec3f(TevResult.rgb) / 255.0; }
   var a: f32;
-  if (ps.dstalpha != 0u) { a = f32(bf(ps.dstalpha, 0u, 8u) >> 2u) / 63.0; }
+  if (ps.dstalpha != 0u${opts.blendAlpha ? ' && false' : ''}) { a = f32(bf(ps.dstalpha, 0u, 8u) >> 2u) / 63.0; } // Ube change: blendAlpha (see gpu.js)
   else { a = f32(TevResult.a >> 2u) / 63.0; }
   out.c0 = vec4f(rgb, a);
   ${opts.dualSrc ? 'out.c1 = vec4f(0.0, 0.0, 0.0, f32(TevResult.a) / 255.0);' : ''}

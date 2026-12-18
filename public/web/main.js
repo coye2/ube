@@ -5,7 +5,7 @@ import * as S from './shared.js';
 import { isStateFile, makeStateFile, STREAM_SLOT_VERSION } from './state-files.js';
 import { removeSlotFile, removeSlotRecord, slotIdentity, slotLockAvailable, withStateSlot } from './state-slots.js';
 import { emulatorMemoryBudget } from './memory-budget.js';
-import { attachAudio, detachAudio } from '../audio/audio.js';
+import { attachAudio, detachAudio, audioStatus } from '../audio/audio.js';
 import { initGPU, GpuRenderer } from './gpu.js';
 import './analytics.js';
 const track = (e, p) => window.gcwTrack?.(e, { game: window.gcwGameLabel || 'own game', ...p });
@@ -705,6 +705,7 @@ $('diagbtn').addEventListener('click', async () => {
     'Renderer: ' + $('renderer').value + ', CPU: ' + $('cpu').value + ', game: ' + (current?.name || 'none'),
     'GPU stats: ' + JSON.stringify(gs),
     'Speed: ' + $('stats').textContent + ' | ' + $('info').textContent,
+    'Sound (Ube): ' + JSON.stringify(audioStatus()),
     '--- log ---', logEl.textContent.slice(-6000),
   ].join('\n');
   try { await navigator.clipboard.writeText(text); $('diagbtn').textContent = '✓ Copied'; }

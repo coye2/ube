@@ -39,13 +39,19 @@ export function unlockAudio(event) {
   lastGesture = event;
   requested = true;
   if (ctx?.state === 'closed') reset(ctx);
+  // Ube change: on iPhone, ask for media playback, so the ring/silent switch does not mute the game and iOS lets the
+  // sound start; without it a web page's sound counts as interface noise.
+  try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch { /* older iOS */ }
   try {
     const create = !ctx;
     if (create) {
       const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
       if (!Context) return;
-      ctx = new Context({ sampleRate: 48000, latencyHint: 'interactive' });
+      try { ctx = new Context({ sampleRate: 48000, latencyHint: 'interactive' }); }
+      catch { ctx = new Context({ latencyHint: 'interactive' }); } // Ube change: a device that refuses 48 kHz still gets sound
     }
+    // Ube change: one silent sample inside the tap finishes the unlock on iOS.
+    try { const b = ctx.createBufferSource(); b.buffer = ctx.createBuffer(1, 1, ctx.sampleRate); b.connect(ctx.destination); b.start(0); } catch { /* fine */ }
     // Start resume inside the gesture, not after addModule or worker boot.
     if (ctx.state !== 'running') ctx.resume().catch(() => {});
     if (create) void prepare(ctx);
@@ -75,6 +81,14 @@ function retryOnGesture(event) {
 }
 for (const name of ['click', 'pointerup', 'keydown', 'drop'])
   addEventListener(name, retryOnGesture, true);
+
+// Ube change: the sound path's state, for the diagnostics report.
+export function audioStatus() {
+  return {
+    session: navigator.audioSession?.type ?? 'n/a', context: ctx ? `${ctx.state} ${ctx.sampleRate} Hz` : 'none',
+    worklet: node ? 'running' : 'none', ring: latest ? `${latest.ring} bytes` : 'not attached yet', requested, muted,
+  };
+}
 
 export function setMuted(value) {
   muted = value;

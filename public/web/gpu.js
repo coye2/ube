@@ -202,11 +202,11 @@ export class GpuRenderer {
     }
     return s;
   }
-  module(dualSrc, pixelDepth) {
-    const key = (dualSrc ? 2 : 0) | (pixelDepth ? 1 : 0);
+  module(dualSrc, pixelDepth, blendAlpha = false) {
+    const key = (dualSrc ? 2 : 0) | (pixelDepth ? 1 : 0) | (blendAlpha ? 4 : 0);
     let m = this.modules.get(key);
     if (!m) {
-      m = this.device.createShaderModule({ code: gxShader({ dualSrc, pixelDepth }) });
+      m = this.device.createShaderModule({ code: gxShader({ dualSrc, pixelDepth, blendAlpha }) });
       m.getCompilationInfo().then((info) => { for (const msg of info.messages) if (msg.type === 'error') this.log(`WGSL error (line ${msg.lineNum}): ${msg.message}`); });
       this.modules.set(key, m);
     }
@@ -370,7 +370,10 @@ export class GpuRenderer {
     if (blendEnable) target.blend = { color: { operation: subtract ? 'reverse-subtract' : 'add', srcFactor: sf(srcF), dstFactor: df(dstF) },
       alpha: { operation: subtractA ? 'reverse-subtract' : 'add', srcFactor: sf(srcFA), dstFactor: df(dstFA) } };
     const testEnable = ds & 1, zUpdate = (ds >> 1) & 1, func = (ds >> 2) & 7;
-    const module = this.module(dual, pixelDepth);
+    // Ube change: without dual-source blending (iPhone and other Apple GPUs in Safari), a draw that wanted it
+    // (destination alpha + blending) blended with the destination-alpha constant instead of the real alpha, which
+    // laid a dark navy veil over every 3D scene. Those draws now output the real (TEV) alpha for the blend.
+    const module = this.module(dual, pixelDepth, !dual && !!useDual && !!blendEnable);
     const topology = TOPOLOGY[prim] || 'triangle-list';
     return this.device.createRenderPipeline({
       layout: this.gxPipelineLayout,

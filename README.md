@@ -51,6 +51,9 @@ Ube's home screen and default player (`public/index.html`, `public/web/`, `publi
 - `web/analytics.js`: analytics removed (and the vendored PostHog library deleted); nothing about play leaves the device.
 - `web/intro.js`: the disc shelf lists the Ube library instead of bundled homebrew; `?g=<id>` opens an Ube game; CISO discs are handed over as ISO Blobs (`public/ube/ciso-blob.js`), since this engine cannot read CISO; “Bring your own game” adds to the Ube library (`public/ube/importer.js`); with Engine set to Ube, power opens Ube's own player (`play`).
 - `web/covers.js`, `index.html`: bundled game covers and credits for the removed homebrew taken out; Ube's title, icons, manifest and service worker; a Library button; an Engine picker in the player's settings.
+- `web/gpu.js`, `web/shaders.js`: on GPUs without dual-source blending (iPhone in Safari), draws that blend with destination alpha now output the real alpha, fixing the dark veil over 3D scenes.
+- `audio/audio.js`, `web/main.js`: iOS playback audio session (sound is not muted by the silent switch), a silent unlock sample, and a `Sound (Ube)` line in the diagnostics.
+- `web/themes.js`, `web/console3d.js`, `web/intro.js`, `index.html`: a Console theme picker with the retail GameCube colours, Japan exclusives included.
 
 Ube's earlier library page (settings, saves, controls) is `public/library.html`.
 
