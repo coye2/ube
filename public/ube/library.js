@@ -4,7 +4,7 @@ import { I, esc, toast, sheet, coverHtml, switchHtml } from './ui.js';
 import { readGameId } from '../src/game-profiles.js';
 import { profileEditor } from './library-profile.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -33,6 +33,7 @@ function playUrl(game, slot) {
   // about 12 s of stable video instead of about a minute.
   const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed, core: 'upstream', cpu: 'dual', wasmjit: '1', jitwarmup: '700', pacing: 'tick', fastsw: s.picture, oc: s.cpuClock });
   if (s.renderer !== 'auto') q.set('video', s.renderer);
+  if ((s.soundEngine || 'smooth') === 'smooth') q.set('audiotransport', 'worklet');
   if (slot != null) q.set('slot', slot);
   return `play?${q}`;
 }
@@ -212,6 +213,7 @@ async function renderSettings() {
   page.innerHTML = `<h2 style="margin-top:0">Performance</h2>
     <div class="list">
       <label class="row"><span class="tx"><b>Resolution</b><small>Lower is faster on older phones</small></span>${sel('res', s.resolution, [['full', 'Full'], ['0.75', '75%'], ['half', 'Half']])}</label>
+      <label class="row"><span class="tx"><b>Sound engine</b><small>Smooth keeps sound clean when the phone is busy</small></span>${sel('snd', s.soundEngine || 'smooth', [['smooth', 'Smooth'], ['classic', 'Classic']])}</label>
       <label class="row"><span class="tx"><b>Layout</b><small>Full screen puts see-through controls on top of the game</small></span>${sel('lay', s.layout || 'tour', [['tour', 'Full screen'], ['split', 'Game above, pad below']])}</label>
       <label class="row"><span class="tx"><b>Full-screen view</b><small>Zoom fills the height and trims the sides</small></span>${sel('view', s.view || 'fit', [['fit', 'Whole picture'], ['zoom', 'Zoom to fill']])}</label>
       <label class="row"><span class="tx"><b>Renderer</b><small>Graphics chip is sharper and can be faster (experimental)</small></span>${sel('ren', s.renderer, [['auto', 'Auto'], ['software', 'Processor'], ['wgpu', 'Graphics chip']])}</label>
@@ -232,6 +234,7 @@ async function renderSettings() {
       <a class="row" href="LICENSE" target="_blank"><span class="tx"><b>Licenses</b><small>Ube and its emulator core are GPLv2+, built on Dolphin and wasm-dolphin. The 7z unpacker is 7-Zip (LGPL).</small></span></a>
     </div>`;
   page.querySelector('#res').onchange = (e) => S.setSettings({ resolution: e.target.value });
+  page.querySelector('#snd').onchange = (e) => S.setSettings({ soundEngine: e.target.value });
   page.querySelector('#lay').onchange = (e) => S.setSettings({ layout: e.target.value });
   page.querySelector('#view').onchange = (e) => S.setSettings({ view: e.target.value });
   page.querySelector('#ren').onchange = (e) => S.setSettings({ renderer: e.target.value });
