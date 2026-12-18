@@ -61,6 +61,12 @@ export class GpuRenderer {
     this.gpu = gpu; this.device = gpu.device; this.canvas = canvas; this.log = log || (() => {});
     this.u32 = new Uint32Array(heap); this.i32 = new Int32Array(heap); this.f32 = new Float32Array(heap); this.u8 = new Uint8Array(heap);
     this.shared = shared;
+    // Ube change: report GPU validation errors and a lost GPU in the log (they were silent), and ?blendfix=0 turns
+    // off the iPhone blending fix below, for testing.
+    this.blendFix = new URLSearchParams(location.search).get('blendfix') !== '0';
+    let gpuErrors = 0;
+    this.device.addEventListener?.('uncapturederror', (e) => { this.stats && this.stats.errors++; if (++gpuErrors <= 12) this.log('GPU error: ' + (e.error?.message || e.error)); });
+    this.device.lost?.then((info) => this.log(`GPU lost (${info.reason}): ${info.message}`));
     this.ctx = canvas.getContext('webgpu');
     this.format = navigator.gpu.getPreferredCanvasFormat();
     this.ctx.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
@@ -373,7 +379,7 @@ export class GpuRenderer {
     // Ube change: without dual-source blending (iPhone and other Apple GPUs in Safari), a draw that wanted it
     // (destination alpha + blending) blended with the destination-alpha constant instead of the real alpha, which
     // laid a dark navy veil over every 3D scene. Those draws now output the real (TEV) alpha for the blend.
-    const module = this.module(dual, pixelDepth, !dual && !!useDual && !!blendEnable);
+    const module = this.module(dual, pixelDepth, this.blendFix && !dual && !!useDual && !!blendEnable);
     const topology = TOPOLOGY[prim] || 'triangle-list';
     return this.device.createRenderPipeline({
       layout: this.gxPipelineLayout,
