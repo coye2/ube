@@ -5,7 +5,7 @@ import { readGameId } from '../src/game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '1.3.1';
+export const VERSION = '1.4.0';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -34,10 +34,20 @@ function playUrl(game, slot) {
   // about 12 s of stable video instead of about a minute.
   const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed, core: 'upstream', cpu: 'dual', wasmjit: '1', jitwarmup: '700', pacing: 'tick', fastsw: s.picture, oc: s.cpuClock });
   if (s.renderer !== 'auto') q.set('video', s.renderer);
+  // The engine's saved speed-ups (its JIT cache) grow past 20,000 pieces and can run an iPhone out of memory at start.
+  if (!s.jitCache) q.set('nojitcache', '1');
   if ((s.soundEngine || 'smooth') === 'smooth') q.set('audiotransport', 'worklet');
   if (slot != null) q.set('slot', slot);
   return `play?${q}`;
 }
+
+// One-time cleanup of the engine's old saved speed-ups, which made starts hang (Ube 1.4).
+function clearJitCache() {
+  return new Promise((resolve) => {
+    try { const r = indexedDB.deleteDatabase('dolphin-jit-cache'); r.onsuccess = r.onerror = r.onblocked = () => resolve(); } catch { resolve(); }
+  });
+}
+try { if (!localStorage.getItem('ube.jitCleared')) clearJitCache().then(() => localStorage.setItem('ube.jitCleared', '1')); } catch { /* fine */ }
 
 async function renderLibrary() {
   const q = $('#search').value.trim().toLowerCase();
@@ -230,12 +240,16 @@ async function renderSettings() {
       <small style="color:var(--muted);display:block;margin-top:8px">Games live in Ube’s private storage on this phone. Add Ube to your Home Screen so iOS keeps them.</small></div></div>
     <h2>About</h2>
     <div class="list">
+      <label class="row"><span class="tx"><b>Remember speed-ups</b><small>Experimental. Faster first minute, but can stop games starting on iPhone</small></span>${switchHtml('jitc', !!s.jitCache)}</label>
+      <button class="row" type="button" id="clearJit"><span class="tx"><b>Clear saved speed-ups</b><small>Fixes a game that hangs on Starting…</small></span></button>
       <button class="row" type="button" id="copyReport"><span class="tx"><b>Copy debug reports</b><small>Your last 3 games, saved as you play, even if one froze</small></span></button>
       <div class="row"><img src="icons/mark.png" alt="" style="width:40px;height:40px;border-radius:12px"><span class="tx"><b>Ube ${VERSION}</b><small>Plays games you dumped from your own discs. No games or system files are included.</small></span></div>
       <a class="row" href="https://github.com/coye2/ube" target="_blank" rel="noopener"><span class="tx"><b>Source code</b><small>github.com/coye2/ube</small></span></a>
       <a class="row" href="LICENSE" target="_blank"><span class="tx"><b>Licenses</b><small>Ube and its emulator core are GPLv2+, built on Dolphin and wasm-dolphin. The 7z unpacker is 7-Zip (LGPL).</small></span></a>
     </div>`;
   page.querySelector('#res').onchange = (e) => S.setSettings({ resolution: e.target.value });
+  page.querySelector('#jitc').onchange = (e) => S.setSettings({ jitCache: e.target.checked });
+  page.querySelector('#clearJit').onclick = async () => { await clearJitCache(); toast('Saved speed-ups cleared'); };
   page.querySelector('#copyReport').onclick = async () => {
     const r = lastReport();
     if (!r) return toast('No report yet. Play a game first.');

@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.3.1', page: location.pathname + location.search,
+  app: 'Ube 1.4.0', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -44,7 +44,7 @@ function showLog(extra) {
 const copyReport = async () => { L.maybeSave(true); try { await navigator.clipboard.writeText(L.text()); toast('Report copied. Paste it to Claude.'); } catch { toast('Couldn’t copy'); } };
 $('#copyLog').onclick = copyReport;
 // Safe start: only the settings Ube 1.0 launched with, nothing experimental.
-$('#safeBtn').onclick = () => { location.href = `play?${new URLSearchParams({ g: game.id, present: 'full', speed: '1', safe: '1' })}`; };
+$('#safeBtn').onclick = () => { location.href = `play?${new URLSearchParams({ g: game.id, present: 'full', speed: '1', nojitcache: '1', safe: '1' })}`; };
 $('#waitBtn').onclick = () => { overlay.hidden = true; resume(); };
 let running = false, started = false, lastInfo = null, sessionStart = 0, reopening = false;
 
@@ -187,7 +187,8 @@ startBtn.onclick = async () => {
       const tick = setInterval(() => {
         startBtn.textContent = `Starting… ${secs()} s`;
         if (secs() % 5 === 0) L.log('ube', `still starting (${secs()} s)${document.hidden ? ', app in background' : ''}`);
-        if (secs() === 20) note.textContent = 'The first start after an update can take a while. Keep Ube open.';
+        if (secs() === 20) note.textContent = 'This is taking longer than usual. Keep Ube open.';
+        if (secs() === 45) { note.textContent = 'Still starting. If it stays stuck, close Ube, reopen it and try Safe start.'; showLog('start is taking over 45 s'); }
       }, 1000);
       try { await host.mountFile(file); } finally { clearInterval(tick); }
       note2(`mounted in ${((performance.now() - t) / 1000).toFixed(1)} s, mode ${host.mode}`);
