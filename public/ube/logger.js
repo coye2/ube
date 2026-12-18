@@ -3,7 +3,7 @@
 // the report survives a freeze or a reload and can be copied later from Settings.
 const KEY = 'ube.reports'; // the last few sessions, newest last
 const KEEP = 5;
-const MAX_EVENTS = 600;
+const MAX_EVENTS = 800;
 const MAX_SAMPLES = 240; // four minutes of once-a-second samples
 
 const t0 = performance.now();
@@ -23,8 +23,8 @@ export class Logger {
     this.dirty = false;
   }
 
-  log(cat, msg) {
-    const line = `${stamp()} [${cat}] ${String(msg).replace(/\s+/g, ' ').slice(0, 400)}`;
+  log(cat, msg, max = 400) {
+    const line = `${stamp()} [${cat}] ${String(msg).replace(/\s+/g, ' ').slice(0, max)}`;
     const last = this.events[this.events.length - 1];
     // Collapse repeats so a noisy loop cannot push everything else out.
     if (last && last.line === line.slice(line.indexOf(' ') + 1)) { last.n += 1; last.at = stamp(); }

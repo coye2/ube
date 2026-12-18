@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.5.2', page: location.pathname + location.search,
+  app: 'Ube 1.6.0', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -225,6 +225,30 @@ startBtn.onclick = async () => {
   }
 };
 
+// Graphics chip renderer: pull the engine's renderer diagnostics every 5 s, and in full when the picture stalls.
+const seenDiag = { errors: 0, printErr: 0, status: 0, fatal: 0 };
+let diagBusy = false;
+const brief = (o, n = 900) => { try { return JSON.stringify(o, (k, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v)).slice(0, n); } catch { return String(o); } };
+async function gpuDiagnostics(full) {
+  if (diagBusy || host.mode !== 'dolphin' || !host.adapter?.request) return;
+  diagBusy = true;
+  try {
+    const d = await host.adapter.request('rendererDiagnostics');
+    const fresh = (key, list) => { const out = (list || []).slice(seenDiag[key]); seenDiag[key] = (list || []).length; return out; };
+    for (const e of fresh('errors', d.errors)) L.log('gpu-error', brief(e, 600), 600);
+    for (const e of fresh('printErr', d.emscriptenPrintErr)) L.log('core-stderr', brief(e, 400));
+    for (const e of fresh('fatal', d.fatalStatusHistory)) L.log('gpu-fatal', brief(e, 600), 600);
+    for (const e of fresh('status', d.statusHistory)) L.log('gpu-status', brief(e, 300));
+    L.log('gpu', `presenter ${d.activePresenterBackend} · cadence ${brief(d.wgpuVisualCadence, 500)} · transport ${brief(d.workerTransport, 500)}`, 1200);
+    if (full) {
+      for (const k of ['runtimeConfig', 'outputContract', 'wgpuReplayClassifier', 'wgpuReplayOps', 'wgpuSemanticRuntime', 'wgpuOwnershipTrace', 'metrics', 'coreSelection'])
+        L.log('gpu-dump', `${k}: ${brief(d[k], 2500)}`, 2600);
+    }
+  } catch (e) { L.log('gpu', `diagnostics failed: ${e.message}`); }
+  diagBusy = false;
+}
+let diagTick = 0;
+
 // Once a second: video, sound and main-thread health, plus warnings when something stalls.
 let prevAudio = null, prevTick = 0, prevCtxTime = 0, prevFrame = -1, frameAt = 0, flags = {};
 function sampler() {
@@ -248,10 +272,12 @@ function sampler() {
   });
   prevAudio = a; maxRafGap = 0; inputChanges = 0;
   if (!running || !started) return;
+  if (onGraphicsChip() && ++diagTick % 5 === 0) gpuDiagnostics(diagTick === 10);
   const warn = (k, on, msg) => { if (on && !flags[k]) L.log('warn', msg); if (!on && flags[k]) L.log('ok', `${k} recovered`); flags[k] = on; };
   warn('game', now - frameAt > 2500, 'game frame counter stopped (emulation stalled)');
   const stalled = (i.presentationFps ?? 0) === 0 && (i.coreFps ?? 0) > 0;
   if (stalled && !flags.picture) status(onGraphicsChip() ? 'The picture stopped. Pause → Renderer to switch to Processor.' : 'The picture stopped. Pause → Restart if it doesn’t come back.');
+  if (stalled && !flags.picture) gpuDiagnostics(true);
   warn('picture', stalled, `picture stopped while the game still runs (video output stalled, ${onGraphicsChip() ? 'Graphics chip' : 'Processor'})`);
   warn('mainthread', drift > 400, `page was blocked for ${Math.round(drift)} ms`);
   warn('sound', !audio.muted && ctx && ctx.state !== 'running', `sound context is ${ctx?.state}`);
