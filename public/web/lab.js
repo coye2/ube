@@ -52,7 +52,7 @@ async function runJob(job, say) {
   // settings for this test
   const ov = (window.ubeOverrides ||= {});
   for (const k of Object.keys(ov)) delete ov[k];
-  for (const k of ['oc', 'jitoff', 'ini']) if (p[k] != null) ov[k] = p[k];
+  for (const k of ['oc', 'jitoff', 'ini', 'tune']) if (p[k] != null) ov[k] = p[k];
   if (p.dual != null) $('dual').checked = !!Number(p.dual);
   if (p.cpu != null) $('cpu').value = String(p.cpu);
   if (p.ir != null) $('ir').value = String(p.ir);

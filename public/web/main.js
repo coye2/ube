@@ -226,6 +226,11 @@ class Instance {
     this.cmd('set ir ' + $('ir').value);
     this.cmd('set speed ' + ($('uncap').checked ? 0 : 1));
     Atomics.store(this.u32, (this.shared + S.JIT_OFF) >> 2, ubeJitOff());
+    // Ube change: translator tuning (?tune=hot,batch,slices,max), only on a core that has the tuning words
+    if (this.u32[(this.shared + S.TUNE + 28) >> 2] === 0x31454255) {
+      const t = String(ubeParam('tune') || '').split(',').map((x) => Math.max(0, Number(x) || 0));
+      for (let k = 0; k < 4; k++) this.u32[((this.shared + S.TUNE) >> 2) + k] = t[k] || 0;
+    }
     this.meas = null; this.speedAvg = null; this.pending = null;
     // release a core that is waiting for a frame go-ahead, so it can stop
     this.releaseFrameWait();
@@ -743,7 +748,7 @@ const ubeRun = Math.random().toString(36).slice(2, 10);
 let ubeSampleSent = 0;
 function ubeConfig() {
   return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
-    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
+    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
 }
 window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
