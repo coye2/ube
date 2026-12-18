@@ -13,9 +13,11 @@ const track = (e, p) => window.gcwTrack?.(e, { game: window.gcwGameLabel || 'own
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const logEl = $('log');
+const ubeLogQueue = [];
 let snapshotBusy = false;
 function log(s) {
   logEl.textContent += s + '\n';
+  ubeLogQueue.push(s); if (ubeLogQueue.length > 400) ubeLogQueue.splice(0, ubeLogQueue.length - 400);   // Ube change: for reports
   if (/\[startup\]|booted|WebGPU adapter/.test(s)) setTimeout(() => window.saveReport?.(), 0);
   if (logEl.textContent.length > 20000) logEl.textContent = logEl.textContent.slice(-15000);
   logEl.scrollTop = logEl.scrollHeight;
@@ -222,7 +224,7 @@ class Instance {
     this.cmd('set dualcore ' + ($('dual').checked ? 1 : 0));
     this.cmd('set ir ' + $('ir').value);
     this.cmd('set speed ' + ($('uncap').checked ? 0 : 1));
-    Atomics.store(this.u32, (this.shared + S.JIT_OFF) >> 2, params.has('jitoff') ? Number(params.get('jitoff')) : defaultJitOff());
+    Atomics.store(this.u32, (this.shared + S.JIT_OFF) >> 2, ubeJitOff());
     this.meas = null; this.speedAvg = null; this.pending = null;
     // release a core that is waiting for a frame go-ahead, so it can stop
     this.releaseFrameWait();
@@ -699,23 +701,50 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 
 // Ube change: Dolphin settings written as a game INI before boot. ?oc=75 runs the emulated CPU at 75% clock (less
 // work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
+// Ube Lab (web/lab.js) sets test settings here; otherwise they come from the address (?oc=…, ?jitoff=…).
+const ubeOverrides = (window.ubeOverrides ||= {});
+const ubeParam = (k) => (k in ubeOverrides ? String(ubeOverrides[k]) : params.has(k) ? params.get(k) : null);
+const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : (isIOS() ? 70 : 100));
+const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : defaultJitOff());
 function ubeGameIni() {
   const lines = [];
-  const oc = params.has('oc') ? Number(params.get('oc')) : (isIOS() ? 70 : 0);   // iPhone/iPad default: 70%
+  const oc = ubeOc();   // iPhone/iPad default: 70%
   if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 // Ube change: where the time goes, for reports. Each second: how much of the page's main thread the WebGPU replay
 // used, the longest gap between animation frames (a stall on the main thread), and the core's speed then.
 let ubeLoad = 'measuring', ubeBusy0 = 0, ubeT0 = performance.now(), ubeGap = 0, ubeLastRaf = 0;
-const ubeHist = [];
+const ubeHist = [], ubeSamples = [];
+// Ube change: reports go to this site's own Worker (/__ube/report, stored in the owner's Cloudflare D1), every 30 s
+// while a game runs and when Ube Lab asks; nothing goes anywhere else. ?noreport turns it off.
+const ubeRun = Math.random().toString(36).slice(2, 10);
+let ubeSampleSent = 0;
+function ubeConfig() {
+  return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
+    oc: ubeOc(), jitoff: ubeJitOff(), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
+}
+window.ubeReport = (kind, extra = {}) => {
+  if (params.has('noreport')) return Promise.resolve();
+  const i0 = instances[0];
+  const body = { run: ubeRun, kind, time: new Date().toISOString(), ua: navigator.userAgent, game: current?.name || null, config: ubeConfig(),
+    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
+    samples: ubeSamples.slice(ubeSampleSent), log: ubeLogQueue.splice(0).join('\n').slice(-20000), ...extra };
+  ubeSampleSent = ubeSamples.length;
+  return fetch('/__ube/report', { method: 'POST', body: JSON.stringify(body), keepalive: true, headers: { 'content-type': 'application/json' } }).catch(() => {});
+};
+setInterval(() => { if (current && instances[0]?.ready) window.ubeReport('periodic'); }, 30000);
+addEventListener('pagehide', () => { if (current) window.ubeReport('leave'); });
 (function raf(t) { if (ubeLastRaf) ubeGap = Math.max(ubeGap, t - ubeLastRaf); ubeLastRaf = t; requestAnimationFrame(raf); })(performance.now());
 setInterval(() => {
   const g = instances.find((i) => i.gpu), now = performance.now(), busy = g?.gpu?.stats?.busyMs || 0;
   const i0 = instances[0];
-  ubeHist.push(`${Math.round(100 * (busy - ubeBusy0) / (now - ubeT0))}%/${Math.round(ubeGap)}ms/${Math.round((i0?.speed || 0) * 100)}%`);
+  const sample = { busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
+    fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
+  ubeSamples.push(sample); if (ubeSamples.length > 600) ubeSamples.shift();
+  ubeHist.push(`${sample.busy}%/${sample.gap}ms/${sample.speed}%`);
   if (ubeHist.length > 10) ubeHist.shift();
-  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${params.has('jitoff') ? params.get('jitoff') : defaultJitOff()}, oc ${params.get("oc") || (isIOS() ? 70 : 100)}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
+  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${ubeJitOff()}, oc ${ubeOc()}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
   ubeBusy0 = busy; ubeT0 = now; ubeGap = 0;
 }, 1000);
 // Everything useful for a bug report, copied in one tap (phones have no developer console).

@@ -1,7 +1,12 @@
-// Ube is all static files, served by Cloudflare with the isolation headers in public/_headers
-// (SharedArrayBuffer, which the emulator needs, only works on a cross-origin-isolated page).
+// Ube: static files in public/ (served with the isolation headers in public/_headers; SharedArrayBuffer, which the
+// emulator needs, only works on a cross-origin-isolated page), plus worker.js for Ube Lab's reports and test queue,
+// kept in this account's D1 database "ube-reports".
 {
   "name": "ube",
+  "main": "worker.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./public" }
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ube-reports", "database_id": "4bd60fb8-161b-4363-a939-c802c1db3787" }
+  ]
 }
