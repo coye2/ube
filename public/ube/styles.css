@@ -173,3 +173,6 @@ body:has(.fab:not([hidden])) .toast { bottom: calc(176px + var(--safe-b)); }
 a.row { text-decoration: none; color: inherit; }
 a.row .tx small { color: var(--muted); }
 .row select { max-width: 55%; font-size: 15px; }
+/* The keys sit right above the home bar instead of leaving a dead strip under them. */
+.controls { padding-bottom: max(8px, calc(var(--safe-b) - 14px)); }
+.play-root { height: 100dvh; bottom: auto; }

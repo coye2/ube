@@ -29,7 +29,9 @@ for (const b of document.querySelectorAll('.nav button')) b.addEventListener('cl
 /* ---------- Library ---------- */
 function playUrl(game, slot) {
   const s = S.getSettings();
-  const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed });
+  // jitwarmup=700 and the rest follow wasm-dolphin's recommended playable settings: the speed compiler starts after
+  // about 12 s of stable video instead of about a minute.
+  const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed, core: 'upstream', cpu: 'dual', wasmjit: '1', jitwarmup: '700', pacing: 'tick', fastsw: s.picture, oc: s.cpuClock, audiolead: s.soundBuffer });
   if (s.renderer !== 'auto') q.set('video', s.renderer);
   if (slot != null) q.set('slot', slot);
   return `play?${q}`;
@@ -210,7 +212,10 @@ async function renderSettings() {
   page.innerHTML = `<h2 style="margin-top:0">Performance</h2>
     <div class="list">
       <label class="row"><span class="tx"><b>Resolution</b><small>Lower is faster on older phones</small></span>${sel('res', s.resolution, [['full', 'Full'], ['0.75', '75%'], ['half', 'Half']])}</label>
-      <label class="row"><span class="tx"><b>Renderer</b><small>Auto picks per game</small></span>${sel('ren', s.renderer, [['auto', 'Auto'], ['software', 'Software'], ['wgpu', 'Graphics chip']])}</label>
+      <label class="row"><span class="tx"><b>Renderer</b><small>Graphics chip is sharper and can be faster (experimental)</small></span>${sel('ren', s.renderer, [['auto', 'Auto'], ['software', 'Processor'], ['wgpu', 'Graphics chip']])}</label>
+      <label class="row"><span class="tx"><b>Picture</b><small>For the Processor renderer</small></span>${sel('pic', s.picture, [['0', 'Sharp (slowest)'], ['1', 'Balanced'], ['3', 'Fast (blocky)']])}</label>
+      <label class="row"><span class="tx"><b>CPU clock</b><small>Lower speeds up many games; too low can glitch</small></span>${sel('oc', s.cpuClock, [['1', '100%'], ['0.85', '85%'], ['0.7', '70%'], ['0.5', '50%']])}</label>
+      <label class="row"><span class="tx"><b>Sound buffer</b><small>Bigger rides out slowdowns, so less crackle</small></span>${sel('snd', s.soundBuffer, [['0.12', 'Small'], ['0.25', 'Medium'], ['0.4', 'Large']])}</label>
       <label class="row"><span class="tx"><b>Game speed</b></span>${sel('spd', s.speed, [['1', 'Normal'], ['unlimited', 'As fast as possible']])}</label>
       <label class="row"><span class="tx"><b>Show speed and FPS</b><small>A small readout on the game</small></span>${switchHtml('hud', s.showHud)}</label>
     </div>
@@ -227,6 +232,9 @@ async function renderSettings() {
   page.querySelector('#res').onchange = (e) => S.setSettings({ resolution: e.target.value });
   page.querySelector('#ren').onchange = (e) => S.setSettings({ renderer: e.target.value });
   page.querySelector('#spd').onchange = (e) => S.setSettings({ speed: e.target.value });
+  page.querySelector('#pic').onchange = (e) => S.setSettings({ picture: e.target.value });
+  page.querySelector('#oc').onchange = (e) => S.setSettings({ cpuClock: e.target.value });
+  page.querySelector('#snd').onchange = (e) => S.setSettings({ soundBuffer: e.target.value });
   page.querySelector('#hud').onchange = (e) => S.setSettings({ showHud: e.target.checked });
 }
 
