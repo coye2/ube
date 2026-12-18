@@ -27,8 +27,11 @@ export default {
       }
       if (url.pathname === '/__ube/done' && req.method === 'POST') {
         const j = await req.json();
-        await env.DB.prepare("UPDATE jobs SET status = 'done', finished = datetime('now'), result = ? WHERE id = ?")
-          .bind(JSON.stringify(j.result ?? null).slice(0, 65536), Number(j.id) || 0).run();
+        // a test cut short because Safari went to the background goes back in the queue
+        const again = j.result?.outcome === 'interrupted';
+        await env.DB.prepare(again ? "UPDATE jobs SET status = 'queued', started = NULL WHERE id = ?"
+          : "UPDATE jobs SET status = 'done', finished = datetime('now'), result = ? WHERE id = ?")
+          .bind(...(again ? [Number(j.id) || 0] : [JSON.stringify(j.result ?? null).slice(0, 65536), Number(j.id) || 0])).run();
         return json({ ok: true });
       }
       return json({ error: 'not found' }, 404);

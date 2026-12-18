@@ -40,6 +40,7 @@ async function loop(say) {
   try { carried = q.has('job') ? JSON.parse(q.get('job')) : null; } catch { carried = null; }
   for (;;) {
     let job = {};
+    while (document.visibilityState !== 'visible') await sleep(2000);   // tests only run with Safari on screen
     if (carried) { job = carried; carried = null; }
     else {
       try { job = await (await fetch('/__ube/next', { cache: 'no-store' })).json(); } catch { /* offline: try again */ }
@@ -81,12 +82,15 @@ async function runJob(job, say) {
   gcw.load(file, name);
 
   const speeds = [], fpss = [];
-  let zero = 0, ran = false, outcome = 'ok';
+  let zero = 0, ran = false, outcome = 'ok', hidden = 0;
   const t0 = performance.now();
   for (;;) {
     await sleep(1000);
     const i = gcw.instances[0], el = (performance.now() - t0) / 1000;
     const running = i?.ready && i.state() === 2, sp = running ? (i.speed || 0) : 0;
+    // Safari slows a page down hard while it is not on screen (another app, the screen locked): such a test
+    // measures nothing useful, so it goes back in the queue
+    if (document.visibilityState !== 'visible' || !document.hasFocus?.()) { if (++hidden >= 3) { outcome = 'interrupted'; break; } continue; }
     if (running && sp > 0.02) { ran = true; zero = 0; speeds.push(sp); fpss.push(i.fps || 0); }
     else if (ran) zero++;
     say(`test ${job.id} · ${Object.entries(p).map(([k, v]) => `${k} ${v}`).join(', ')} · ${Math.round(el)}/${seconds} s · speed ${Math.round(sp * 100)}%`);
