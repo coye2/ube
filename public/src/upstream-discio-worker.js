@@ -8909,6 +8909,10 @@ export async function prepareAotFirstLaunch(file, {
       onHelperFailure: (why) => postStatus(`aot: assembler worker failed (${why}); regions assembled on this worker`) })
     : null;
   const flow = createAotFirstLaunch({
+    // Ube change: load the region cache before the boot (up to bootBudgetMs, 1.5 s). Loaded after the first image
+    // (upstream default) it compiled on this worker during play, and on iPhone that froze the core and its sound
+    // for about a second at a time over the first ~20 s of a launch.
+    loadBeforeBoot: true,
     discKey,
     coreHash,
     keyParts,

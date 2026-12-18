@@ -42,5 +42,6 @@ Under GPLv2-or-later like the files they change, and marked `Ube change` in the 
 
 - `public/src/ube-ciso.js` (new): a read-only ISO view of a CISO disc.
 - `public/src/aot-cache.js` (`readDiscKeyFromFile`) and `public/src/aot-recomp.js` (`fileReader`): read the disc through that view, so ahead-of-time compiling works on `.ciso` files (the core already reads CISO natively).
+- `public/src/upstream-discio-worker.js`: `loadBeforeBoot: true` for the region cache, so cached regions load before the boot instead of compiling on the disc worker during play.
 
 Ube is not affiliated with Nintendo or the Dolphin project. GameCube is a trademark of Nintendo.

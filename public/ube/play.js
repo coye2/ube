@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 2.0.1', engine: 'Remenby31/wasm-dolphin aff2fd5', page: location.pathname + location.search,
+  app: 'Ube 2.0.2', engine: 'Remenby31/wasm-dolphin aff2fd5', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -283,7 +283,7 @@ function sampler() {
   warn('game', now - frameAt > 2500, 'game frame counter stopped (emulation stalled)');
   const stalled = (i.presentationFps ?? 0) === 0 && (i.coreFps ?? 0) > 0;
   if (stalled && !flags.picture) status(onGraphicsChip() ? 'The picture stopped. Pause → Renderer to switch to Processor.' : 'The picture stopped. Pause → Restart if it doesn’t come back.');
-  if (stalled && !flags.picture) gpuDiagnostics(true);
+  if (stalled && !flags.picture && onGraphicsChip()) gpuDiagnostics(true);
   warn('picture', stalled, `picture stopped while the game still runs (video output stalled, ${onGraphicsChip() ? 'Graphics chip' : 'Processor'})`);
   warn('mainthread', drift > 400, `page was blocked for ${Math.round(drift)} ms`);
   warn('sound', !audio.muted && ctx && ctx.state !== 'running', `sound context is ${ctx?.state}`);

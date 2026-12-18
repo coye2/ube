@@ -5,7 +5,7 @@ import { readGameId } from './game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '2.0.1';
+export const VERSION = '2.0.2';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
