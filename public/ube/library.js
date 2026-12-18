@@ -5,7 +5,7 @@ import { readGameId } from './game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '2.0.2';
+export const VERSION = '2.1.0';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -30,6 +30,8 @@ for (const b of document.querySelectorAll('.nav button')) b.addEventListener('cl
 /* ---------- Library ---------- */
 function playUrl(game, slot) {
   const s = S.getSettings();
+  // The Cube engine (gamecube-webgpu) has its own player page; it opens the game straight from Ube's storage.
+  if (s.engine === 'cube') return `cube/?g=${encodeURIComponent(game.id)}`;
   // Ube runs Remenby31/wasm-dolphin, which picks Safari-specific engine defaults by itself, so only Ube's own
   // choices go in the address.
   const q = new URLSearchParams({ g: game.id, present: s.resolution, speed: s.speed, fastsw: s.picture, oc: s.cpuClock });
@@ -229,6 +231,7 @@ async function renderSettings() {
     <div class="list">
       <label class="row"><span class="tx"><b>Resolution</b><small>Lower is faster on older phones</small></span>${sel('res', s.resolution, [['full', 'Full'], ['0.75', '75%'], ['half', 'Half']])}</label>
       <label class="row"><span class="tx"><b>Sound engine</b><small>Smooth keeps sound clean when the phone is busy</small></span>${sel('snd', s.soundEngine || 'smooth', [['smooth', 'Smooth'], ['classic', 'Classic']])}</label>
+      <label class="row"><span class="tx"><b>Engine</b><small>Cube is a second Dolphin port with its own player and a faster CPU translator. Experimental</small></span>${sel('eng', s.engine || 'ube', [['ube', 'Ube'], ['cube', 'Cube']])}</label>
       <label class="row"><span class="tx"><b>Layout</b><small>Full screen puts see-through controls on top of the game</small></span>${sel('lay', s.layout || 'tour', [['tour', 'Full screen'], ['split', 'Game above, pad below']])}</label>
       <label class="row"><span class="tx"><b>Full-screen view</b><small>Zoom fills the height and trims the sides</small></span>${sel('view', s.view || 'fit', [['fit', 'Whole picture'], ['zoom', 'Zoom to fill']])}</label>
       <label class="row"><span class="tx"><b>Renderer</b><small>Graphics chip is sharper and can be faster (experimental)</small></span>${sel('ren', s.renderer, [['auto', 'Auto'], ['software', 'Processor'], ['wgpu', 'Graphics chip']])}</label>
@@ -258,6 +261,7 @@ async function renderSettings() {
     try { await navigator.clipboard.writeText(r); toast('Report copied. Paste it to Claude.'); } catch { toast('Couldn’t copy'); }
   };
   page.querySelector('#snd').onchange = (e) => S.setSettings({ soundEngine: e.target.value });
+  page.querySelector('#eng').onchange = (e) => S.setSettings({ engine: e.target.value });
   page.querySelector('#lay').onchange = (e) => S.setSettings({ layout: e.target.value });
   page.querySelector('#view').onchange = (e) => S.setSettings({ view: e.target.value });
   page.querySelector('#ren').onchange = (e) => S.setSettings({ renderer: e.target.value });
