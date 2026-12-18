@@ -42,7 +42,8 @@ async function loop(say) {
     if (!job.id) { say('waiting for the next test… (checks every 15 s)'); await sleep(15000); continue; }
     const r = await runJob(job, say);
     try { await fetch('/__ube/done', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: job.id, result: r }) }); } catch { /* recorded in the report anyway */ }
-    if (r.outcome !== 'ok') { say(`test ${job.id}: ${r.outcome}. Restarting the emulator…`); await sleep(1500); location.replace('/?lab=1&resume=1'); return; }
+    // every test starts from a fresh page and emulator: a second boot in the same page runs slower, so results would mix
+    say(`test ${job.id}: ${r.outcome}. Next test…`); await sleep(1500); location.replace('/?lab=1&resume=1'); return;
   }
 }
 

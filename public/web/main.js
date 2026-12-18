@@ -704,11 +704,11 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 // Ube Lab (web/lab.js) sets test settings here; otherwise they come from the address (?oc=…, ?jitoff=…).
 const ubeOverrides = (window.ubeOverrides ||= {});
 const ubeParam = (k) => (k in ubeOverrides ? String(ubeOverrides[k]) : params.has(k) ? params.get(k) : null);
-const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : (isIOS() ? 70 : 100));
+const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : 100);
 const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : defaultJitOff());
 function ubeGameIni() {
   const lines = [];
-  const oc = ubeOc();   // iPhone/iPad default: 70%
+  const oc = ubeOc();
   if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
   return lines.length ? lines.join('\n') + '\n' : '';
 }
@@ -731,7 +731,10 @@ window.ubeReport = (kind, extra = {}) => {
     gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
     samples: ubeSamples.slice(ubeSampleSent), log: ubeLogQueue.splice(0).join('\n').slice(-20000), ...extra };
   ubeSampleSent = ubeSamples.length;
-  return fetch('/__ube/report', { method: 'POST', body: JSON.stringify(body), keepalive: true, headers: { 'content-type': 'application/json' } }).catch(() => {});
+  const data = JSON.stringify(body);
+  // keepalive only when the page is going away (Safari caps keepalive bodies); a failed send is noted in the log
+  return fetch('/__ube/report', { method: 'POST', body: data, keepalive: kind === 'leave' && data.length < 60000, headers: { 'content-type': 'application/json' } })
+    .then((r) => { if (!r.ok) log(`[ube] report not stored (${r.status})`); }).catch((e) => log('[ube] report not sent: ' + e.message));
 };
 setInterval(() => { if (current && instances[0]?.ready) window.ubeReport('periodic'); }, 30000);
 addEventListener('pagehide', () => { if (current) window.ubeReport('leave'); });
