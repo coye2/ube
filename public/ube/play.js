@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 1.5.1', page: location.pathname + location.search,
+  app: 'Ube 1.5.2', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,
@@ -91,8 +91,12 @@ function onFrame(info) {
   const now = performance.now();
   if (!settings.showHud || now - hudAt < 500) return;
   hudAt = now;
-  const fps = Math.round(info.presentationFps ?? info.fps ?? 0), speed = Math.round(info.gameSpeed ?? 0);
+  // Show the game's real picture rate where the engine measures it (the Processor renderer hashes each new picture);
+  // the display rate alone said 60 while Wind Waker was drawing 6-8 new pictures a second.
+  const real = info.visualSampleSource === 'xfb-hash' && Number.isFinite(info.visualChangeFps);
+  const fps = Math.round(real ? info.visualChangeFps : (info.presentationFps ?? info.fps ?? 0)), speed = Math.round(info.gameSpeed ?? 0);
   $('#hudFps').textContent = fps;
+  $('#hudFps').className = real && fps < 25 ? 'slow' : '';
   const sp = $('#hudSpeed'); sp.textContent = `${speed}%`; sp.className = speed && speed < 90 ? 'slow' : '';
 }
 
