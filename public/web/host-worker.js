@@ -94,7 +94,25 @@ function unmountLast() {
   lastMount = null;
 }
 
+// Ube change: Dolphin's free replacement GameCube fonts (Data/Sys/GC in Dolphin; see web/sys/GC/font-licenses.txt).
+// Games that draw text with the console's built-in font (e.g. The SpongeBob SquarePants Movie) need them; they are
+// written into Dolphin's Sys folder before a game boots.
+let ubeFonts = null;
+function ubeEnsureFonts() {
+  return (ubeFonts ||= Promise.all(['font_western.bin', 'font_japanese.bin'].map(async (n) => {
+    const r = await fetch(new URL('/web/sys/GC/' + n, self.location.origin));
+    if (!r.ok) throw new Error(n + ' ' + r.status);
+    const b = new Uint8Array(await r.arrayBuffer());
+    try { M.FS.mkdirTree('/dolphin-data/Sys/GC'); } catch (err) {}
+    M.FS.writeFile('/dolphin-data/Sys/GC/' + n, b);
+  })).catch((err) => post({ t: 'log', s: '[ube] fonts not loaded: ' + err })));
+}
 self.onmessage = (e) => {
+  if (e.data?.t === 'file' && !e.data.fontsReady) {   // fonts first, then the boot (once per worker)
+    const d = e.data;
+    ubeEnsureFonts().then(() => self.onmessage({ data: { ...d, fontsReady: true } }));
+    return;
+  }
   const m = e.data;
   if (!M) return;
   if (m.t === 'cmd') {
