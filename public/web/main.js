@@ -697,6 +697,19 @@ setInterval(saveReport, 2000);
 window.saveReport = saveReport;
 addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.getItem('gcw-last') || 'null'); if (l) { l.clean = true; localStorage.setItem('gcw-last', JSON.stringify(l)); } } catch { /* ignore */ } });
 
+// Ube change: where the time goes, for reports. Each second: how much of the page's main thread the WebGPU replay
+// used, the longest gap between animation frames (a stall on the main thread), and the core's speed then.
+let ubeLoad = 'measuring', ubeBusy0 = 0, ubeT0 = performance.now(), ubeGap = 0, ubeLastRaf = 0;
+const ubeHist = [];
+(function raf(t) { if (ubeLastRaf) ubeGap = Math.max(ubeGap, t - ubeLastRaf); ubeLastRaf = t; requestAnimationFrame(raf); })(performance.now());
+setInterval(() => {
+  const g = instances.find((i) => i.gpu), now = performance.now(), busy = g?.gpu?.stats?.busyMs || 0;
+  const i0 = instances[0];
+  ubeHist.push(`${Math.round(100 * (busy - ubeBusy0) / (now - ubeT0))}%/${Math.round(ubeGap)}ms/${Math.round((i0?.speed || 0) * 100)}%`);
+  if (ubeHist.length > 10) ubeHist.shift();
+  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${params.has('jitoff') ? params.get('jitoff') : defaultJitOff()}, dual ${$('dual').checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
+  ubeBusy0 = busy; ubeT0 = now; ubeGap = 0;
+}, 1000);
 // Everything useful for a bug report, copied in one tap (phones have no developer console).
 $('diagbtn').addEventListener('click', async () => {
   const g = instances.find((i) => i.gpuInfo), gs = g?.gpu?.stats || {};
@@ -711,6 +724,7 @@ $('diagbtn').addEventListener('click', async () => {
     'GPU stats: ' + JSON.stringify(gs),
     'Speed: ' + $('stats').textContent + ' | ' + $('info').textContent,
     'Sound (Ube): ' + JSON.stringify(audioStatus()),
+    'Load (Ube): ' + ubeLoad,
     '--- log ---', logEl.textContent.slice(-6000),
   ].join('\n');
   try { await navigator.clipboard.writeText(text); $('diagbtn').textContent = '✓ Copied'; }

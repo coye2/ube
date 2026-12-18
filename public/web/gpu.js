@@ -150,6 +150,7 @@ export class GpuRenderer {
       if ((++n & 31) === 0) { Atomics.notify(this.i32, sh + (S.CMD_R >> 2)); if (performance.now() - t0 > budgetMs) break; }
     }
     Atomics.notify(this.i32, sh + (S.CMD_R >> 2));
+    if (n) this.stats.busyMs = (this.stats.busyMs || 0) + (performance.now() - t0);   // Ube change: main-thread time spent replaying (diagnostics)
   }
 
   // ---------------------------------------------------------------- helpers
