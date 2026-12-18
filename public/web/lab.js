@@ -36,10 +36,21 @@ function start() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function loop(say) {
+  let carried = null;
+  try { carried = q.has('job') ? JSON.parse(q.get('job')) : null; } catch { carried = null; }
   for (;;) {
     let job = {};
-    try { job = await (await fetch('/__ube/next', { cache: 'no-store' })).json(); } catch { /* offline: try again */ }
-    if (!job.id) { say('waiting for the next test… (checks every 15 s)'); await sleep(15000); continue; }
+    if (carried) { job = carried; carried = null; }
+    else {
+      try { job = await (await fetch('/__ube/next', { cache: 'no-store' })).json(); } catch { /* offline: try again */ }
+      if (!job.id) { say('waiting for the next test… (checks every 15 s)'); await sleep(15000); continue; }
+      // the core is chosen when the page starts: for another core, reload with it and carry the test over
+      const want = job.params?.core || 'shipped', have = q.get('core') || 'shipped';
+      if (want !== have) {
+        location.replace('/?lab=1&resume=1' + (want !== 'shipped' ? '&core=' + encodeURIComponent(want) : '') + '&job=' + encodeURIComponent(JSON.stringify(job)));
+        return;
+      }
+    }
     const r = await runJob(job, say);
     try { await fetch('/__ube/done', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: job.id, result: r }) }); } catch { /* recorded in the report anyway */ }
     // every test starts from a fresh page and emulator: a second boot in the same page runs slower, so results would mix

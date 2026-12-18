@@ -1,0 +1,85 @@
+diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
+index 9847dde..f822559 100644
+--- a/src/WasmJit.cpp
++++ b/src/WasmJit.cpp
+@@ -105,9 +105,11 @@ struct Block
+   Op ops[1];
+ };
+ 
+-constexpr u32 HOT_THRESHOLD = 24;   // runs before a block is queued for translation
+-constexpr size_t BATCH_BLOCKS = 32; // translate at once when this many are waiting
+-constexpr u32 BATCH_SLICES = 12;
++// Ube change: these three can be tuned from the page (gcw::g_shared.tune, read in ReadOptions)
++u32 HOT_THRESHOLD = 24;   // runs before a block is queued for translation
++size_t BATCH_BLOCKS = 32; // translate at once when this many are waiting
++u32 BATCH_SLICES = 12;
++size_t BATCH_MAX = 0;     // most blocks translated in one go (0: all waiting); the rest wait for the next slice
+ size_t MAX_REGION = 4;    // blocks per region function    // ... or when the oldest has waited this many time slices
+ 
+ PowerPC::PowerPCState* s_ppc;
+@@ -1757,6 +1759,11 @@ public:
+     s_lazy_regs = !(gcw::g_shared.jit_off & 16);
+     s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
+     s_direct_abi = !(gcw::g_shared.jit_off & 64);
++    const auto& t = gcw::g_shared.tune;
++    HOT_THRESHOLD = t[0] ? t[0] : 24;
++    BATCH_BLOCKS = t[1] ? t[1] : 32;
++    BATCH_SLICES = t[2] ? t[2] : 12;
++    BATCH_MAX = t[3];
+   }
+ 
+   bool Init() override
+@@ -2152,6 +2159,14 @@ private:
+     batch.swap(m_pending);
+     if (batch.empty())
+       return;
++    // Ube change: with a cap, translate the first BATCH_MAX now and leave the rest for the next slice, so a scene
++    // change does not stop the game for one long translation burst.
++    if (BATCH_MAX && batch.size() > BATCH_MAX)
++    {
++      m_pending.assign(batch.begin() + BATCH_MAX, batch.end());
++      batch.resize(BATCH_MAX);
++      m_waited = BATCH_SLICES;  // the rest goes in the next slice
++    }
+ 
+     Gen gen;
+     W code;  // code section body
+@@ -2277,7 +2292,7 @@ private:
+       // probably no WebAssembly tail calls in this browser: translate again without chaining
+       ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
+       s_chain = false;
+-      m_pending.swap(batch);
++      m_pending.insert(m_pending.begin(), batch.begin(), batch.end());  // Ube change: keep any leftovers too
+       return;
+     }
+     for (size_t i = 0; i < batch.size(); i++)
+diff --git a/src/main.cpp b/src/main.cpp
+index 8844ba6..16d82c4 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -81,6 +81,7 @@ static std::deque<std::string> s_commands;
+ extern "C" {
+ EMSCRIPTEN_KEEPALIVE gcw::Shared* gc_shared()
+ {
++  gcw::g_shared.tune[7] = 0x31454255;  // Ube change: "UBE1", tells the page the tuning words exist
+   return &gcw::g_shared;
+ }
+ 
+diff --git a/src/shared.h b/src/shared.h
+index b2fd7b6..b7b8835 100644
+--- a/src/shared.h
++++ b/src/shared.h
+@@ -62,8 +62,12 @@ struct Shared
+   uint32_t pad_seen_sticks, pad_seen_rest;
+   uint32_t chain_stats[2];  // 284/288 (profiling): block ends that returned to C++ because time ran out / the lookup missed
+   uint32_t dump_pc;         // 292 (debugging): when the block starting here is translated, its function goes to dbg_mod_ptr/len
++  // 296.. Ube: translator tuning, page -> core, read at boot; 0 keeps the default.
++  //   tune[0] runs before a block is queued for translation, tune[1] blocks translated at once,
++  //   tune[2] time slices to wait before translating a smaller batch, tune[3] most blocks translated per slice
++  uint32_t tune[8];
+ };
+-static_assert(sizeof(Shared) == 296);
++static_assert(sizeof(Shared) == 328);
+ 
+ constexpr int CPU_CORE_WASM_TRANSLATOR = 6;  // our own CPU core id (see WasmJit.cpp)
+ 

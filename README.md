@@ -32,6 +32,7 @@ Ube is a fork of [gamecube-webgpu](https://github.com/alishobeiri/gamecube-webgp
 | Page, player, renderer, emulator core (`web/dolphin.js`, `web/dolphin.wasm`) | `public/index.html`, `public/web/`, `public/audio/` |
 | Ube's game storage and importer | `public/ube/` |
 | Offline app shell | `public/sw.js` |
+| Ube's rebuilt emulator core, for testing (`?core=next`); source changes in `core/` | `public/web/next/` |
 | Ube Lab: test queue and reports (Worker + D1) | `worker.js`, `public/web/lab.js` |
 | 7z unpacker: [7-Zip](https://www.7-zip.org/) compiled to WebAssembly ([7z-wasm](https://www.npmjs.com/package/7z-wasm) 1.2.0) | `public/ube/7z/` |
 

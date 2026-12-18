@@ -12,6 +12,9 @@ const track = (e, p) => window.gcwTrack?.(e, { game: window.gcwGameLabel || 'own
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+// Ube Lab (web/lab.js) sets test settings in window.ubeOverrides; otherwise they come from the address
+const ubeOverrides = (window.ubeOverrides ||= {});
+const ubeParam = (k) => (k in ubeOverrides ? String(ubeOverrides[k]) : params.has(k) ? params.get(k) : null);
 const logEl = $('log');
 const ubeLogQueue = [];
 let snapshotBusy = false;
@@ -160,7 +163,8 @@ class Instance {
     this.canvas = document.createElement('canvas'); this.canvas.width = 640; this.canvas.height = 480;
     const tag = document.createElement('div'); tag.className = 'tag'; tag.textContent = label;
     view.append(this.canvas, tag); $('views').appendChild(view); this.view = view;
-    const wurl = new URL('./host-worker.js', import.meta.url);
+    // Ube change: ?core=next runs Ube's own rebuilt core (web/next/), for testing it against the shipped one
+    const wurl = new URL(ubeParam('core') === 'next' ? './next/host-worker.js' : './host-worker.js', import.meta.url);
     const budget = emulatorMemoryBudget({
       coarse: matchMedia('(pointer:coarse)').matches,
       userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints,
@@ -708,8 +712,6 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 // Ube change: Dolphin settings written as a game INI before boot. ?oc=75 runs the emulated CPU at 75% clock (less
 // work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
 // Ube Lab (web/lab.js) sets test settings here; otherwise they come from the address (?oc=…, ?jitoff=…).
-const ubeOverrides = (window.ubeOverrides ||= {});
-const ubeParam = (k) => (k in ubeOverrides ? String(ubeOverrides[k]) : params.has(k) ? params.get(k) : null);
 const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : 100);
 const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : defaultJitOff());
 function ubeGameIni() {
@@ -748,7 +750,7 @@ const ubeRun = Math.random().toString(36).slice(2, 10);
 let ubeSampleSent = 0;
 function ubeConfig() {
   return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
-    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
+    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), core: ubeParam('core') || 'shipped', sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
 }
 window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
