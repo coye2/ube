@@ -12,8 +12,12 @@ import { createConsole } from './console3d.js';
 import { coverFor } from './covers.js';
 import { unlockAudio } from '../audio/audio.js';
 // Ube change: the shelf shows the Ube library; CISO discs are handed over as ISO Blobs (this engine cannot read CISO).
-import { listGames, gameFile } from '../../ube/store.js';
-import { asIsoBlob } from '../../ube/ciso-blob.js';
+import { listGames, gameFile } from '../ube/store.js';
+import { asIsoBlob } from '../ube/ciso-blob.js';
+import { importGame } from '../ube/importer.js';
+import { getSettings, setSettings, updateGame } from '../ube/store.js';
+const ubeEngine = () => getSettings().engine || 'cube';
+window.ubeSetEngine = (v) => setSettings({ engine: v });
 const gc = createConsole($('scene'), { onPower: powerOn, onConsole: () => explain(), tag: $('powertag') }).catch((e) => { console.error(e); return null; });
 
 // ---- remembered discs (file handles kept in IndexedDB; Chrome and Edge only) ----
@@ -128,15 +132,29 @@ addEventListener('pointermove', (e) => {
 });
 addEventListener('pointerup', () => { dragX = null; setTimeout(() => { dragged = false; }); });
 addEventListener('resize', layout);
+// Ube change: "Bring your own game" adds the file to the Ube library (kept in this phone's storage, .7z unpacked,
+// .ciso kept as is), then puts the disc in.
+let ubePicker = null;
 async function openFile() {
-  if (window.showOpenFilePicker) {
-    try {
-      const [h] = await showOpenFilePicker({ types: [{ description: 'GameCube discs and programs', accept: { 'application/octet-stream': ['.iso', '.gcm', '.rvz', '.gcz', '.ciso', '.wia', '.dol', '.elf'] } }] });
-      const file = await h.getFile();
-      remember(file.name, h).then(() => fillShelf(file.name));
-      insert({ file, name: file.name });
-    } catch (e) { if (e.name !== 'AbortError') $('file').click(); }
-  } else $('file').click();
+  if (!ubePicker) {
+    ubePicker = document.createElement('input'); ubePicker.type = 'file'; ubePicker.hidden = true;
+    document.body.appendChild(ubePicker);
+    ubePicker.addEventListener('change', async () => {
+      const file = ubePicker.files[0]; ubePicker.value = '';
+      if (!file) return;
+      try {
+        say('Adding the game…');
+        const game = await importGame(file, {
+          onStage: (t) => say(t),
+          onProgress: (done, total) => say(`Adding the game… ${total ? Math.floor((done / total) * 100) : 0}%`),
+        });
+        await fillShelf(`${game.title}.${game.ext}`);
+        const i = items.findIndex((it) => it.ube?.id === game.id);
+        if (i >= 0) { go(i); insertUbe(items[i]); }
+      } catch (e) { say(e.message || String(e)); }
+    });
+  }
+  ubePicker.click();
 }
 async function pickHandle(d) {
   try {
@@ -180,7 +198,7 @@ async function insertUbe(it) {
   try {
     say('Reading the disc…');
     const stored = await gameFile(it.ube);
-    insert({ file: await asIsoBlob(stored), name: it.name });
+    insert({ file: await asIsoBlob(stored), name: it.name, ubeId: it.ube.id });
   } catch (e) { say(`Couldn’t open ${pretty(it.name)}: ${e.message || e}`); }
 }
 async function insert(d) {
@@ -214,6 +232,8 @@ async function powerOn(event) {
     return;
   }
   if (!chosen) { say('Choose a disc first'); flashShelf(); return; }
+  // Ube change: with the Ube engine chosen, a library game opens in Ube's player instead.
+  if (chosen.ubeId && ubeEngine() === 'ube') { location.href = `play?g=${encodeURIComponent(chosen.ubeId)}`; return; }
   busy = true;
   // Unlock audio before fullscreen can consume activation; don't await either.
   unlockAudio(event);

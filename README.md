@@ -44,12 +44,14 @@ Under GPLv2-or-later like the files they change, and marked `Ube change` in the 
 - `public/src/aot-cache.js` (`readDiscKeyFromFile`) and `public/src/aot-recomp.js` (`fileReader`): read the disc through that view, so ahead-of-time compiling works on `.ciso` files (the core already reads CISO natively).
 - `public/src/upstream-discio-worker.js`: `loadBeforeBoot: true` for the region cache, so cached regions load before the boot instead of compiling on the disc worker during play.
 
-### Cube engine (experimental second engine)
+### Cube engine and home screen
 
-`public/cube/` is [gamecube-webgpu](https://github.com/alishobeiri/gamecube-webgpu) by Ali Shobeiri (GPLv2+, commit 833644c0581b), a separate browser port of Dolphin with its own player page. Its 3D console model is GPLv3 (`public/cube/web/models/gamecube/COPYING.txt`); three.js is MIT. Ube's changes, marked `Ube change`:
+Ube's home screen and default player (`public/index.html`, `public/web/`, `public/audio/`) are [gamecube-webgpu](https://github.com/alishobeiri/gamecube-webgpu) by Ali Shobeiri (GPLv2+, commit 833644c0581b), a separate browser port of Dolphin with its own player page. Its 3D console model is GPLv3 (`public/web/models/gamecube/COPYING.txt`); three.js is MIT. Ube's changes, marked `Ube change`:
 
 - `web/analytics.js`: analytics removed (and the vendored PostHog library deleted); nothing about play leaves the device.
-- `web/intro.js`: the disc shelf lists the Ube library instead of bundled homebrew; `?g=<id>` opens an Ube game; CISO discs are handed over as ISO Blobs (`public/ube/ciso-blob.js`), since this engine cannot read CISO.
-- `web/covers.js`, `index.html`: bundled game covers and credits for the removed homebrew taken out; page title and a back button to Ube.
+- `web/intro.js`: the disc shelf lists the Ube library instead of bundled homebrew; `?g=<id>` opens an Ube game; CISO discs are handed over as ISO Blobs (`public/ube/ciso-blob.js`), since this engine cannot read CISO; “Bring your own game” adds to the Ube library (`public/ube/importer.js`); with Engine set to Ube, power opens Ube's own player (`play`).
+- `web/covers.js`, `index.html`: bundled game covers and credits for the removed homebrew taken out; Ube's title, icons, manifest and service worker; a Library button; an Engine picker in the player's settings.
+
+Ube's earlier library page (settings, saves, controls) is `public/library.html`.
 
 Ube is not affiliated with Nintendo or the Dolphin project. GameCube is a trademark of Nintendo.

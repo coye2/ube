@@ -9,3 +9,5 @@
   Cache-Control: no-cache
 /play
   Cache-Control: no-cache
+/library
+  Cache-Control: no-cache
