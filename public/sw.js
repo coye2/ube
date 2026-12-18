@@ -1,9 +1,9 @@
 // Ube's service worker: opens instantly and works offline. The app shell is cached on install; the emulator engine
 // (about 16 MB) is cached the first time a game starts, so you can play on a plane after one online launch.
-const SHELL = 'ube-shell-v15';
+const SHELL = 'ube-shell-v16';
 // Remenby31/wasm-dolphin's region cache: it answers only /__salon-aot/ requests, from its own salon-aot-v1-* caches.
 importScripts('src/aot-sw.js');
-const ENGINE = 'ube-engine-remenby-aff2fd5';
+const ENGINE = 'ube-engine-remenby-aff2fd5-ciso1';
 const SHELL_FILES = ['./', 'play', 'manifest.webmanifest', 'LICENSE',
   'ube/styles.css', 'ube/store.js', 'ube/ui.js', 'ube/library.js', 'ube/library-profile.js', 'ube/play.js', 'ube/controls.js', 'ube/import-worker.js', 'ube/logger.js', 'ube/game-profiles.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/mark.png'];

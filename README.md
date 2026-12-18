@@ -24,7 +24,7 @@ npx -y wrangler@3 deploy
 | Part | Where |
 |---|---|
 | Ube's app: library, game screen, controls, storage, offline | `public/ube/`, `public/index.html`, `public/play.html`, `public/sw.js` |
-| Emulator engine: [Remenby31/wasm-dolphin](https://github.com/Remenby31/wasm-dolphin) (Dolphin compiled to WebAssembly, with ahead-of-time region compiling and a WebGPU renderer), unmodified | `public/src/`, `public/cores/`, `public/provenance/` (from commit aff2fd5) |
+| Emulator engine: [Remenby31/wasm-dolphin](https://github.com/Remenby31/wasm-dolphin) (Dolphin compiled to WebAssembly, with ahead-of-time region compiling and a WebGPU renderer), unmodified | `public/src/`, `public/cores/`, `public/provenance/` (from commit aff2fd5), with Ube's changes below |
 | 7z unpacker: [7-Zip](https://www.7-zip.org/) compiled to WebAssembly ([7z-wasm](https://www.npmjs.com/package/7z-wasm) 1.2.0) | `public/ube/7z/` |
 
 ## License and credits
@@ -35,5 +35,12 @@ Ube is free software under the **GNU General Public License v2 or later** (see `
 - **wasm-dolphin** (GPLv2+): the WebAssembly port and JavaScript host Ube runs on, in the Remenby31 fork. Its source, build records and the Dolphin sources it vendors are at https://github.com/Remenby31/wasm-dolphin (originally https://github.com/dougchansan/wasm-dolphin), and `public/provenance/` pins exactly which ones built the included core.
 - `public/ube/game-profiles.js` comes from the earlier dougchansan/wasm-dolphin host (GPLv2+).
 - **7-Zip** by Igor Pavlov (GNU LGPL + unRAR restriction): see `public/ube/7z/License.txt` and `public/ube/7z/unRarLicense.txt`.
+
+### Ube's changes to wasm-dolphin
+
+Under GPLv2-or-later like the files they change, and marked `Ube change` in the code. The compiled core is byte-for-byte upstream.
+
+- `public/src/ube-ciso.js` (new): a read-only ISO view of a CISO disc.
+- `public/src/aot-cache.js` (`readDiscKeyFromFile`) and `public/src/aot-recomp.js` (`fileReader`): read the disc through that view, so ahead-of-time compiling works on `.ciso` files (the core already reads CISO natively).
 
 Ube is not affiliated with Nintendo or the Dolphin project. GameCube is a trademark of Nintendo.

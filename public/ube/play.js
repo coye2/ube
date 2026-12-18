@@ -19,7 +19,7 @@ const startBtn = $('#startBtn');
 const note = $('#startNote');
 // Master logger: everything needed to debug a session, saved as it goes (see logger.js).
 const L = new Logger({
-  app: 'Ube 2.0.0', engine: 'Remenby31/wasm-dolphin aff2fd5', page: location.pathname + location.search,
+  app: 'Ube 2.0.1', engine: 'Remenby31/wasm-dolphin aff2fd5', page: location.pathname + location.search,
   device: navigator.userAgent, screen: `${screen.width}x${screen.height} @${devicePixelRatio}x, window ${innerWidth}x${innerHeight}`,
   cpus: navigator.hardwareConcurrency, memory: navigator.deviceMemory ?? '?', isolated: crossOriginIsolated,
   webgpu: 'gpu' in navigator, audioSession: 'audioSession' in navigator, standalone: matchMedia('(display-mode: standalone)').matches,

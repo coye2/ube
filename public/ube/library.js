@@ -5,7 +5,7 @@ import { readGameId } from './game-profiles.js';
 import { profileEditor } from './library-profile.js';
 import { lastReport } from './logger.js';
 
-export const VERSION = '2.0.0';
+export const VERSION = '2.0.1';
 const $ = (q) => document.querySelector(q);
 let sortBy = 'recent';
 
@@ -37,6 +37,9 @@ function playUrl(game, slot) {
   // Ahead-of-time compiling: maps the game's code from the disc in a helper thread, compiles whole functions off the
   // game's thread and keeps them per game, so later launches start with them ready.
   if (s.aot !== false) q.set('aot', '1');
+  // The engine's saved speed-up store re-saves every new compile during play, which froze the core for about a second
+  // at a time on iPhone (seen with both engines). Ahead-of-time compiling keeps its own cache, so it is off.
+  q.set('nojitcache', '1');
   if ((s.soundEngine || 'smooth') === 'smooth') q.set('audiotransport', 'worklet');
   if (slot != null) q.set('slot', slot);
   return `play?${q}`;

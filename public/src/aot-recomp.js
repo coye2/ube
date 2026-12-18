@@ -1,6 +1,7 @@
 // Ahead-of-time discovery for one disc, from the browser: read the DOL and
 // RELs from the user's disc, merge the profile of earlier sessions and an
 // optional hint sheet, and return the compilation plan (docs/aot-plan.md).
+import { asIsoView } from "./ube-ciso.js";
 import { asDiscBlob } from "./remote-disc.js";
 import { readDiscExecutables } from "./aot-disc.js";
 import { GuestImage, imageFromDol } from "./aot-image.js";
@@ -75,5 +76,10 @@ export function planApploader({ address, entry, bytes }, options = {}) {
 export function fileReader(file) {
   // A remote disc's descriptor (measurements): read by ranges, loopback only.
   const blob = asDiscBlob(file);
-  return async (offset, length) => new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer());
+  // Ube change: read a CISO disc through its ISO view (src/ube-ciso.js).
+  let view = null;
+  return async (offset, length) => {
+    view ??= asIsoView(blob);
+    return new Uint8Array(await (await view).slice(offset, offset + length).arrayBuffer());
+  };
 }

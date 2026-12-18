@@ -19,6 +19,7 @@
 // Trust: an entry carries the SHA-256 of its bytes and is used only if the
 // bytes it holds hash to it. A missing hash, a wrong hash, bytes the engine
 // rejects: the entry is deleted and reported, the region stays with the JIT.
+import { asIsoView } from "./ube-ciso.js";
 import { parseDolHeader } from "./dol.js";
 import { decodePrebuiltCache, encodePrebuiltCache } from "./prebuilt-jit-cache-format.js";
 import {
@@ -49,6 +50,7 @@ const MAX_FST_BYTES = 16 << 20;
 // slices of the File. Null for anything else (compressed containers, Wii):
 // those discs simply get no AOT cache.
 export async function readDiscKeyFromFile(file) {
+  file = await asIsoView(file); // Ube change: CISO discs (src/ube-ciso.js)
   if (!file || typeof file.slice !== "function" || file.size < 0x440) return null;
   const read = async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
   const header = await read(0, 0x440);
