@@ -226,7 +226,7 @@ class Instance {
     this.meas = null; this.speedAvg = null; this.pending = null;
     // release a core that is waiting for a frame go-ahead, so it can stop
     this.releaseFrameWait();
-    this.worker.postMessage({ t: 'file', file, name });
+    this.worker.postMessage({ t: 'file', file, name, ini: ubeGameIni() });
     log(`[${this.label}] [startup] game sent to the core (${file.size} bytes)`);   // Ube change: startup trail for reports
   }
   releaseFrameWait() {
@@ -697,6 +697,14 @@ setInterval(saveReport, 2000);
 window.saveReport = saveReport;
 addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.getItem('gcw-last') || 'null'); if (l) { l.clean = true; localStorage.setItem('gcw-last', JSON.stringify(l)); } } catch { /* ignore */ } });
 
+// Ube change: Dolphin settings written as a game INI before boot. ?oc=75 runs the emulated CPU at 75% clock (less
+// work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
+function ubeGameIni() {
+  const lines = [];
+  const oc = params.has('oc') ? Number(params.get('oc')) : 0;
+  if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
+  return lines.length ? lines.join('\n') + '\n' : '';
+}
 // Ube change: where the time goes, for reports. Each second: how much of the page's main thread the WebGPU replay
 // used, the longest gap between animation frames (a stall on the main thread), and the core's speed then.
 let ubeLoad = 'measuring', ubeBusy0 = 0, ubeT0 = performance.now(), ubeGap = 0, ubeLastRaf = 0;
@@ -707,7 +715,7 @@ setInterval(() => {
   const i0 = instances[0];
   ubeHist.push(`${Math.round(100 * (busy - ubeBusy0) / (now - ubeT0))}%/${Math.round(ubeGap)}ms/${Math.round((i0?.speed || 0) * 100)}%`);
   if (ubeHist.length > 10) ubeHist.shift();
-  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${params.has('jitoff') ? params.get('jitoff') : defaultJitOff()}, dual ${$('dual').checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
+  ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${params.has('jitoff') ? params.get('jitoff') : defaultJitOff()}, oc ${params.get("oc") || 100}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
   ubeBusy0 = busy; ubeT0 = now; ubeGap = 0;
 }, 1000);
 // Everything useful for a bug report, copied in one tap (phones have no developer console).

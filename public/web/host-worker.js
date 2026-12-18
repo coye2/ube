@@ -121,6 +121,18 @@ self.onmessage = (e) => {
     const old = lastMount;
     M.FS.mount(M.WORKERFS, { blobs: [{ name: m.name, data: m.file }] }, dir);
     lastMount = dir;
+    // Ube change: per-game Dolphin settings (e.g. CPU clock) as a game INI, which Dolphin layers over the base
+    // config at boot. The disc's first 6 bytes are its game ID.
+    if (m.ini) {
+      try {
+        const id = new TextDecoder().decode(new FileReaderSync().readAsArrayBuffer(m.file.slice(0, 6))).replace(/[^A-Z0-9]/g, '');
+        if (id.length === 6) {
+          try { M.FS.mkdirTree('/user/GameSettings'); } catch (err) {}
+          M.FS.writeFile('/user/GameSettings/' + id + '.ini', m.ini);
+          post({ t: 'log', s: `[ube] game settings for ${id}: ${m.ini.replace(/\n/g, '; ')}` });
+        }
+      } catch (err) { post({ t: 'log', s: '[ube] could not write game settings: ' + err }); }
+    }
     pendingBoots++;
     command('boot ' + dir + '/' + m.name);
     if (old) setTimeout(() => { try { M.FS.unmount(old); M.FS.rmdir(old); } catch (err) {} }, 3000);
