@@ -182,7 +182,14 @@ export class GpuRenderer {
   }
   flush() {   // send everything recorded so far to the GPU
     this.endPass();
-    if (this.encoder) { this.device.queue.submit([this.encoder.finish()]); this.encoder = null; }
+    if (this.encoder) {
+      this.device.queue.submit([this.encoder.finish()]); this.encoder = null;
+      // Ube change: how long the GPU takes to finish submitted work (one probe in flight), for the Load line
+      if (!this._probe) {
+        const t = performance.now(); this._probe = true;
+        this.device.queue.onSubmittedWorkDone().then(() => { this._probe = false; const st = this.stats; st.gpuMsSum = (st.gpuMsSum || 0) + (performance.now() - t); st.gpuMsN = (st.gpuMsN || 0) + 1; });
+      }
+    }
     this.uniforms.reset(); this.vertices.reset(); this.indices.reset();
     this.vsDirty = this.psDirty = true;
     this.serial++;

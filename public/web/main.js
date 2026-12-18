@@ -710,19 +710,22 @@ function ubeGameIni() {
   const lines = [];
   const oc = ubeOc();
   if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
+  const extra = ubeParam('ini');   // Ube Lab: raw INI lines, '|' between lines, e.g. [Video_Hacks]|EFBAccessEnable = False
+  if (extra) lines.push(...extra.split('|'));
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 // Ube change: where the time goes, for reports. Each second: how much of the page's main thread the WebGPU replay
 // used, the longest gap between animation frames (a stall on the main thread), and the core's speed then.
 let ubeLoad = 'measuring', ubeBusy0 = 0, ubeT0 = performance.now(), ubeGap = 0, ubeLastRaf = 0;
 const ubeHist = [], ubeSamples = [];
+let ubeGpuSum0 = 0, ubeGpuN0 = 0;
 // Ube change: reports go to this site's own Worker (/__ube/report, stored in the owner's Cloudflare D1), every 30 s
 // while a game runs and when Ube Lab asks; nothing goes anywhere else. ?noreport turns it off.
 const ubeRun = Math.random().toString(36).slice(2, 10);
 let ubeSampleSent = 0;
 function ubeConfig() {
   return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
-    oc: ubeOc(), jitoff: ubeJitOff(), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
+    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
 }
 window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
@@ -742,7 +745,9 @@ addEventListener('pagehide', () => { if (current) window.ubeReport('leave'); });
 setInterval(() => {
   const g = instances.find((i) => i.gpu), now = performance.now(), busy = g?.gpu?.stats?.busyMs || 0;
   const i0 = instances[0];
-  const sample = { busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
+  const gst = g?.gpu?.stats || {}, gpuMs = gst.gpuMsN > (ubeGpuN0 || 0) ? Math.round((gst.gpuMsSum - ubeGpuSum0) / (gst.gpuMsN - ubeGpuN0)) : null;
+  ubeGpuSum0 = gst.gpuMsSum || 0; ubeGpuN0 = gst.gpuMsN || 0;
+  const sample = { gpuMs,  busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
     fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
   ubeSamples.push(sample); if (ubeSamples.length > 600) ubeSamples.shift();
   ubeHist.push(`${sample.busy}%/${sample.gap}ms/${sample.speed}%`);
