@@ -148,7 +148,7 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..6d8ca4b 100644
+index 8844ba6..20f2309 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -29,6 +29,10 @@
@@ -179,7 +179,7 @@ index 8844ba6..6d8ca4b 100644
    Config::SetBase(Config::GFX_HACK_BBOX_ENABLE, false);
  }
  
-@@ -307,6 +312,99 @@ void HandleCommand(const std::string& cmd)
+@@ -307,6 +312,115 @@ void HandleCommand(const std::string& cmd)
      Boot(cmd.substr(5));
    else if (cmd == "stop")
      StopCore();
@@ -275,6 +275,22 @@ index 8844ba6..6d8ca4b 100644
 +      }
 +      gcw_notify("debug", list.c_str());
 +    }
++    // Ube: interrupts raised so far, by cause (DI, SI, EXI, AI, DSP, VI, PE token, PE finish, CP)
++    {
++      static const char* names[14] = {"err", "rsw", "di", "si", "exi", "ai", "dsp", "mem", "vi", "petoken", "pefinish", "cp", "dbg", "hsp"};
++      std::string ic = "ints";
++      for (int b = 0; b < 14; b++)
++        ic += fmt::format(" {}={}", names[b], ProcessorInterface::g_ube_int_count[b]);
++      gcw_notify("debug", ic.c_str());
++    }
++    // the code between the two halves of the stuck loop's writers (80352580..80352840), in pieces
++    for (u32 a = 0x80352580; a < 0x80352840; a += 0x80)
++    {
++      std::string t = fmt::format("mem {:08x}:", a);
++      for (u32 b = a; b < a + 0x80; b += 4)
++        t += fmt::format(" {:08x}", rd(b));
++      gcw_notify("debug", t.c_str());
++    }
 +  }
    else if (cmd == "web-save-state" || cmd == "web-load-state")
      State::RunWebStateOperation(Core::System::GetInstance(), cmd == "web-load-state");
@@ -317,3 +333,39 @@ index 2e3c562..ce2903f 100644
    explicit DVDInterface(Core::System& system);
    DVDInterface(const DVDInterface&) = delete;
    DVDInterface(DVDInterface&&) = delete;
+diff --git a/Source/Core/Core/HW/ProcessorInterface.cpp b/Source/Core/Core/HW/ProcessorInterface.cpp
+index 10cca6c..3969593 100644
+--- a/vendor/dolphin/Source/Core/Core/HW/ProcessorInterface.cpp
++++ b/vendor/dolphin/Source/Core/Core/HW/ProcessorInterface.cpp
+@@ -228,12 +228,18 @@ static const char* Debug_GetInterruptName(u32 cause_mask)
+   }
+ }
+ 
++u32 g_ube_int_count[32];  // Ube
++
+ void ProcessorInterfaceManager::SetInterrupt(u32 cause_mask, bool set)
+ {
+   DEBUG_ASSERT_MSG(POWERPC, Core::IsCPUThread(), "SetInterrupt from wrong thread");
+ 
+   if (set && !(m_interrupt_cause & cause_mask))
+   {
++    // Ube: count rising edges per interrupt cause, for the core's debug snapshot
++    for (int b = 0; b < 32; b++)
++      if (cause_mask & (1u << b))
++        g_ube_int_count[b]++;
+     DEBUG_LOG_FMT(PROCESSORINTERFACE, "Setting Interrupt {} (set)",
+                   Debug_GetInterruptName(cause_mask));
+   }
+diff --git a/Source/Core/Core/HW/ProcessorInterface.h b/Source/Core/Core/HW/ProcessorInterface.h
+index 4934147..bd9d70f 100644
+--- a/vendor/dolphin/Source/Core/Core/HW/ProcessorInterface.h
++++ b/vendor/dolphin/Source/Core/Core/HW/ProcessorInterface.h
+@@ -25,6 +25,8 @@ class Mapping;
+ 
+ namespace ProcessorInterface
+ {
++extern u32 g_ube_int_count[32];  // Ube: interrupts raised, by cause bit
++
+ enum InterruptCause
+ {
+   INT_CAUSE_PI = 0x1,           // YAGCD says: GP runtime error

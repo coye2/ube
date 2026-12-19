@@ -810,7 +810,7 @@ function ubeStallProbe(i, sample) {
   if (ubeNoPic === 45) ubeCompatStep();
 }
 // Ube change: automatic compatibility fallback. A game that sits on a black screen for 45 s on the fast
-// WebAssembly translator is restarted once, by itself, on Dolphin's cached interpreter (slower, but it runs the
+// WebAssembly translator is offered a restart on Dolphin's plain interpreter (slower, but it runs the
 // game's code exactly as Dolphin does). What happened is reported, and a mode that works is remembered for that game.
 // ?compat=0 turns it off; ?compat=reset forgets what was learned.
 const UBE_COMPAT_KEY = 'ube-compat';
@@ -820,19 +820,31 @@ if (params.get('compat') === 'reset') ubeCompatSet({});
 let ubeCompatTrial = null;   // game name while a fallback boot is being watched
 function ubeCompatApply(name) {
   if (params.get('compat') === '0' || params.has('cpu')) return;
-  const e = ubeCompatGet()[name];
+  const m = ubeCompatGet();
+  // the first version tried the cached interpreter, which cannot start here ("Failed to allocate raw memory")
+  if (m[name]?.cpu === '5') { delete m[name]; ubeCompatSet(m); }
+  const e = m[name];
   $('cpu').value = e?.cpu && e.state !== 'failed' ? e.cpu : '6';
+  ubeCompatTrial = e?.state === 'trying' ? name : null;
+  if (ubeCompatTrial) notice?.('Running ' + name + ' in compatible mode (slow). Leave it on screen for a few minutes.');
 }
 function ubeCompatStep() {
   if (!current || params.get('compat') === '0' || params.has('lab')) return;
   const m = ubeCompatGet(), name = current.name, e = m[name];
   if ($('cpu').value === '6' && !e) {
-    m[name] = { cpu: '5', state: 'trying', at: Date.now() }; ubeCompatSet(m);
-    ubeCompatTrial = name;
+    // A second boot in the same page runs out of memory, so the retry needs a fresh page, and a fresh page
+    // needs the game picked again. Dolphin's plain interpreter: slow, but no translated code at all.
+    m[name] = { cpu: '0', state: 'trying', at: Date.now() }; ubeCompatSet(m);
     window.ubeReport?.('compat-retry');
-    notice?.('This game got stuck. Restarting it in a slower, more compatible mode…');
-    $('ubefreeze')?.remove(); ubeStuck = 0; ubeRan = false; ubeNoPic = 0; ubeProbes = 0;
-    load(current.file, name);
+    $('ubefreeze')?.remove();
+    const box = document.createElement('div');
+    box.id = 'ubecompat';
+    box.style.cssText = 'position:fixed;z-index:300;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));padding:12px 14px;border-radius:14px;'
+      + 'background:#120d19f0;color:#efeaff;font:14px/1.4 system-ui;box-shadow:0 8px 24px #0009;display:flex;gap:10px;align-items:center';
+    box.innerHTML = '<span style="flex:1">This game got stuck. Tap Reopen, then open the game again: it will run in a slower, more compatible mode.</span>'
+      + '<button style="padding:8px 14px;border-radius:999px;border:0;background:#7c6cf0;color:#fff;font:600 14px system-ui">Reopen</button>';
+    box.querySelector('button').onclick = () => location.reload();
+    document.body.appendChild(box);
   } else if (e && e.state !== 'failed' && $('cpu').value === e.cpu) {
     m[name] = { ...e, state: 'failed' }; ubeCompatSet(m);
     window.ubeReport?.('compat-failed');

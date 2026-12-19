@@ -21,8 +21,8 @@ npx -y wrangler@3 deploy
 
 ### Automatic compatibility fallback
 
-If a game shows a black screen for 45 seconds on the fast WebAssembly translator, Ube restarts it once by itself on
-Dolphin's cached interpreter, which runs the game's code the way desktop Dolphin does (slower). The outcome is sent
+If a game shows a black screen for 45 seconds on the fast WebAssembly translator, Ube offers to reopen it on Dolphin's
+plain interpreter, which runs the game's code the way desktop Dolphin does (much slower). The outcome is sent
 with the automatic report, and a mode that works is remembered for that game on that device. `?compat=0` turns this
 off and `?compat=reset` forgets what was learned.
 
