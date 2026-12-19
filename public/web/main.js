@@ -796,7 +796,17 @@ setInterval(() => {
   ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${ubeJitOff()}, oc ${ubeOc()}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
   ubeBusy0 = busy; ubeT0 = now; ubeGap = 0;
   ubeWatch(i0, sample);
+  ubeStallProbe(i0, sample);
 }, 1000);
+// Ube change: when a running game shows no new pictures for 10 s (stuck behind a black screen or a still frame),
+// ask Ube's core for a snapshot (program counter, disc drive and interrupt state, scheduled events) a few times;
+// it lands in the log and so in the next report.
+let ubeNoPic = 0, ubeProbes = 0;
+function ubeStallProbe(i, sample) {
+  if (!i?.ready || sample.state !== 'running' || ubeCore() !== 'next') { ubeNoPic = 0; return; }
+  if (sample.fps > 0) { ubeNoPic = 0; ubeProbes = 0; return; }
+  if (++ubeNoPic >= 10 && ubeNoPic % 10 === 0 && ubeProbes < 4) { ubeProbes++; i.cmd('debug'); }
+}
 // Ube change: freeze watchdog. If a running game makes no progress for 10 s while the page is on screen, say so
 // and offer a one-tap restart (the profiler showed such freezes never recover by themselves); a report is sent.
 let ubeStuck = 0, ubeRan = false;

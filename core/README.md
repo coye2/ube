@@ -19,3 +19,5 @@ What `ube-core.patch` changes:
 - `tune[7]` holds "UBE1" so the page knows the tuning words exist.
 - EFB peeks (a game reading back a pixel it drew) are served by the page (`OP_EFB_PEEK`, `Shared::peek_done/peek_val`)
   instead of always returning 0; games that wait on such reads around videos and loading screens no longer hang there.
+- A `debug` command logs a snapshot (program counter, disc drive registers, interrupt state, scheduled events); the
+  page asks for it when a running game shows no new pictures for 10 s, so freeze reports say what the game waits for.

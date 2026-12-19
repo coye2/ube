@@ -148,10 +148,20 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..16d82c4 100644
+index 8844ba6..d23c65a 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -81,6 +81,7 @@ static std::deque<std::string> s_commands;
+@@ -29,6 +29,9 @@
+ #include "Core/Config/MainSettings.h"
+ #include "Core/Core.h"
+ #include "Core/CoreTiming.h"
++#include "Core/HW/DVD/DVDInterface.h"
++#include "Core/HW/ProcessorInterface.h"
++#include <fmt/format.h>
+ #include "Core/HW/GCPad.h"
+ #include "InputCommon/GCPadStatus.h"
+ #include "Core/HW/SystemTimers.h"
+@@ -81,6 +84,7 @@ static std::deque<std::string> s_commands;
  extern "C" {
  EMSCRIPTEN_KEEPALIVE gcw::Shared* gc_shared()
  {
@@ -159,6 +169,26 @@ index 8844ba6..16d82c4 100644
    return &gcw::g_shared;
  }
  
+@@ -307,6 +311,19 @@ void HandleCommand(const std::string& cmd)
+     Boot(cmd.substr(5));
+   else if (cmd == "stop")
+     StopCore();
++  else if (cmd == "debug")  // Ube: a snapshot for freeze reports (read from this thread; values may be a moment old)
++  {
++    auto& system = Core::System::GetInstance();
++    if (Core::GetState(system) == Core::State::Uninitialized)
++      return;
++    auto& dvd = system.GetDVDInterface();
++    auto& pi = system.GetProcessorInterface();
++    const std::string summary = system.GetCoreTiming().GetScheduledEventsSummary();
++    const std::string text = fmt::format("pc {:08x} lr {:08x} | DI cr {:08x} sr {:08x} len {:08x} | PI cause {:08x} mask {:08x} | {}",
++                                         system.GetPPCState().pc, system.GetPPCState().spr[SPR_LR], dvd.UbeDebugDICR(), dvd.UbeDebugDISR(),
++                                         dvd.UbeDebugDILENGTH(), pi.GetCause(), pi.GetMask(), summary);
++    gcw_notify("debug", text.c_str());
++  }
+   else if (cmd == "web-save-state" || cmd == "web-load-state")
+     State::RunWebStateOperation(Core::System::GetInstance(), cmd == "web-load-state");
+   else if (cmd.rfind("savestate ", 0) == 0)  // testing: save / load the whole emulator state to a file
 diff --git a/src/shared.h b/src/shared.h
 index b2fd7b6..540b51a 100644
 --- a/src/shared.h
@@ -181,3 +211,19 @@ index b2fd7b6..540b51a 100644
  
  constexpr int CPU_CORE_WASM_TRANSLATOR = 6;  // our own CPU core id (see WasmJit.cpp)
  
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.h b/Source/Core/Core/HW/DVD/DVDInterface.h
+index 2e3c562..ce2903f 100644
+--- a/vendor/dolphin/Source/Core/Core/HW/DVD/DVDInterface.h
++++ b/vendor/dolphin/Source/Core/Core/HW/DVD/DVDInterface.h
+@@ -125,6 +125,11 @@ enum class EjectCause
+ class DVDInterface
+ {
+ public:
++  // Ube: read-only register view for freeze reports
++  u32 UbeDebugDICR() const { return m_DICR.Hex; }
++  u32 UbeDebugDISR() const { return m_DISR.Hex; }
++  u32 UbeDebugDILENGTH() const { return m_DILENGTH; }
++
+   explicit DVDInterface(Core::System& system);
+   DVDInterface(const DVDInterface&) = delete;
+   DVDInterface(DVDInterface&&) = delete;
