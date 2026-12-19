@@ -148,7 +148,7 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..1ebc94f 100644
+index 8844ba6..ff61ee1 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -29,6 +29,10 @@
@@ -170,7 +170,7 @@ index 8844ba6..1ebc94f 100644
    return &gcw::g_shared;
  }
  
-@@ -307,6 +312,46 @@ void HandleCommand(const std::string& cmd)
+@@ -307,6 +312,64 @@ void HandleCommand(const std::string& cmd)
      Boot(cmd.substr(5));
    else if (cmd == "stop")
      StopCore();
@@ -213,6 +213,24 @@ index 8844ba6..1ebc94f 100644
 +      sp = next;
 +    }
 +    gcw_notify("debug", chain.c_str());
++    // the game's OS threads (Dolphin SDK OSThread: active list at 0x800000DC, linked at +0x2FC), with what each is
++    // blocked on: state (1 ready, 2 running, 4 waiting, 8 moribund), priority, saved pc/lr, the queue it waits in and its call chain
++    std::string th = "threads";
++    u32 t = rd(0x800000DC);
++    for (int n = 0; n < 24 && t >= 0x80000000 && t < 0x81800000; n++)
++    {
++      const u32 state = rd(t + 0x2C8) >> 16, prio = rd(t + 0x2D0), queue = rd(t + 0x2DC);
++      th += fmt::format(" | {:08x} st{} pr{} pc {:08x} lr {:08x} q {:08x} chain", t, state, prio, rd(t + 0x198), rd(t + 0x84), queue);
++      u32 tsp = rd(t + 4);
++      for (int k = 0; k < 8 && tsp >= 0x80000000 && tsp < 0x81800000; k++)
++      {
++        const u32 nx = rd(tsp);
++        th += fmt::format(" {:08x}", nx >= 0x80000000 && nx < 0x81800000 ? rd(nx + 4) : 0);
++        tsp = nx;
++      }
++      t = rd(t + 0x2FC);
++    }
++    gcw_notify("debug", th.c_str());
 +  }
    else if (cmd == "web-save-state" || cmd == "web-load-state")
      State::RunWebStateOperation(Core::System::GetInstance(), cmd == "web-load-state");
