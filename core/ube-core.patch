@@ -148,10 +148,18 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..20f2309 100644
+index 8844ba6..05f3ee9 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -29,6 +29,10 @@
+@@ -5,6 +5,7 @@
+ // -sPROXY_TO_PTHREAD, main() below runs on its own thread and plays the part of Dolphin's
+ // "host/UI thread". Dolphin then creates its usual CPU/emulation threads. The page talks to us
+ // through gc_command() (queued, never blocks) and through the gcw::Shared block.
++#include "VideoCommon/CommandProcessor.h"
+ #include <chrono>
+ #include <condition_variable>
+ #include <cstdio>
+@@ -29,6 +30,10 @@
  #include "Core/Config/MainSettings.h"
  #include "Core/Core.h"
  #include "Core/CoreTiming.h"
@@ -162,7 +170,7 @@ index 8844ba6..20f2309 100644
  #include "Core/HW/GCPad.h"
  #include "InputCommon/GCPadStatus.h"
  #include "Core/HW/SystemTimers.h"
-@@ -81,6 +85,7 @@ static std::deque<std::string> s_commands;
+@@ -81,6 +86,7 @@ static std::deque<std::string> s_commands;
  extern "C" {
  EMSCRIPTEN_KEEPALIVE gcw::Shared* gc_shared()
  {
@@ -170,7 +178,7 @@ index 8844ba6..20f2309 100644
    return &gcw::g_shared;
  }
  
-@@ -195,7 +200,7 @@ void ApplyOptions()
+@@ -195,7 +201,7 @@ void ApplyOptions()
    // not to generate per-material shaders.
    Config::SetBase(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::SynchronousUberShaders);
    Config::SetBase(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
@@ -179,7 +187,7 @@ index 8844ba6..20f2309 100644
    Config::SetBase(Config::GFX_HACK_BBOX_ENABLE, false);
  }
  
-@@ -307,6 +312,115 @@ void HandleCommand(const std::string& cmd)
+@@ -307,6 +313,134 @@ void HandleCommand(const std::string& cmd)
      Boot(cmd.substr(5));
    else if (cmd == "stop")
      StopCore();
@@ -283,8 +291,27 @@ index 8844ba6..20f2309 100644
 +        ic += fmt::format(" {}={}", names[b], ProcessorInterface::g_ube_int_count[b]);
 +      gcw_notify("debug", ic.c_str());
 +    }
-+    // the code between the two halves of the stuck loop's writers (80352580..80352840), in pieces
-+    for (u32 a = 0x80352580; a < 0x80352840; a += 0x80)
++    // Ube: the graphics FIFO as the command processor and the CPU side see it
++    {
++      auto& f = system.GetCommandProcessor().GetFifo();
++      auto& pi = system.GetProcessorInterface();
++      const std::string t = fmt::format(
++          "fifo cp base {:08x} end {:08x} wp {:08x} rp {:08x} dist {:08x} bp {:08x} hi {:08x} lo {:08x} | link {} read {} bpen {} bpint {} brk {} hiw {} low {} hiwi {} lowi {} | pi base {:08x} end {:08x} wp {:08x}",
++          f.CPBase.load(), f.CPEnd.load(), f.CPWritePointer.load(), f.CPReadPointer.load(), f.CPReadWriteDistance.load(),
++          f.CPBreakpoint.load(), f.CPHiWatermark, f.CPLoWatermark, f.bFF_GPLinkEnable.load(), f.bFF_GPReadEnable.load(),
++          f.bFF_BPEnable.load(), f.bFF_BPInt.load(), f.bFF_Breakpoint.load(), f.bFF_HiWatermark.load(), f.bFF_LoWatermark.load(),
++          f.bFF_HiWatermarkInt.load(), f.bFF_LoWatermarkInt.load(), pi.m_fifo_cpu_base, pi.m_fifo_cpu_end, pi.m_fifo_cpu_write_pointer);
++      gcw_notify("debug", t.c_str());
++    }
++    // the token check the display callback waits on (80359290..)
++    for (u32 a = 0x80359290; a < 0x80359310; a += 0x80)
++    {
++      std::string t = fmt::format("mem {:08x}:", a);
++      for (u32 b = a; b < a + 0x80; b += 4)
++        t += fmt::format(" {:08x}", rd(b));
++      gcw_notify("debug", t.c_str());
++    }
++    for (u32 a = 0x80352580; a < 0x80352580; a += 0x80)
 +    {
 +      std::string t = fmt::format("mem {:08x}:", a);
 +      for (u32 b = a; b < a + 0x80; b += 4)
