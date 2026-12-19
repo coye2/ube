@@ -815,12 +815,12 @@ function ubeStallProbe(i, sample) {
 // Steps: Dolphin's dual-core mode forced on, then forced off. (Ube's engine runs the graphics side on its own
 // thread in dual-core mode, which is its well-tested path; a few Dolphin game settings switch it off.)
 // What happened is reported. ?compat=0 turns it off; ?compat=reset forgets what was learned.
-const UBE_COMPAT_KEY = 'ube-compat2';
+const UBE_COMPAT_KEY = 'ube-compat3';
 const UBE_COMPAT_STEPS = [
   { id: 'dual-on', ini: '[Core]|CPUThread = True' },
   { id: 'dual-off', ini: '[Core]|CPUThread = False' },
 ];
-try { localStorage.removeItem('ube-compat'); } catch {}   // the first version's interpreter retries
+try { localStorage.removeItem('ube-compat'); localStorage.removeItem('ube-compat2'); } catch {}   // earlier versions' retries
 function ubeCompatGet() { try { return JSON.parse(localStorage.getItem(UBE_COMPAT_KEY) || '{}'); } catch { return {}; } }
 function ubeCompatSet(m) { try { localStorage.setItem(UBE_COMPAT_KEY, JSON.stringify(m)); } catch {} }
 if (params.get('compat') === 'reset') ubeCompatSet({});
