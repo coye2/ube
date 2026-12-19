@@ -6,7 +6,7 @@ import { gxShader, CLEAR_SHADER, copyShader, BLIT_SHADER } from './shaders.js';
 
 // Opcodes: keep in sync with src/WebGPUBackend.cpp.
 const OP = { INIT: 1, TEX_CREATE: 2, TEX_LOAD: 3, TEX_DESTROY: 4, TEX_COPY: 5, VS_CONST: 6, PS_CONST: 7, DRAW: 8,
-  VIEWPORT: 9, SCISSOR: 10, CLEAR: 11, EFB_COPY: 12, PRESENT: 13, WRAP: 0xFFFFFFFF };
+  VIEWPORT: 9, SCISSOR: 10, CLEAR: 11, EFB_COPY: 12, PRESENT: 13, EFB_PEEK: 14, WRAP: 0xFFFFFFFF };   // EFB_PEEK: Ube's core only
 
 const VS_SIZE = 4112, VS_SLOT = 4352, VS_BIND = 4144;   // Dolphin's block + our 32-byte trailer
 const PS_SIZE = 1536, PS_SLOT = 1536;
@@ -164,7 +164,7 @@ export class GpuRenderer {
     const d = this.device, size = [this.efbW || 640, this.efbH || 528];
     this.efbW = size[0]; this.efbH = size[1];
     this.efbColor = d.createTexture({ size, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
-    this.efbDepth = d.createTexture({ size, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    this.efbDepth = d.createTexture({ size, format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });   // Ube change: COPY_SRC for EFB peeks
     this.efbColorView = this.efbColor.createView(); this.efbDepthView = this.efbDepth.createView();
     this.efbFresh = true;
   }
@@ -275,6 +275,7 @@ export class GpuRenderer {
       case OP.CLEAR: this.clear(p); break;
       case OP.EFB_COPY: this.efbCopy(p); break;
       case OP.PRESENT: this.present(p); break;
+      case OP.EFB_PEEK: this.efbPeek(p); break;
       default: this.log('unknown renderer command ' + op);
     }
   }
@@ -416,6 +417,26 @@ export class GpuRenderer {
     pass.setBindGroup(0, a.chunk.clear, [a.offset]);
     pass.setScissorRect(sc[0], sc[1], sc[2], sc[3]);
     pass.draw(3);
+  }
+
+  // Ube change: the game reads back one EFB pixel (color, or depth as float bits). Copy it to a small buffer, and
+  // when the GPU is done store it in the shared block and wake the core, which waits for it.
+  efbPeek(p) {
+    const u32 = this.u32, seq = u32[p], depth = u32[p + 1] === 1, sh = this.shared >> 2;
+    const done = (v) => { Atomics.store(u32, sh + (S.PEEK_VAL >> 2), v >>> 0); Atomics.store(u32, sh + (S.PEEK_DONE >> 2), seq); Atomics.notify(u32, sh + (S.PEEK_DONE >> 2)); };
+    try {
+      this.ensureEfb();
+      const tex = depth ? this.efbDepth : this.efbColor;
+      const x = Math.min(u32[p + 2], tex.width - 1), y = Math.min(u32[p + 3], tex.height - 1);
+      this.flush();
+      const buf = (this.peekBufs ||= []).pop() || this.device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const enc = this.device.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: tex, origin: [x, y], aspect: depth ? 'depth-only' : 'all' }, { buffer: buf, bytesPerRow: 256 }, [1, 1]);
+      this.device.queue.submit([enc.finish()]);
+      this.stats.peeks = (this.stats.peeks || 0) + 1;
+      buf.mapAsync(GPUMapMode.READ).then(() => { const v = new Uint32Array(buf.getMappedRange(0, 4))[0]; buf.unmap(); this.peekBufs.push(buf); done(v); },
+        () => done(0));
+    } catch (e) { this.log('EFB peek failed: ' + e.message); done(0); }
   }
 
   efbCopy(p) {

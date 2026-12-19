@@ -53,6 +53,100 @@ index 9847dde..f822559 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
+diff --git a/src/WebGPUBackend.cpp b/src/WebGPUBackend.cpp
+index e333c8e..0861745 100644
+--- a/src/WebGPUBackend.cpp
++++ b/src/WebGPUBackend.cpp
+@@ -7,6 +7,7 @@
+ // into a ring buffer inside the shared WebAssembly memory. web/gpu.js on the page reads the ring
+ // and replays it with WebGPU. Nothing is ever read back from the GPU.
+ #include <atomic>
++#include <algorithm>
+ #include <cstring>
+ #include <memory>
+ #include <mutex>
+@@ -25,6 +26,7 @@
+ #include "VideoCommon/AbstractShader.h"
+ #include "VideoCommon/AbstractStagingTexture.h"
+ #include "VideoCommon/AbstractTexture.h"
++#include "VideoCommon/AsyncRequests.h"
+ #include "VideoCommon/BPMemory.h"
+ #include "VideoCommon/ConstantManager.h"
+ #include "VideoCommon/EFBInterface.h"
+@@ -62,6 +64,7 @@ enum Op : u32
+   OP_CLEAR,
+   OP_EFB_COPY,
+   OP_PRESENT,
++  OP_EFB_PEEK,  // Ube: 14
+   OP_WRAP = 0xFFFFFFFFu,
+ };
+ 
+@@ -414,14 +417,62 @@ public:
+   u32 m_tm1[8] = {};
+ };
+ 
++// Ube change: EFB peeks (the game reading back a pixel it drew). Some games wait on these, e.g. around logo videos
++// and loading screens; returning 0 left them stuck. The graphics thread asks the page for the pixel and blocks until
++// the page has copied it back from the GPU (a few milliseconds), or gives up after about 2 s and returns 0.
++static std::atomic<u32> s_peek_seq{0};
++static u32 PageEFBPeek(u32 kind, u32 x, u32 y)
++{
++  const u32 seq = s_peek_seq.fetch_add(1) + 1;
++  {
++    Cmd c(OP_EFB_PEEK, 4);
++    c.U(seq);
++    c.U(kind);  // 0 color, 1 depth
++    c.U(x);
++    c.U(y);
++  }
++  for (int i = 0; i < 400; i++)
++  {
++    const u32 done = g_shared.peek_done.load(std::memory_order_acquire);
++    if (done == seq)
++      return g_shared.peek_val.load(std::memory_order_acquire);
++    emscripten_futex_wait(&g_shared.peek_done, done, 5.0);
++  }
++  return 0;
++}
++
+ class WebEFBInterface final : public EFBInterfaceBase
+ {
+-  // Reading pixels back from the GPU would have to block on the page; not supported.
+   void ReinterpretPixelData(FramebufferManager*, EFBReinterpretType) override {}
+   void PokeColor(FramebufferManager*, u16, u16, u32) override {}
+   void PokeDepth(FramebufferManager*, u16, u16, u32) override {}
+-  u32 PeekColorInternal(FramebufferManager*, u16, u16) override { return 0; }
+-  u32 PeekDepthInternal(FramebufferManager*, u16, u16) override { return 0; }
++  u32 PeekColorInternal(FramebufferManager* fbm, u16 x, u16 y) override
++  {
++    u32 color = AsyncRequests::GetInstance()->PushBlockingEvent(
++        [&] { return PageEFBPeek(0, fbm->EFBToScaledX(x), fbm->EFBToScaledY(y)); });
++    // same conversions as Dolphin's HardwareEFBInterface: little-endian RGBA8 in, ARGB out
++    color = ((color & 0xFF00FF00) | ((color >> 16) & 0xFF) | ((color << 16) & 0xFF0000));
++    if (bpmem.zcontrol.pixel_format == PixelFormat::RGBA6_Z24)
++      color = RGBA8ToRGBA6ToRGBA8(color);
++    else if (bpmem.zcontrol.pixel_format == PixelFormat::RGB565_Z16)
++      color = RGBA8ToRGB565ToRGBA8(color);
++    if (bpmem.zcontrol.pixel_format != PixelFormat::RGBA6_Z24)
++      color |= 0xFF000000;
++    return color;
++  }
++  u32 PeekDepthInternal(FramebufferManager* fbm, u16 x, u16 y) override
++  {
++    const u32 bits = AsyncRequests::GetInstance()->PushBlockingEvent(
++        [&] { return PageEFBPeek(1, fbm->EFBToScaledX(x), fbm->EFBToScaledY(y)); });
++    float depth;
++    std::memcpy(&depth, &bits, 4);
++    if (!g_backend_info.bSupportsReversedDepthRange)
++      depth = 1.0f - depth;
++    const u32 z24depth = std::clamp<u32>(static_cast<u32>(depth * 16777216.0f), 0, 0xFFFFFF);
++    if (bpmem.zcontrol.pixel_format == PixelFormat::RGB565_Z16)
++      return CompressZ16(z24depth, bpmem.zcontrol.zformat);
++    return z24depth;
++  }
+ };
+ 
+ // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
 index 8844ba6..16d82c4 100644
 --- a/src/main.cpp
@@ -66,10 +160,10 @@ index 8844ba6..16d82c4 100644
  }
  
 diff --git a/src/shared.h b/src/shared.h
-index b2fd7b6..b7b8835 100644
+index b2fd7b6..540b51a 100644
 --- a/src/shared.h
 +++ b/src/shared.h
-@@ -62,8 +62,12 @@ struct Shared
+@@ -62,8 +62,16 @@ struct Shared
    uint32_t pad_seen_sticks, pad_seen_rest;
    uint32_t chain_stats[2];  // 284/288 (profiling): block ends that returned to C++ because time ran out / the lookup missed
    uint32_t dump_pc;         // 292 (debugging): when the block starting here is translated, its function goes to dbg_mod_ptr/len
@@ -77,9 +171,13 @@ index b2fd7b6..b7b8835 100644
 +  //   tune[0] runs before a block is queued for translation, tune[1] blocks translated at once,
 +  //   tune[2] time slices to wait before translating a smaller batch, tune[3] most blocks translated per slice
 +  uint32_t tune[8];
++  // 328.. Ube: EFB peeks. The core sends OP_EFB_PEEK with a sequence number and waits until the page has read the
++  // pixel back and stored it here with the same number in peek_done.
++  std::atomic<uint32_t> peek_done;  // 328
++  std::atomic<uint32_t> peek_val;   // 332
  };
 -static_assert(sizeof(Shared) == 296);
-+static_assert(sizeof(Shared) == 328);
++static_assert(sizeof(Shared) == 336);
  
  constexpr int CPU_CORE_WASM_TRANSLATOR = 6;  // our own CPU core id (see WasmJit.cpp)
  
