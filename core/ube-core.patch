@@ -148,7 +148,7 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..898c365 100644
+index 8844ba6..6d8ca4b 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -29,6 +29,10 @@
@@ -179,7 +179,7 @@ index 8844ba6..898c365 100644
    Config::SetBase(Config::GFX_HACK_BBOX_ENABLE, false);
  }
  
-@@ -307,6 +312,64 @@ void HandleCommand(const std::string& cmd)
+@@ -307,6 +312,99 @@ void HandleCommand(const std::string& cmd)
      Boot(cmd.substr(5));
    else if (cmd == "stop")
      StopCore();
@@ -240,6 +240,41 @@ index 8844ba6..898c365 100644
 +      t = rd(t + 0x2FC);
 +    }
 +    gcw_notify("debug", th.c_str());
++    // Ube: find the game code that touches the small-data words a stuck loop polls. Scans the game's code for
++    // loads, stores and address-forming adds on r13 at the offsets used by the loop at the stuck pc, logging
++    // the words' values and the code around each store or address add, so the writer can be read.
++    {
++      static const s16 offs[] = {-0x5cb4, -0x5cc0, -0x5cbc, -0x5ccc, -0x5cd0};
++      std::string v = "sdata";
++      for (s16 o : offs)
++        v += fmt::format(" {:x}={:08x}", u32(ppc.gpr[13] + o), rd(ppc.gpr[13] + o));
++      gcw_notify("debug", v.c_str());
++      int shown = 0;
++      std::string list = "refs";
++      for (u32 a = 0x80003100; a < 0x80400000; a += 4)
++      {
++        const u32 w = rd(a);
++        const u32 op = w >> 26, ra = (w >> 16) & 31;
++        const s16 d = s16(w & 0xFFFF);
++        if (ra != 13 || (op != 32 && op != 36 && op != 37 && op != 14))
++          continue;
++        bool hit = false;
++        for (s16 o : offs)
++          hit |= d == o;
++        if (!hit)
++          continue;
++        list += fmt::format(" {:08x}:{}{:x}", a, op == 32 ? "L" : op == 14 ? "A" : "S", u16(-d));
++        if (op != 32 && shown < 14)
++        {
++          shown++;
++          std::string t = fmt::format("writer {:08x}:", a);
++          for (u32 b = a - 96; b < a + 64; b += 4)
++            t += fmt::format(" {:08x}", rd(b));
++          gcw_notify("debug", t.c_str());
++        }
++      }
++      gcw_notify("debug", list.c_str());
++    }
 +  }
    else if (cmd == "web-save-state" || cmd == "web-load-state")
      State::RunWebStateOperation(Core::System::GetInstance(), cmd == "web-load-state");
