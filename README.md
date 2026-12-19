@@ -19,6 +19,13 @@ Ube is all static files in `public/`, served with cross-origin isolation headers
 npx -y wrangler@3 deploy
 ```
 
+### Automatic compatibility fallback
+
+If a game shows a black screen for 45 seconds on the fast WebAssembly translator, Ube restarts it once by itself on
+Dolphin's cached interpreter, which runs the game's code the way desktop Dolphin does (slower). The outcome is sent
+with the automatic report, and a mode that works is remembered for that game on that device. `?compat=0` turns this
+off and `?compat=reset` forgets what was learned.
+
 ## Ube Lab (hands-free testing)
 
 Open Ube with `?lab`, tap Start once and leave the phone on. The page takes tests from a queue, boots each game with that test's settings without any input, measures it and moves on. `worker.js` serves the app and three endpoints (`/__ube/report`, `/__ube/next`, `/__ube/done`) backed by this account's D1 database `ube-reports` (tables `jobs` and `reports`). Running games also send a diagnostics report there every 30 s (`?noreport` turns that off). Nothing is sent anywhere else.

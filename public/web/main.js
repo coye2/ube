@@ -375,6 +375,7 @@ async function start() {
 function load(file, name) {
   if (snapshotBusy) { notice('Wait for the snapshot to finish before opening a game.'); return; }
   current = { file, name };
+  ubeCompatApply(name);
   if (!started) { started = true; start(); }   // first game: start the emulator now (it boots `current`)
   setTimeout(refreshSlots, 0);
   $('drop').style.display = 'none';
@@ -753,7 +754,7 @@ const ubeRun = Math.random().toString(36).slice(2, 10);
 let ubeSampleSent = 0;
 function ubeConfig() {
   return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
-    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), core: ubeCore(), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency };
+    oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), core: ubeCore(), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency, cpu: $("cpu").value };
 }
 window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
@@ -806,7 +807,47 @@ function ubeStallProbe(i, sample) {
   if (!i?.ready || sample.state !== 'running' || ubeCore() !== 'next') { ubeNoPic = 0; return; }
   if (sample.fps > 0) { ubeNoPic = 0; ubeProbes = 0; return; }
   if (++ubeNoPic >= 10 && ubeNoPic % 10 === 0 && ubeProbes < 4) { ubeProbes++; i.cmd('debug'); }
+  if (ubeNoPic === 45) ubeCompatStep();
 }
+// Ube change: automatic compatibility fallback. A game that sits on a black screen for 45 s on the fast
+// WebAssembly translator is restarted once, by itself, on Dolphin's cached interpreter (slower, but it runs the
+// game's code exactly as Dolphin does). What happened is reported, and a mode that works is remembered for that game.
+// ?compat=0 turns it off; ?compat=reset forgets what was learned.
+const UBE_COMPAT_KEY = 'ube-compat';
+function ubeCompatGet() { try { return JSON.parse(localStorage.getItem(UBE_COMPAT_KEY) || '{}'); } catch { return {}; } }
+function ubeCompatSet(m) { try { localStorage.setItem(UBE_COMPAT_KEY, JSON.stringify(m)); } catch {} }
+if (params.get('compat') === 'reset') ubeCompatSet({});
+let ubeCompatTrial = null;   // game name while a fallback boot is being watched
+function ubeCompatApply(name) {
+  if (params.get('compat') === '0' || params.has('cpu')) return;
+  const e = ubeCompatGet()[name];
+  $('cpu').value = e?.cpu && e.state !== 'failed' ? e.cpu : '6';
+}
+function ubeCompatStep() {
+  if (!current || params.get('compat') === '0' || params.has('lab')) return;
+  const m = ubeCompatGet(), name = current.name, e = m[name];
+  if ($('cpu').value === '6' && !e) {
+    m[name] = { cpu: '5', state: 'trying', at: Date.now() }; ubeCompatSet(m);
+    ubeCompatTrial = name;
+    window.ubeReport?.('compat-retry');
+    notice?.('This game got stuck. Restarting it in a slower, more compatible mode…');
+    $('ubefreeze')?.remove(); ubeStuck = 0; ubeRan = false; ubeNoPic = 0; ubeProbes = 0;
+    load(current.file, name);
+  } else if (e && e.state !== 'failed' && $('cpu').value === e.cpu) {
+    m[name] = { ...e, state: 'failed' }; ubeCompatSet(m);
+    window.ubeReport?.('compat-failed');
+  }
+}
+// a fallback boot that keeps drawing for 90 s past the point where the fast mode got stuck counts as working
+let ubeCompatGood = 0;
+setInterval(() => {
+  if (!ubeCompatTrial || current?.name !== ubeCompatTrial) return;
+  const fps = parseFloat($('stats').textContent) || 0;
+  if (fps > 0 && ++ubeCompatGood >= 90) {
+    const m = ubeCompatGet(); if (m[ubeCompatTrial]) { m[ubeCompatTrial].state = 'works'; ubeCompatSet(m); }
+    window.ubeReport?.('compat-works'); ubeCompatTrial = null;
+  }
+}, 1000);
 // Ube change: freeze watchdog. If a running game makes no progress for 10 s while the page is on screen, say so
 // and offer a one-tap restart (the profiler showed such freezes never recover by themselves); a report is sent.
 let ubeStuck = 0, ubeRan = false;
