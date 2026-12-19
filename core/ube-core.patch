@@ -148,20 +148,21 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..d23c65a 100644
+index 8844ba6..1ebc94f 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -29,6 +29,9 @@
+@@ -29,6 +29,10 @@
  #include "Core/Config/MainSettings.h"
  #include "Core/Core.h"
  #include "Core/CoreTiming.h"
 +#include "Core/HW/DVD/DVDInterface.h"
 +#include "Core/HW/ProcessorInterface.h"
 +#include <fmt/format.h>
++#include "Core/HW/Memmap.h"
  #include "Core/HW/GCPad.h"
  #include "InputCommon/GCPadStatus.h"
  #include "Core/HW/SystemTimers.h"
-@@ -81,6 +84,7 @@ static std::deque<std::string> s_commands;
+@@ -81,6 +85,7 @@ static std::deque<std::string> s_commands;
  extern "C" {
  EMSCRIPTEN_KEEPALIVE gcw::Shared* gc_shared()
  {
@@ -169,7 +170,7 @@ index 8844ba6..d23c65a 100644
    return &gcw::g_shared;
  }
  
-@@ -307,6 +311,19 @@ void HandleCommand(const std::string& cmd)
+@@ -307,6 +312,46 @@ void HandleCommand(const std::string& cmd)
      Boot(cmd.substr(5));
    else if (cmd == "stop")
      StopCore();
@@ -185,6 +186,33 @@ index 8844ba6..d23c65a 100644
 +                                         system.GetPPCState().pc, system.GetPPCState().spr[SPR_LR], dvd.UbeDebugDICR(), dvd.UbeDebugDISR(),
 +                                         dvd.UbeDebugDILENGTH(), pi.GetCause(), pi.GetMask(), summary);
 +    gcw_notify("debug", text.c_str());
++    // registers, code around pc and lr, and the call chain, so a stuck loop can be read
++    auto& ppc = system.GetPPCState();
++    auto& mem = system.GetMemory();
++    auto rd = [&](u32 a) { return mem.Read_U32(a & 0x017FFFFC); };
++    std::string regs = "regs";
++    for (int i = 0; i < 32; i++)
++      regs += fmt::format(" r{}={:08x}", i, ppc.gpr[i]);
++    regs += fmt::format(" cr={:08x} ctr={:08x} msr={:08x}", ppc.cr.Get(), ppc.spr[SPR_CTR], ppc.msr.Hex);
++    gcw_notify("debug", regs.c_str());
++    auto dump = [&](const char* name, u32 addr) {
++      std::string t = fmt::format("code {} {:08x}:", name, addr);
++      for (u32 a = (addr & ~3u) - 64; a < (addr & ~3u) + 64; a += 4)
++        t += fmt::format(" {:08x}", rd(a));
++      gcw_notify("debug", t.c_str());
++    };
++    dump("pc", ppc.pc);
++    dump("lr", ppc.spr[SPR_LR]);
++    std::string chain = "stack";
++    u32 sp = ppc.gpr[1];
++    for (int i = 0; i < 10 && sp >= 0x80000000 && sp < 0x81800000; i++)
++    {
++      const u32 next = rd(sp);
++      const u32 ret = next >= 0x80000000 && next < 0x81800000 ? rd(next + 4) : 0;
++      chain += fmt::format(" {:08x}", ret);
++      sp = next;
++    }
++    gcw_notify("debug", chain.c_str());
 +  }
    else if (cmd == "web-save-state" || cmd == "web-load-state")
      State::RunWebStateOperation(Core::System::GetInstance(), cmd == "web-load-state");
