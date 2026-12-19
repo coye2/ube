@@ -723,6 +723,7 @@ function ubeGameIni() {
   if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
   const extra = ubeParam('ini');   // Ube Lab: raw INI lines, '|' between lines, e.g. [Video_Hacks]|EFBAccessEnable = False
   if (extra) lines.push(...extra.split('|'));
+  if (ubeCompatIni) lines.push(...ubeCompatIni.split('|'));   // the compatibility fallback's current setting
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 // Ube change: where the time goes, for reports. Each second: how much of the page's main thread the WebGPU replay
@@ -809,48 +810,57 @@ function ubeStallProbe(i, sample) {
   if (++ubeNoPic >= 10 && ubeNoPic % 10 === 0 && ubeProbes < 4) { ubeProbes++; i.cmd('debug'); }
   if (ubeNoPic === 45) ubeCompatStep();
 }
-// Ube change: automatic compatibility fallback. A game that sits on a black screen for 45 s on the fast
-// WebAssembly translator is offered a restart on Dolphin's plain interpreter (slower, but it runs the
-// game's code exactly as Dolphin does). What happened is reported, and a mode that works is remembered for that game.
-// ?compat=0 turns it off; ?compat=reset forgets what was learned.
-const UBE_COMPAT_KEY = 'ube-compat';
+// Ube change: automatic compatibility fallback. A game that sits on a black screen for 45 s gets a Reopen bar;
+// reopened, it runs with the next setting on a short list, and a setting that works is remembered for that game.
+// Steps: Dolphin's dual-core mode forced on, then forced off. (Ube's engine runs the graphics side on its own
+// thread in dual-core mode, which is its well-tested path; a few Dolphin game settings switch it off.)
+// What happened is reported. ?compat=0 turns it off; ?compat=reset forgets what was learned.
+const UBE_COMPAT_KEY = 'ube-compat2';
+const UBE_COMPAT_STEPS = [
+  { id: 'dual-on', ini: '[Core]|CPUThread = True' },
+  { id: 'dual-off', ini: '[Core]|CPUThread = False' },
+];
+try { localStorage.removeItem('ube-compat'); } catch {}   // the first version's interpreter retries
 function ubeCompatGet() { try { return JSON.parse(localStorage.getItem(UBE_COMPAT_KEY) || '{}'); } catch { return {}; } }
 function ubeCompatSet(m) { try { localStorage.setItem(UBE_COMPAT_KEY, JSON.stringify(m)); } catch {} }
 if (params.get('compat') === 'reset') ubeCompatSet({});
-let ubeCompatTrial = null;   // game name while a fallback boot is being watched
+let ubeCompatTrial = null, ubeCompatIni = '';
 function ubeCompatApply(name) {
-  if (params.get('compat') === '0' || params.has('cpu')) return;
-  const m = ubeCompatGet();
-  // the first version tried the cached interpreter, which cannot start here ("Failed to allocate raw memory")
-  if (m[name]?.cpu === '5') { delete m[name]; ubeCompatSet(m); }
-  const e = m[name];
-  $('cpu').value = e?.cpu && e.state !== 'failed' ? e.cpu : '6';
-  ubeCompatTrial = e?.state === 'trying' ? name : null;
-  if (ubeCompatTrial) notice?.('Running ' + name + ' in compatible mode (slow). Leave it on screen for a few minutes.');
+  ubeCompatTrial = null; ubeCompatIni = '';
+  if (params.get('compat') === '0' || params.has('ini')) return;
+  const e = ubeCompatGet()[name], s = e && UBE_COMPAT_STEPS[e.step];
+  if (!s || e.state === 'failed') return;
+  ubeCompatIni = s.ini;
+  if (e.state === 'trying') { ubeCompatTrial = name; notice?.('Trying ' + name + ' with a different setting (' + s.id + ').'); }
+}
+function ubeCompatBar(text) {
+  document.getElementById('ubecompat')?.remove();
+  const box = document.createElement('div');
+  box.id = 'ubecompat';
+  box.style.cssText = 'position:fixed;z-index:300;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));padding:12px 14px;border-radius:14px;'
+    + 'background:#120d19f0;color:#efeaff;font:14px/1.4 system-ui;box-shadow:0 8px 24px #0009;display:flex;gap:10px;align-items:center';
+  box.innerHTML = '<span style="flex:1"></span><button style="padding:8px 14px;border-radius:999px;border:0;background:#7c6cf0;color:#fff;font:600 14px system-ui">Reopen</button>';
+  box.querySelector('span').textContent = text;
+  box.querySelector('button').onclick = () => location.reload();   // a second boot in one page runs out of memory
+  document.body.appendChild(box);
 }
 function ubeCompatStep() {
-  if (!current || params.get('compat') === '0' || params.has('lab')) return;
+  if (!current || params.get('compat') === '0' || params.has('lab') || params.has('ini')) return;
   const m = ubeCompatGet(), name = current.name, e = m[name];
-  if ($('cpu').value === '6' && !e) {
-    // A second boot in the same page runs out of memory, so the retry needs a fresh page, and a fresh page
-    // needs the game picked again. Dolphin's plain interpreter: slow, but no translated code at all.
-    m[name] = { cpu: '0', state: 'trying', at: Date.now() }; ubeCompatSet(m);
+  $('ubefreeze')?.remove();
+  if (!e || (e.state === 'trying' && e.step + 1 < UBE_COMPAT_STEPS.length) || e.state === 'works') {
+    const step = !e ? 0 : e.state === 'works' ? 0 : e.step + 1;
+    if (e?.state === 'works' && e.step === 0 && UBE_COMPAT_STEPS.length > 1) { m[name] = { step: 1, state: 'trying', at: Date.now() }; }
+    else m[name] = { step, state: 'trying', at: Date.now() };
+    ubeCompatSet(m);
     window.ubeReport?.('compat-retry');
-    $('ubefreeze')?.remove();
-    const box = document.createElement('div');
-    box.id = 'ubecompat';
-    box.style.cssText = 'position:fixed;z-index:300;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));padding:12px 14px;border-radius:14px;'
-      + 'background:#120d19f0;color:#efeaff;font:14px/1.4 system-ui;box-shadow:0 8px 24px #0009;display:flex;gap:10px;align-items:center';
-    box.innerHTML = '<span style="flex:1">This game got stuck. Tap Reopen, then open the game again: it will run in a slower, more compatible mode.</span>'
-      + '<button style="padding:8px 14px;border-radius:999px;border:0;background:#7c6cf0;color:#fff;font:600 14px system-ui">Reopen</button>';
-    box.querySelector('button').onclick = () => location.reload();
-    document.body.appendChild(box);
-  } else if (e && e.state !== 'failed' && $('cpu').value === e.cpu) {
+    ubeCompatBar('This game got stuck. Tap Reopen, then open the game again: Ube will try it with a different setting.');
+  } else if (e.state === 'trying') {
     m[name] = { ...e, state: 'failed' }; ubeCompatSet(m);
     window.ubeReport?.('compat-failed');
   }
 }
-// a fallback boot that keeps drawing for 90 s past the point where the fast mode got stuck counts as working
+// a retry that keeps drawing for 90 s counts as working
 let ubeCompatGood = 0;
 setInterval(() => {
   if (!ubeCompatTrial || current?.name !== ubeCompatTrial) return;
