@@ -148,7 +148,7 @@ index e333c8e..0861745 100644
  
  // ------------------------------------------------------------------ texture cache (EFB copies)
 diff --git a/src/main.cpp b/src/main.cpp
-index 8844ba6..ff61ee1 100644
+index 8844ba6..898c365 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -29,6 +29,10 @@
@@ -168,6 +168,15 @@ index 8844ba6..ff61ee1 100644
  {
 +  gcw::g_shared.tune[7] = 0x31454255;  // Ube change: "UBE1", tells the page the tuning words exist
    return &gcw::g_shared;
+ }
+ 
+@@ -195,7 +200,7 @@ void ApplyOptions()
+   // not to generate per-material shaders.
+   Config::SetBase(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::SynchronousUberShaders);
+   Config::SetBase(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
+-  Config::SetBase(Config::GFX_HACK_EFB_ACCESS_ENABLE, false);
++  Config::SetBase(Config::GFX_HACK_EFB_ACCESS_ENABLE, true);  // Ube change: EFB peeks are served by the page (WebGPUBackend.cpp)
+   Config::SetBase(Config::GFX_HACK_BBOX_ENABLE, false);
  }
  
 @@ -307,6 +312,64 @@ void HandleCommand(const std::string& cmd)
