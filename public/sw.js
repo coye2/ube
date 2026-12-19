@@ -1,7 +1,7 @@
 // Ube's service worker: opens instantly and works offline. The app shell is cached on install; the emulator engine
 // (about 16 MB) is cached the first time a game starts, so you can play on a plane after one online launch.
 const SHELL = 'ube-shell-v24';
-const ENGINE = 'ube-engine-gcw-833644c-ube22';
+const ENGINE = 'ube-engine-gcw-833644c-ube23';
 const SHELL_FILES = ['./', 'manifest.webmanifest', 'LICENSE',
   'ube/store.js', 'ube/import-worker.js', 'ube/game-profiles.js', 'ube/ciso-blob.js', 'ube/importer.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-1024.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/mark.png', 'icons/favicon-32.png', 'icons/favicon-16.png', 'favicon.ico'];

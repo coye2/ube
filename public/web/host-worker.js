@@ -107,10 +107,30 @@ function ubeEnsureFonts() {
     M.FS.writeFile('/dolphin-data/Sys/GC/' + n, b);
   })).catch((err) => post({ t: 'log', s: '[ube] fonts not loaded: ' + err })));
 }
+// Ube change: Dolphin's per-game settings (Data/Sys/GameSettings in Dolphin: fixes such as "single core for this
+// game" or "needed for FMVs"). The build has no Sys folder, so before each boot the files Dolphin would look for
+// (<first letter>.ini, <3 letters>.ini, <ID>.ini, <ID>r<revision>.ini) are fetched and written; missing ones are skipped.
+async function ubeGameSettings(file) {
+  try {
+    const h = new Uint8Array(new FileReaderSync().readAsArrayBuffer(file.slice(0, 8)));
+    const id = String.fromCharCode(...h.slice(0, 6));
+    if (!/^[A-Z0-9]{6}$/.test(id)) return;
+    const names = [id[0] + '.ini', id.slice(0, 3) + '.ini', id + '.ini', id + 'r' + h[7] + '.ini'];
+    try { M.FS.mkdirTree('/dolphin-data/Sys/GameSettings'); } catch (err) {}
+    const got = [];
+    await Promise.all(names.map(async (n) => {
+      const r = await fetch(new URL('/web/sys/GameSettings/' + n, self.location.origin));
+      if (!r.ok) return;
+      M.FS.writeFile('/dolphin-data/Sys/GameSettings/' + n, new Uint8Array(await r.arrayBuffer()));
+      got.push(n);
+    }));
+    if (got.length) post({ t: 'log', s: '[ube] Dolphin game settings: ' + got.sort().join(', ') });
+  } catch (err) { post({ t: 'log', s: '[ube] game settings not loaded: ' + err }); }
+}
 self.onmessage = (e) => {
-  if (e.data?.t === 'file' && !e.data.fontsReady) {   // fonts first, then the boot (once per worker)
+  if (e.data?.t === 'file' && !e.data.fontsReady) {   // fonts and game settings first, then the boot
     const d = e.data;
-    ubeEnsureFonts().then(() => self.onmessage({ data: { ...d, fontsReady: true } }));
+    Promise.all([ubeEnsureFonts(), ubeGameSettings(d.file)]).then(() => self.onmessage({ data: { ...d, fontsReady: true } }));
     return;
   }
   const m = e.data;
