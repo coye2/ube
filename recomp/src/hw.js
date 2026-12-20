@@ -22,7 +22,7 @@ export class Hardware {
     this.sram = defaultSram();
     this.aram = aram; // 16 MiB, normally a view into guest linear memory (shared between thread workers)
     this.dspMail = 0; this.dspMailFull = false;
-    this.console = ''; this.diLog = [];
+    this.console = ''; this.diLog = []; this.dspLog = [];
   }
   event(msg) { if (this.events.length < 40) this.events.push(msg); }
   note(kind, a) { const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
@@ -55,6 +55,7 @@ export class Hardware {
     const r = (a & ~3) >>> 0, old = this.word(a);
     let nw = insert(old, a, size, v);
     if (r === 0xcc003000) nw = 0; // cause is derived from device status (see cause())
+    if (r === 0xcc005000 && (size === 4 || (a & 2)) && this.dspLog.length < 80) this.dspLog.push((size === 4 ? nw : ((this.word(r) & 0xffff0000) | (v & 0xffff))) >>> 0); // CPU -> DSP mail
     this.setWord(a, nw);
     if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
     else if (r === 0xcc00601c) this.diWrite(nw);
@@ -189,12 +190,12 @@ export class Hardware {
   pending() { return this.cause() & this.word(0xcc003004); }
   serialize() {
     return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
-      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog };
+      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog };
   }
   deserialize(o) {
     this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
     this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull;
-    this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? [];
+    this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? []; this.dspLog = o.dspLog ?? [];
   }
   summary(limit = 12) {
     const byBlock = new Map();
