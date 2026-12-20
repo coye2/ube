@@ -103,7 +103,7 @@ export function makeReport(rt, reason, ms) {
       return `r13 ${h(r13)} · word@r13-26288 ${w(r13 - 26288)} (neighbours ${[-16, -12, -8, -4, 4, 8, 12, 16].map((d) => w(r13 - 26288 + d)).join(' ')}) · current thread ${w(0x800000e4)} · current ctx ${w(0x800000d4)} · active list ${w(0x800000dc)}..${w(0x800000e0)}`; })(), dspMail: (rt.hw.dspLog ?? []).map((m) => m.toString(16)), console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
     exceptions: [...(rt.excByVec ?? [])].map(([v, n]) => [v.toString(16), n]), timeline: rt.timeline ?? [], rfiJumps: rt.rfiJumps ?? 0, rfiLog: rt.rfiLog ?? [], lastCalls: (rt.callLog ?? []).map((a) => (a >>> 0).toString(16)), lossySwitches: rt.lossySwitches ?? 0, retraces: rt.hw.retraces ?? 0,
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
-    hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
+    hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, gx: hw.gx, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
     fragments: rt.fragments ?? 0, pc: { lr: rt.spr('LR').toString(16), msr: rt.spr('MSR').toString(16), r1: (rt.reg(1) >>> 0).toString(16) },
   };
 }
@@ -117,6 +117,7 @@ export function probeWaitText(p) {
   const mail = Array.isArray(p.dspMail) ? p.dspMail : [];
   L.push('CPU→DSP mail: ' + (mail.length ? mail.join(' ') : '(none)'));
   if (p.scheduler) L.push('Scheduler: ' + p.scheduler);
+  if (p.gx) { const g = p.gx; L.push(`GX: ${g.bytes} bytes, ${g.draws} draws / ${g.vertices} vertices, BP ${g.bp}, CP ${g.cp}, XF ${g.xf}, display lists ${g.lists}, draw-done ${g.drawDone}, tokens ${g.tokens}, PE isr ${g.peIsr}, unknown bytes ${g.bad}${g.badOps?.length ? ' (' + g.badOps.join(' ') + ')' : ''}`); }
   if (p.switchLog?.length) L.push('Thread switch log:\n' + p.switchLog.map((x) => '  ' + x).join('\n'));
   return L.join('\n');
 }

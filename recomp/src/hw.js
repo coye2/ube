@@ -9,7 +9,9 @@ export const BLOCKS = [
   [0xcc006800, 0x400, 'EXI (memory card, RTC)'], [0xcc006c00, 0x400, 'AI (audio)'], [0xcc008000, 0x1000, 'GX FIFO (graphics commands)'],
 ];
 export const blockName = (a) => (BLOCKS.find(([b, n]) => a >= b && a < b + n) ?? [0, 0, 'unknown'])[2];
-export const INT = { DI: 0x4, SI: 0x8, EXI: 0x10, AI: 0x20, DSP: 0x40, VI: 0x100 }; // PI interrupt cause bits
+export const INT = { DI: 0x4, SI: 0x8, EXI: 0x10, AI: 0x20, DSP: 0x40, VI: 0x100, PE_TOKEN: 0x200, PE_FINISH: 0x400 }; // PI interrupt cause bits
+
+import { GX } from './gx.js';
 
 export class Hardware {
   // ram: { read(addr, n) -> Uint8Array copy, write(addr, bytes) } over guest memory
@@ -23,6 +25,16 @@ export class Hardware {
     this.aram = aram; // 16 MiB, normally a view into guest linear memory (shared between thread workers)
     this.dspMail = 0; this.dspMailFull = false;
     this.console = ''; this.diLog = []; this.dspLog = [];
+    this.peIsr = 0; this.peToken = 0;
+    this.gx = new GX(); this.wireGX();
+  }
+  wireGX() {
+    this.gx.readMem = (a, n) => (this.ram ? this.ram.read(0x80000000 | (a & 0x01ffffff), n) : new Uint8Array(0));
+    this.gx.onBP = (reg, v) => {
+      if (reg === 0x45) { this.peIsr |= 8; this.gx.stats.drawDone++; }                         // PE_DONE: draw done -> finish interrupt
+      else if (reg === 0x47) { this.peToken = v & 0xffff; this.peIsr |= 4; this.gx.stats.tokens++; } // PE_TOKEN_INT
+      else if (reg === 0x48) this.peToken = v & 0xffff;                                          // PE_TOKEN
+    };
   }
   event(msg) { if (this.events.length < 40) this.events.push(msg); }
   note(kind, a) { const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
@@ -36,6 +48,9 @@ export class Hardware {
     this.note('R', a);
     const r = (a & ~3) >>> 0;
     let w = this.word(a);
+    if (r === 0xcc001008) w = (w & 0xffff0000) | (this.peIsr & 0xffff);   // PE interrupt status/control (0x100a)
+    else if (r === 0xcc00100c) w = (w & 0xffff0000) | (this.peToken & 0xffff); // PE token (0x100e)
+    else if (r === 0xcc000000) w = (w & 0xffff) | (0x000c << 16);            // CP status: read + command idle
     if (r === 0xcc00202c) { this.viLine = (this.viLine + 1) % 525; w = ((this.viLine & 0x7ff) << 16) | (this.viLine & 0x7ff); }
     else if (r === 0xcc00302c) w = 0x245010b1;                      // PI console revision (retail)
     else if (r === 0xcc003000) w = this.cause();
@@ -50,13 +65,14 @@ export class Hardware {
 
   write(a, size, v) {
     a >>>= 0;
-    if (a >= 0xcc008000 && a < 0xcc009000) { this.fifoBytes += size; return; }
+    if (a >= 0xcc008000 && a < 0xcc009000) { this.fifoBytes += size; this.gx.push(size, v); return; }
     this.note('W', a);
     const r = (a & ~3) >>> 0, old = this.word(a);
     let nw = insert(old, a, size, v);
     if (r === 0xcc003000) nw = 0; // cause is derived from device status (see cause())
     if (r === 0xcc005000 && (size === 4 || (a & 2)) && this.dspLog.length < 80) this.dspLog.push((size === 4 ? nw : ((this.word(r) & 0xffff0000) | (v & 0xffff))) >>> 0); // CPU -> DSP mail
     this.setWord(a, nw);
+    if (r === 0xcc001008 && (size === 4 || (a & 2))) { const c = nw & 0xffff; this.peIsr = (c & 3) | (this.peIsr & 0xc & ~c); } // enables; status bits write-1-to-clear
     if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
     else if (r === 0xcc00601c) this.diWrite(nw);
     else if (r === 0xcc006000) this.setWord(r, (old & ~(nw & 0x54)) | (nw & 0x2a)); // DISR: ack (w1c) interrupt bits, keep masks
@@ -175,6 +191,8 @@ export class Hardware {
     for (let k = 0; k < 4; k++) { const d = w(0xcc002030 + 4 * k); if ((d & 0x80000000) && (d & 0x10000000)) c |= INT.VI; }
     const disr = w(0xcc006000); if (((disr & 0x10) && (disr & 0x8)) || ((disr & 0x4) && (disr & 0x2)) || ((disr & 0x40) && (disr & 0x20))) c |= INT.DI;
     for (let k = 0; k < 3; k++) { const s = w(0xcc006800 + 0x14 * k); if (((s & 2) && (s & 1)) || ((s & 8) && (s & 4)) || ((s & 0x800) && (s & 0x400))) c |= INT.EXI; }
+    if ((this.peIsr & 4) && (this.peIsr & 1)) c |= INT.PE_TOKEN;
+    if ((this.peIsr & 8) && (this.peIsr & 2)) c |= INT.PE_FINISH;
     const dcr = w(0xcc005008) & 0xffff; if (((dcr & 0x80) && (dcr & 0x100)) || ((dcr & 0x20) && (dcr & 0x40)) || ((dcr & 0x8) && (dcr & 0x10))) c |= INT.DSP;
     return c;
   }
@@ -190,12 +208,14 @@ export class Hardware {
   pending() { return this.cause() & this.word(0xcc003004); }
   serialize() {
     return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
-      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog };
+      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog,
+      peIsr: this.peIsr, peToken: this.peToken, gx: this.gx.serialize() };
   }
   deserialize(o) {
     this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
     this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull;
     this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? []; this.dspLog = o.dspLog ?? [];
+    this.peIsr = o.peIsr ?? 0; this.peToken = o.peToken ?? 0; this.gx.deserialize(o.gx);
   }
   summary(limit = 12) {
     const byBlock = new Map();
@@ -203,7 +223,7 @@ export class Hardware {
     return {
       blocks: [...byBlock].sort((x, y) => y[1] - x[1]),
       top: [...this.log].sort((x, y) => y[1] - x[1]).slice(0, limit),
-      fifoBytes: this.fifoBytes, events: this.events.slice(0, 12), retraces: this.retraces ?? 0,
+      fifoBytes: this.fifoBytes, gx: { ...this.gx.stats, peIsr: this.peIsr, peToken: this.peToken }, events: this.events.slice(0, 12), retraces: this.retraces ?? 0,
     };
   }
 }
