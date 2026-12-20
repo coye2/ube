@@ -50,9 +50,26 @@ export function makeReport(rt, reason, ms) {
     const next = rt.read32(sp) >>> 0; if (!next || next <= sp || next >= 0x81800000) break;
     stack.push((rt.read32(next + 4) >>> 0).toString(16)); sp = next;
   }
+  // what each stack frame was calling, and any text the code just before the call points at (panic messages, file names)
+  const str = (a) => { let t = ''; for (let k = 0; k < 96; k++) { const c = rt.u8[rt.physOf(a + k)]; if (!c) break; if (c < 32 || c > 126) return null; t += String.fromCharCode(c); } return t.length >= 3 ? t : null; };
+  const calls = stack.filter((h) => h !== "0").map((h) => {
+    const ret = parseInt(h, 16), call = decode(rt.read32(ret - 4), ret - 4), hi = {}, found = [];
+    for (let a = ret - 4 * 28; a < ret; a += 4) {
+      const i = decode(rt.read32(a), a);
+      if (i.op === 'addis' && i.a === 0) hi[i.d] = i.simm << 16;
+      else if ((i.op === 'addi' || i.op === 'ori') && hi[i.a] !== undefined) {
+        const addr = (hi[i.a] + (i.op === 'ori' ? i.uimm : i.simm)) >>> 0, t = addr >= 0x80000000 && addr < 0x81800000 ? str(addr) : null;
+        if (t && !found.includes(t)) found.push(t);
+      } else if (i.op === 'addi' && i.a === 13 || i.op === 'addi' && i.a === 2) {           // small-data strings (r13/r2 relative)
+        const addr = (rt.reg(i.a) + i.simm) >>> 0, t = addr >= 0x80000000 && addr < 0x81800000 ? str(addr) : null;
+        if (t && !found.includes(t)) found.push(t);
+      }
+    }
+    return `${h}: ${call.op === 'b' && call.lk ? 'bl ' + call.target.toString(16) : call.op ?? '?'}${found.length ? ' · "' + found.join('" "') + '"' : ''}`;
+  });
   const halted = loop.some((r) => r[0].endsWith('◀')) && loop.findIndex((r) => r[1] === 'sync') >= 0 && loop.filter((r) => r[1] === 'ori').length >= 2;
   return {
-    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
+    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, calls, console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
     exceptions: [...(rt.excByVec ?? [])].map(([v, n]) => [v.toString(16), n]), timeline: rt.timeline ?? [], rfiJumps: rt.rfiJumps ?? 0, rfiLog: rt.rfiLog ?? [], lastCalls: (rt.callLog ?? []).map((a) => (a >>> 0).toString(16)), lossySwitches: rt.lossySwitches ?? 0, retraces: rt.hw.retraces ?? 0,
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
     hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
