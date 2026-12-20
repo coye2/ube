@@ -1,0 +1,6 @@
+{
+  // Deploy from your iPhone with kinako:  gh-deploy coye2/ube@recomp recomp/deploy
+  "name": "ube-recomp",
+  "main": "worker.js",
+  "compatibility_date": "2025-06-01"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "gc-recomp",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node test/run.mjs 2000 && node test/disc-test.mjs",
+    "test:browser": "node test/browser-test.mjs"
+  }
+}

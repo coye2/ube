@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#14121f">
+<link rel="manifest" href="manifest.webmanifest">
+<title>GC Recomp</title>
+<style>
+  :root { color-scheme: dark; --bg:#14121f; --card:#1f1c30; --ink:#f2eefc; --dim:#a29cc0; --acc:#8b7cff; --ok:#5fd39a; --bad:#ff7a8a; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100dvh; background:var(--bg); color:var(--ink);
+    font:16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 28px; margin: 8px 0 4px; letter-spacing: -0.02em; }
+  p.lead { color: var(--dim); margin: 0 0 24px; }
+  label.drop { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+    min-height:160px; border:2px dashed #3a3558; border-radius:20px; background:var(--card); cursor:pointer; text-align:center; padding:20px; }
+  label.drop strong { font-size: 18px; } label.drop span { color: var(--dim); font-size: 14px; }
+  input[type=file] { display:none; }
+  #status { margin:20px 0 0; color:var(--dim); min-height:1.4em; }
+  .card { background:var(--card); border-radius:16px; padding:16px; margin-top:16px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric: tabular-nums; }
+  .stat small { color:var(--dim); }
+  table { width:100%; border-collapse: collapse; font-size:14px; }
+  td { padding:4px 0; border-bottom:1px solid #2c2843; } td:last-child { text-align:right; font-variant-numeric: tabular-nums; color:var(--dim); }
+  .err { color: var(--bad); } .ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <h1>GC Recomp</h1>
+  <p class="lead">Pick your own GameCube disc image (.iso / .gcm) or a .dol. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
+  <label class="drop"><input id="file" type="file"><strong>Choose a game file</strong><span>.iso, .gcm or .dol</span></label>
+  <div id="status"></div>
+  <div id="out"></div>
+</main>
+<script type="module">
+  const $ = (s) => document.querySelector(s);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  $('#file').addEventListener('change', (ev) => run(ev.target.files[0]));
+  if (location.search.includes('lab')) {
+    document.querySelector('.drop').hidden = true;
+    document.querySelector('h1').textContent = 'GC Recomp Lab';
+    document.querySelector('.lead').textContent = 'Runs every recompiler test on this device\'s own WebAssembly engine and compares each result with the reference interpreter.';
+    $('#status').textContent = 'Running tests…';
+    const w = new Worker('lab-worker.js', { type: 'module' }), log = [];
+    w.onmessage = ({ data: m }) => {
+      if (m.line) log.push(m.line);
+      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; }
+      if (m.done) {
+        $('#status').className = m.fail ? 'err' : 'ok';
+        $('#status').textContent = m.fail ? `${m.fail} failed, ${m.pass} passed` : `All ${m.pass} tests passed in ${(m.ms / 1000).toFixed(1)} s`;
+        const pre = document.createElement('pre'); pre.className = 'card'; pre.style.whiteSpace = 'pre-wrap'; pre.style.fontSize = '12px';
+        pre.textContent = navigator.userAgent + '\n\n' + log.join('\n'); $('#out').append(pre);
+      }
+    };
+    w.postMessage({ n: 500 });
+  }
+  if (location.search.includes('selftest')) fetch('test/fixture.iso').then((r) => r.blob()).then((b) => run(new File([b], 'fixture.iso')));
+  function run(file) {
+    if (!file) return;
+    $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
+    const w = new Worker('worker.js', { type: 'module' });
+    w.onmessage = ({ data: m }) => {
+      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; w.terminate(); return; }
+      if (m.status) $('#status').textContent = m.status;
+      if (m.done) {
+        const s = m.stats;
+        $('#status').className = 'ok';
+        $('#status').textContent = `Recompiled ${m.name ?? 'DOL'}${m.id ? ' (' + m.id + ')' : ''}`;
+        const pct = s.instructions ? (100 * (1 - s.unimplementedTotal / s.instructions)).toFixed(1) : '0';
+        $('#out').innerHTML = `
+          <div class="card grid">
+            <div class="stat"><b>${s.functions.toLocaleString()}</b><small>functions</small></div>
+            <div class="stat"><b>${s.instructions.toLocaleString()}</b><small>instructions</small></div>
+            <div class="stat"><b>${pct}%</b><small>instructions supported</small></div>
+            <div class="stat"><b>${s.wasmMB} MB</b><small>WebAssembly output</small></div>
+            <div class="stat"><b>${(s.translateMs / 1000).toFixed(1)} s</b><small>translate</small></div>
+            <div class="stat"><b>${(s.wasmCompileMs / 1000).toFixed(1)} s</b><small>Safari compile</small></div>
+          </div>
+          <div class="card"><b>Still to implement</b>
+            <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
+          </div>`;
+        w.terminate();
+      }
+    };
+    w.onerror = (e) => { $('#status').className = 'err'; $('#status').textContent = 'Worker error: ' + (e.message || 'unknown'); };
+    w.postMessage({ file });
+  }
+</script>
+</body>
+</html>
