@@ -83,6 +83,7 @@
             <div class="stat"><b>${(s.translateMs / 1000).toFixed(1)} s</b><small>translate</small></div>
             <div class="stat"><b>${(s.wasmCompileMs / 1000).toFixed(1)} s</b><small>Safari compile</small></div>
           </div>
+          ${s.emptyEntries.length ? `<div class="card"><b>Addresses with no code</b><br><small>${s.emptyEntries.join(', ')} · entry in text: ${s.entryInText}</small></div>` : ''}
           <div class="card"><b>Still to implement</b>
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
           </div>`;

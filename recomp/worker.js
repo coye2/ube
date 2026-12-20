@@ -16,7 +16,7 @@ self.onmessage = async ({ data: { file } }) => {
     post({ done: true, id, name, entry: info.entry, stats: {
       functions: s.functions, instructions: s.instructions, wasmMB: +(s.wasmBytes / 1048576).toFixed(2),
       translateMs: s.translateMs, wasmCompileMs: s.wasmCompileMs,
-      unimplementedTotal: unimpl.reduce((n, [, c]) => n + c, 0), unimplemented: unimpl.slice(0, 12),
+      emptyEntries: (s.emptyEntries ?? []).slice(0, 8).map((a) => a.toString(16)), entryInText: rt.inText(info.entry), unimplementedTotal: unimpl.reduce((n, [, c]) => n + c, 0), unimplemented: unimpl.slice(0, 12),
     } });
   } catch (e) { self.postMessage({ error: String(e.message ?? e) }); }
 };

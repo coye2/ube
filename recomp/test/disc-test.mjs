@@ -25,9 +25,9 @@ writeFileSync(new URL('./fixture.iso', import.meta.url), disc);
 const got = await extractDol(async (a, b) => disc.slice(a, b), disc.length);
 const rt = new Runtime();
 const info = rt.loadDolBytes(got.dol);
-const s = rt.compileAll();
+const s = rt.compileAll([0x80009000]); // also an entry with no code: must stub, not break the module
 rt.reg(1, 0x80400000);
 rt.call(info.entry);
-const ok = got.id === 'GTST01' && got.name === 'Recomp Test Disc' && rt.reg(3) === 3628800;
+const ok = s.emptyEntries?.length === 1 && got.id === 'GTST01' && got.name === 'Recomp Test Disc' && rt.reg(3) === 3628800;
 console.log(`disc ${got.id} "${got.name}", ${s.functions} functions, main() -> ${rt.reg(3)} ${ok ? 'OK' : 'WRONG'}`);
 process.exit(ok ? 0 : 1);

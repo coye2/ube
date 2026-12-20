@@ -127,6 +127,10 @@ export class Recompiler {
 
   emitFunction(entry) {
     const blocks = this.discover(entry);
+    if (!blocks.length) { // no decodable code at this address (outside text, or data): stub that reports it
+      (this.stats.emptyEntries ??= []).push(entry >>> 0);
+      return [...c(entry), ...c(0), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
+    }
     const bidx = new Map(blocks.map((b, k) => [b.start, k]));
     const N = blocks.length;
     const o = [...reload(), ...c(bidx.get(entry)), ...set(BLK), OP.loop, VOID];
