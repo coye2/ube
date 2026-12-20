@@ -1,0 +1,50 @@
+# GC Recomp: every push to the recomp branch runs the tests, builds, and deploys the ube-recomp Worker.
+# No secrets: the run proves itself to kinako with GitHub's OIDC token and gets the Cloudflare token for
+# this run only (kinako trusts exactly this workflow file on this branch). The open GC Recomp page sees
+# the new build, reloads, reruns the saved game and saves its report to D1 ube-reports.
+name: recomp-deploy
+on:
+  push:
+    branches: [recomp]
+    paths: ['recomp/**', '.github/workflows/recomp-deploy.yml']
+  workflow_dispatch:
+concurrency: recomp-deploy
+permissions:
+  contents: read
+  id-token: write
+env:
+  KINAKO_URL: https://cfterm.pwr97pnmkn.workers.dev
+  APP_URL: https://ube-recomp.pwr97pnmkn.workers.dev
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: recomp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests (recompiler fuzz, disc, hardware, threads)
+        run: node test/run.mjs 500 && node test/disc-test.mjs && node test/hw-test.mjs && node test/threads-test.mjs
+      - name: Build the Worker bundle
+        run: node tools/build-worker.mjs
+      - name: Get the Cloudflare token from kinako
+        run: |
+          oidc=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=kinako" | jq -r .value)
+          resp=$(curl -fsS -X POST -H "Authorization: Bearer $oidc" "$KINAKO_URL/deploy-token") || { echo "::error::kinako refused the deploy token"; exit 1; }
+          tok=$(jq -r .token <<<"$resp"); acct=$(jq -r .account <<<"$resp")
+          echo "::add-mask::$tok"
+          echo "CLOUDFLARE_API_TOKEN=$tok" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$acct" >> "$GITHUB_ENV"
+      - name: Deploy
+        working-directory: recomp/deploy
+        run: npx -y wrangler@4 deploy
+      - name: Record the deploy in D1
+        if: always()
+        run: |
+          build=$(git rev-parse --short HEAD)
+          jq -n --arg run "build $build" --arg text "deploy ${{ job.status }} · build $build · run ${{ github.run_id }}" '{run: $run, kind: "deploy", text: $text}' \
+            | curl -fsS -X POST -H 'content-type: application/json' --data @- "$APP_URL/__recomp/report" || true
