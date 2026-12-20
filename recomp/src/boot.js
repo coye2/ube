@@ -1,6 +1,6 @@
 // Boot probe: sets up low memory the way the GameCube boot ROM leaves it, runs the game from its
 // entry point for a few seconds against the hardware model, and reports what happened.
-import { STATE, S } from './ppc.js';
+import { STATE, S, decode } from './ppc.js';
 import { blockName } from './hw.js';
 
 class Stop extends Error {}
@@ -33,8 +33,15 @@ export function runProbe(rt, entry, { seconds = 5, tickEvery = 200000 } = {}) {
   try { rt.call(entry); reason = 'entry function returned'; }
   catch (e) { reason = e instanceof Stop ? e.message : `${e.name}: ${e.message}`; }
   const ms = Date.now() - t0, hw = rt.hw.summary(12);
+  // disassemble the hottest loop so a stall can be diagnosed from one screenshot
+  const hotPc = [...rt.hot].sort((a, b) => b[1] - a[1])[0]?.[0], loop = [];
+  if (hotPc !== undefined) for (let a = hotPc - 8; a < hotPc + 40; a += 4) {
+    const i = decode(rt.read32(a), a);
+    const arg = i.target !== undefined ? i.target.toString(16) : i.op?.startsWith('m') && i.op.endsWith('spr') ? 'spr ' + i.spr : `r${i.d} r${i.a} ${i.simm}`;
+    loop.push([(a >>> 0).toString(16) + (a === hotPc ? ' ◀' : ''), i.op ?? '?', arg]);
+  }
   return {
-    reason, ms, ticks: rt.ticks,
+    reason, ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
     hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
     fragments: rt.fragments ?? 0, pc: { lr: rt.spr('LR').toString(16), msr: rt.spr('MSR').toString(16), r1: (rt.reg(1) >>> 0).toString(16) },

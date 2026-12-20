@@ -69,6 +69,7 @@
       <br><br><b>Hardware touched</b>${rows(p.hwBlocks)}
       <br><b>Busiest registers</b>${rows(p.hwTop)}
       <br><b>Hot loops</b>${rows(p.hot)}
+      ${p.loop?.length ? `<br><b>Hottest loop code</b>${rows(p.loop)}` : ''}
       ${p.events?.length ? `<br><b>Device events</b>${rows(p.events.map((e) => [e]))}` : ''}<small>PI interrupt cause: ${p.piCause}</small></div>`;
   }
   function run(file) {

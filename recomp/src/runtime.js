@@ -14,7 +14,10 @@ export class Runtime {
     this.textRanges = [];
     this.log = opts.log ?? (() => {});
     this.onUnimpl = opts.onUnimpl ?? ((pc, w) => { throw new Error(`unimplemented ${w.toString(16)} @${pc.toString(16)}`); });
-    this.mftb = opts.mftb ?? (() => 0);
+    // time base: 40.5 MHz (bus clock / 4), counted from when the runtime was created
+    const t0 = (globalThis.performance ?? Date).now();
+    this.timeBase = () => ((globalThis.performance ?? Date).now() - t0) * 40500 + (this.tbOffset ?? 0);
+    this.mftb = opts.mftb ?? ((spr) => { const t = this.timeBase(); return spr === 269 ? Math.floor(t / 4294967296) | 0 : (t % 4294967296) | 0; });
     this.sc = opts.sc ?? (() => {});
     this.stats = null;
     // guest RAM view for device DMA
