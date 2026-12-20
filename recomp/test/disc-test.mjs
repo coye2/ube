@@ -78,10 +78,12 @@ if (!ok) process.exit(1);
   M.label('main').li32(9, 0xcc003004).li(3, 0x100).stw(3, 0, 9)          // PI mask: VI
     .li32(9, 0xcc002030).lis(3, 0x1000).stw(3, 0, 9)                        // VI DI0 enabled
     .X(83, 3, 0, 0).D(24, 3, 3, 0x8000).X(146, 3, 0, 0)                     // MSR |= EE
-    .li32(8, 0x80001000).label('wait').lwz(4, 0, 8).cmpwi(0, 4, 3).blt(0, 'wait').blr();
+    .mflr(30).w(() => (15 << 26) | (5 << 21) | ((M.addr('wait') >>> 16) & 0xffff)).w(() => (24 << 26) | (5 << 21) | (5 << 16) | (M.addr('wait') & 0xffff)).mtlr(5) // LR == loop address (as in the OS idle loop)
+    .li32(8, 0x80001000).label('wait').lwz(4, 0, 8).cmpwi(0, 4, 3).blt(0, 'wait').mtlr(30).blr();
   const H = new Asm(0x80003400); // real handler: count, ack VI, restore SRR0, rfi
   H.li32(20, 0x80001000).lwz(21, 0, 20).addi(21, 21, 1).stw(21, 0, 20).li32(20, 0xcc002030).lis(21, 0x1000).stw(21, 0, 20)
-    .X(467, 22, 26, 0).XL(50, 0, 0, 0);
+    .X(467, 22, 26, 0).bl('load').li32(20, 0x80001010).li(21, 0xbad).stw(21, 0, 20).blr()   // rfi happens in a callee; code after must not run
+    .label('load').XL(50, 0, 0, 0);
   const mw = M.words(), hw = H.words(), size = 0x400 + hw.length * 4;
   const dol3 = new Uint8Array(0x100 + size), d3 = new DataView(dol3.buffer);
   d3.setUint32(0, 0x100); d3.setUint32(0x48, M.base); d3.setUint32(0x90, size); d3.setUint32(0xe0, M.addr('main'));
@@ -91,8 +93,9 @@ if (!ok) process.exit(1);
   rt3.spr('MSR', 0x2032);
   const rep = runProbe(rt3, info3.entry, { seconds: 2, tickEvery: 500 });
   const count = rt3.dv.getUint32(rt3.physOf(0x80001000));
-  const ok3 = rep.reason === 'entry function returned' && count === 3 && rep.rfiJumps === 3 && rep.lossySwitches === 0;
-  console.log(`interrupts: ${rep.reason}, handler ran ${count}x, rfi jumps ${rep.rfiJumps}, ${rep.ms} ms ${ok3 ? 'OK' : 'WRONG ' + JSON.stringify(rep.exceptions)}`);
+  const poison = rt3.dv.getUint32(rt3.physOf(0x80001010));
+  const ok3 = rep.reason === 'entry function returned' && count === 3 && rep.rfiJumps === 3 && rep.lossySwitches === 0 && poison === 0;
+  console.log(`interrupts: ${rep.reason}, handler ran ${count}x, poison ${poison}, rfi jumps ${rep.rfiJumps}, ${rep.ms} ms ${ok3 ? 'OK' : 'WRONG ' + JSON.stringify(rep.exceptions)}`);
   if (!ok3) process.exit(1);
 }
 

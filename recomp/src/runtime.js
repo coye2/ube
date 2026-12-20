@@ -108,7 +108,7 @@ export class Runtime {
     (this.rfiLog ??= []).push(`${kind} → ${h(target)} msr ${h(this.sprw(27))} lr ${h(this.spr('LR'))} r1 ${h(this.reg(1))} r3 ${h(this.reg(3))} ctx ${h(cur)} frames ${st.length}`);
     if (this.rfiLog.length > 12) this.rfiLog.shift();
     this.spr('MSR', this.sprw(27));
-    if (st.length && st[st.length - 1].pc === target) return;
+    // unwind (not just return): the rfi is often inside a callee such as OSLoadContext, whose caller must not continue
     for (let k = st.length - 1; k >= 0; k--) if (st[k].pc === target) {
       if (st.slice(k + 1).some((f) => f.kind === 'exc')) this.lossySwitches = (this.lossySwitches ?? 0) + 1;
       throw new Resume(st[k]);

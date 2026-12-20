@@ -13,6 +13,7 @@ export function buildPingPong(irq = false) {
   la(10, 'threadB'); A.stw(10, 0x198, 9)
     .label('aloop').li32(8, NA).lwz(7, 0, 8).addi(7, 7, 1).stw(7, 0, 8);
   if (irq) A.lis(4, 0x8000).li32(3, IDLE).stw(3, 0xd4, 4)          // like SelectThread: current context = idle context
+    .mflr(30).w(() => (15 << 26) | (6 << 21) | ((A.addr('wait') >>> 16) & 0xffff)).w(() => (24 << 26) | (6 << 21) | (6 << 16) | (A.addr('wait') & 0xffff)).mtlr(6)
     .li32(8, IRQ).lwz(5, 0, 8).label('wait').lwz(6, 0, 8).cmpw(0, 6, 5).beq(0, 'wait')  // wait for an interrupt
     .li32(3, CA).stw(3, 0xd4, 4);
   A
@@ -28,7 +29,8 @@ export function buildPingPong(irq = false) {
   const V = new Asm(0x80000500); V.X(339, 22, 26, 0); V.w(() => (15 << 26) | (20 << 21) | ((A.addr('handler') >>> 16) & 0xffff)).w(() => (24 << 26) | (20 << 21) | (20 << 16) | (A.addr('handler') & 0xffff));
   V.X(467, 20, 26, 0).XL(50, 0, 0, 0);
   A.label('handler').li32(20, IRQ).lwz(21, 0, 20).addi(21, 21, 1).stw(21, 0, 20).li32(20, 0xcc002030).lis(21, 0x1000).stw(21, 0, 20)
-    .X(467, 22, 26, 0).XL(50, 0, 0, 0);
+    .X(467, 22, 26, 0).bl('hload').li32(20, IRQ + 8).li(21, 0xbad).stw(21, 0, 20).blr()
+    .label('hload').XL(50, 0, 0, 0);
   const w = A.words(), dol = new Uint8Array(0x100 + w.length * 4), d = new DataView(dol.buffer);
   d.setUint32(0, 0x100); d.setUint32(0x48, A.base); d.setUint32(0x90, w.length * 4); d.setUint32(0xe0, A.addr('main'));
   w.forEach((x, k) => d.setUint32(0x100 + 4 * k, x));
@@ -45,7 +47,7 @@ export async function pingPong(spawn, irq = false) {
   rt.dv.setUint32(rt.physOf(0x800000d4), CA);
   const rep = await runThreaded(rt, info.entry, { seconds: 3, spawn, hostSc: true, tickEvery: 5000 });
   const budget = rt.dv.getInt32(0x1800, true);
-  const na = rt.dv.getUint32(rt.physOf(NA)), nb = rt.dv.getUint32(rt.physOf(NB)), ni = rt.dv.getUint32(rt.physOf(IRQ));
-  const ok = rep.reason === 'guest sc (test done)' && na === 5 && nb === 5 && rep.threads === 2 && rep.switches === 10 && rep.lossySwitches === 0 && budget <= 5000 && (!irq || ni >= 5);
+  const na = rt.dv.getUint32(rt.physOf(NA)), nb = rt.dv.getUint32(rt.physOf(NB)), ni = rt.dv.getUint32(rt.physOf(IRQ)), poison = rt.dv.getUint32(rt.physOf(IRQ + 8));
+  const ok = rep.reason === 'guest sc (test done)' && na === 5 && nb === 5 && rep.threads === 2 && rep.switches === 10 && rep.lossySwitches === 0 && budget <= 5000 && (!irq || ni >= 5) && poison === 0;
   return { ok, line: `threads${irq ? ' + interrupts' : ''}: ${rep.reason}, ${irq ? ni + ' interrupts, ' : ''} A ran ${na}x, B ran ${nb}x, ${rep.threads} workers, ${rep.switches} switches, lossy ${rep.lossySwitches}, budget ${budget} ${ok ? 'OK' : 'WRONG'}` };
 }
