@@ -60,7 +60,7 @@ export class Hardware {
     else if (r === 0xcc00601c) this.diWrite(nw);
     else if (r === 0xcc006000) this.setWord(r, (old & ~(nw & 0x54)) | (nw & 0x2a)); // DISR: ack (w1c) interrupt bits, keep masks
     else if (r === 0xcc005008) this.dspCrWrite(a, size, v, old);
-    else if (r === 0xcc005028) this.aramDma(nw);
+    else if (r === 0xcc005028 && (size === 4 || (a & 2))) this.aramDma(nw); // starts on the low-half write (the SDK writes 0x5028 then 0x502A)
   }
 
   // ---- EXI: channel c at 0xCC006800 + c*0x14: CSR, MAR, LENGTH, CR, DATA ----

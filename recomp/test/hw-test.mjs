@@ -25,6 +25,13 @@ hw.write(0xcc006000, 4, 0x10); ok('di ack', (hw.read(0xcc006000, 4) & 0x10) === 
 mem.set([1, 2, 3, 4], 0x3000); hw.write(0xcc005020, 4, 0x3000); hw.write(0xcc005024, 4, 0x100); hw.write(0xcc005028, 4, 0x20);
 hw.write(0xcc005020, 4, 0x4000); hw.write(0xcc005024, 4, 0x100); hw.write(0xcc005028, 4, 0x80000020);
 ok('aram', mem[0x4000] === 1 && mem[0x4003] === 4); ok('arint', (hw.read(0xcc00500a, 2) & 0x20) !== 0);
+// ARAM DMA the way the SDK does it: 16-bit halves, high half (with the direction bit) first
+mem.set([9, 8, 7, 6], 0x5000); hw.write(0xcc005020, 2, 0); hw.write(0xcc005022, 2, 0x5000); hw.write(0xcc005024, 2, 0); hw.write(0xcc005026, 2, 0x200);
+hw.write(0xcc005028, 2, 0); hw.write(0xcc00502a, 2, 0x20);                                  // RAM -> ARAM, 32 bytes
+mem.fill(0, 0x6000, 0x6040); hw.write(0xcc005020, 2, 0); hw.write(0xcc005022, 2, 0x6000); hw.write(0xcc005024, 2, 0); hw.write(0xcc005026, 2, 0x200);
+hw.write(0xcc005028, 2, 0x8000); ok('aram dma waits for low half', mem[0x6000] === 0);
+hw.write(0xcc00502a, 2, 0x20);                                                               // ARAM -> RAM
+ok('aram dma 16-bit halves', mem[0x6000] === 9 && mem[0x6003] === 6 && mem[0x6020] === 0, [...mem.subarray(0x6000, 0x6004)]);
 // DSP reset mail
 hw.write(0xcc00500a, 2, 1); ok('dsp mail', hw.read(0xcc005004, 2) === 0x8071 && hw.read(0xcc005006, 2) === 0xfeed);
 // causes follow device status + masks: enable masks, then they show in PI cause
