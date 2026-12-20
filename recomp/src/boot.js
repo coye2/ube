@@ -26,7 +26,7 @@ export async function setupLowMemory(rt, disc, header) {
 
 export function runProbe(rt, entry, { seconds = 5, tickEvery = 200000 } = {}) {
   const t0 = Date.now(), unimpl = [];
-  rt.tickEvery = tickEvery; rt.dv.setInt32(STATE + 0x1800, tickEvery, true);
+  rt.interrupts = true; rt.tickEvery = tickEvery; rt.dv.setInt32(STATE + 0x1800, tickEvery, true);
   rt.onTick = () => { if (Date.now() - t0 > seconds * 1000) throw new Stop('time limit'); };
   rt.onUnimpl = (pc, w) => { unimpl.push([pc, w]); throw new Stop(w ? `unsupported instruction ${w.toString(16).padStart(8, '0')} at ${pc.toString(16)}` : `jump to non-code address ${pc.toString(16)}`); };
   let reason;
@@ -42,6 +42,7 @@ export function runProbe(rt, entry, { seconds = 5, tickEvery = 200000 } = {}) {
   }
   return {
     reason, ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
+    exceptions: [...(rt.excByVec ?? [])].map(([v, n]) => [v.toString(16), n]), rfiJumps: rt.rfiJumps ?? 0, lossySwitches: rt.lossySwitches ?? 0, retraces: rt.hw.retraces ?? 0,
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
     hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
     fragments: rt.fragments ?? 0, pc: { lr: rt.spr('LR').toString(16), msr: rt.spr('MSR').toString(16), r1: (rt.reg(1) >>> 0).toString(16) },

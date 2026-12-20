@@ -27,7 +27,7 @@ export class Hardware {
   note(kind, a) { const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
   word(a) { return this.regs.get((a & ~3) >>> 0) ?? 0; }
   setWord(a, v) { this.regs.set((a & ~3) >>> 0, v >>> 0); }
-  raise(bit) { this.setWord(0xcc003000, this.word(0xcc003000) | bit); }
+  raise(bit) {} // causes are derived from device status bits
 
   read(a, size) {
     a >>>= 0;
@@ -37,6 +37,7 @@ export class Hardware {
     let w = this.word(a);
     if (r === 0xcc00202c) { this.viLine = (this.viLine + 1) % 525; w = ((this.viLine & 0x7ff) << 16) | (this.viLine & 0x7ff); }
     else if (r === 0xcc00302c) w = 0x245010b1;                      // PI console revision (retail)
+    else if (r === 0xcc003000) w = this.cause();
     else if (r === 0xcc005004) w = this.dspMailFull ? this.dspMail : 0; // DSP->CPU mailbox (hi|lo)
     else if (r === 0xcc005000) w = 0;                                // CPU->DSP mailbox: DSP always ready
     const v = extract(w, a, size);
@@ -51,8 +52,7 @@ export class Hardware {
     this.note('W', a);
     const r = (a & ~3) >>> 0, old = this.word(a);
     let nw = insert(old, a, size, v);
-    // write-1-to-clear interrupt cause bits in PI
-    if (r === 0xcc003000) nw = old & ~nw;
+    if (r === 0xcc003000) nw = 0; // cause is derived from device status (see cause())
     this.setWord(a, nw);
     if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
     else if (r === 0xcc00601c) this.diWrite(nw);
@@ -142,6 +142,9 @@ export class Hardware {
     if (cr & 0x1) { // DSP reset: the DSP ROM boots and mails 0x8071FEED to the CPU
       n &= ~0x1; this.dspMail = 0x8071feed; this.dspMailFull = true; this.event('DSP reset -> mail 8071feed');
     }
+    if ((prev & 0x4) && !(cr & 0x4)) { // halt released: the DSP runs its loaded code and mails back when ready
+      this.dspMail = 0x8071feed; this.dspMailFull = true; this.event('DSP halt released -> mail');
+    }
     n &= ~0x200; // ARAM DMA never busy (completes instantly)
     this.setWord(0xcc005008, (this.word(0xcc005008) & 0xffff0000) | n);
   }
@@ -157,13 +160,32 @@ export class Hardware {
     this.raise(INT.DSP);
   }
 
+  // PI interrupt cause, derived from each device's own status/mask bits
+  cause() {
+    let c = 0; const w = (a) => this.word(a);
+    for (let k = 0; k < 4; k++) { const d = w(0xcc002030 + 4 * k); if ((d & 0x80000000) && (d & 0x10000000)) c |= INT.VI; }
+    const disr = w(0xcc006000); if (((disr & 0x10) && (disr & 0x8)) || ((disr & 0x4) && (disr & 0x2)) || ((disr & 0x40) && (disr & 0x20))) c |= INT.DI;
+    for (let k = 0; k < 3; k++) { const s = w(0xcc006800 + 0x14 * k); if (((s & 2) && (s & 1)) || ((s & 8) && (s & 4)) || ((s & 0x800) && (s & 0x400))) c |= INT.EXI; }
+    const dcr = w(0xcc005008) & 0xffff; if (((dcr & 0x80) && (dcr & 0x100)) || ((dcr & 0x20) && (dcr & 0x40)) || ((dcr & 0x8) && (dcr & 0x10))) c |= INT.DSP;
+    return c;
+  }
+  // called regularly from the run loop: video retrace interrupts at 60 Hz
+  update(nowMs) {
+    this.nextVI ??= nowMs;
+    if (nowMs >= this.nextVI) {
+      this.nextVI += 1000 / 60; if (nowMs > this.nextVI + 100) this.nextVI = nowMs + 1000 / 60;
+      this.retraces = (this.retraces ?? 0) + 1;
+      for (let k = 0; k < 4; k++) { const a = 0xcc002030 + 4 * k, d = this.word(a); if (d & 0x10000000) this.setWord(a, d | 0x80000000); }
+    }
+  }
+  pending() { return this.cause() & this.word(0xcc003004); }
   summary(limit = 12) {
     const byBlock = new Map();
     for (const [k, n] of this.log) { const b = blockName(parseInt(k.slice(2), 16)); byBlock.set(b, (byBlock.get(b) ?? 0) + n); }
     return {
       blocks: [...byBlock].sort((x, y) => y[1] - x[1]),
       top: [...this.log].sort((x, y) => y[1] - x[1]).slice(0, limit),
-      fifoBytes: this.fifoBytes, events: this.events.slice(0, 12),
+      fifoBytes: this.fifoBytes, events: this.events.slice(0, 12), retraces: this.retraces ?? 0,
     };
   }
 }

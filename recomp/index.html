@@ -66,6 +66,7 @@
   const rows = (list) => `<table>${list.map((r) => `<tr>${r.map((x) => `<td>${esc(typeof x === 'number' ? x.toLocaleString() : x)}</td>`).join('')}</tr>`).join('')}</table>`;
   function probeCard(p) {
     return `<div class="card"><b>Boot probe</b><br><small>Stopped: ${esc(p.reason)} · ran ${(p.ms / 1000).toFixed(1)} s · ${p.ticks.toLocaleString()} ticks · ${p.fragments} on-demand fragments · GX FIFO ${p.fifoBytes.toLocaleString()} bytes · LR ${p.pc.lr} · MSR ${p.pc.msr}</small>
+      <br><small>Interrupts taken: ${p.exceptions?.length ? p.exceptions.map(([v, n]) => v + '×' + n).join(', ') : 'none'} · rfi jumps ${p.rfiJumps ?? 0} · thread switches (unsupported yet) ${p.lossySwitches ?? 0} · video retraces ${p.retraces ?? 0}</small>
       <br><br><b>Hardware touched</b>${rows(p.hwBlocks)}
       <br><b>Busiest registers</b>${rows(p.hwTop)}
       <br><b>Hot loops</b>${rows(p.hot)}

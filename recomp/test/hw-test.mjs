@@ -27,5 +27,13 @@ hw.write(0xcc005020, 4, 0x4000); hw.write(0xcc005024, 4, 0x100); hw.write(0xcc00
 ok('aram', mem[0x4000] === 1 && mem[0x4003] === 4); ok('arint', (hw.read(0xcc00500a, 2) & 0x20) !== 0);
 // DSP reset mail
 hw.write(0xcc00500a, 2, 1); ok('dsp mail', hw.read(0xcc005004, 2) === 0x8071 && hw.read(0xcc005006, 2) === 0xfeed);
-ok('pi cause', (hw.read(0xcc003000, 4) & 0x54) === 0x54, hw.read(0xcc003000, 4).toString(16));
+// causes follow device status + masks: enable masks, then they show in PI cause
+hw.write(0xcc006000, 4, 0x18); hw.write(0xcc006008, 4, 0xe0000000); hw.write(0xcc00601c, 4, 1); // DI TC with mask
+ok('di cause', (hw.read(0xcc003000, 4) & 0x4) !== 0, hw.read(0xcc003000, 4).toString(16));
+hw.write(0xcc006000, 4, 0x18); ok('di ack clears cause', (hw.read(0xcc003000, 4) & 0x4) === 0);
+// DSP halt -> release sends mail
+hw.read(0xcc005006, 2); hw.write(0xcc00500a, 2, 4); hw.write(0xcc00500a, 2, 0); ok('dsp halt release mail', (hw.read(0xcc005004, 2) & 0x8000) !== 0);
+// VI retrace interrupt
+hw.write(0xcc002030, 4, 0x10000000 | 200); hw.update(0); hw.update(20);
+ok('vi int', (hw.read(0xcc003000, 4) & 0x100) !== 0); hw.write(0xcc002030, 4, 0x10000000 | 200); ok('vi ack', (hw.read(0xcc003000, 4) & 0x100) === 0);
 console.log(fail ? `${fail} hardware tests failed` : 'hardware tests OK'); process.exit(fail ? 1 : 0);

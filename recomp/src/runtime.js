@@ -54,7 +54,7 @@ export class Runtime {
       mmio_r: (a, size) => this.hw.read(a >>> 0, size) | 0,
       mmio_w: (a, size, v) => this.hw.write(a >>> 0, size, v >>> 0),
       tick: (pc) => this.tick(pc >>> 0),
-      rfi: () => { this.spr('MSR', this.dv.getUint32(STATE + S.SPR + 27 * 4, true)); },
+      rfi: () => this.rfi(),
     } };
   }
   // Called when the run budget runs out (on a backward branch at guest address pc).
@@ -62,6 +62,47 @@ export class Runtime {
     this.ticks++; this.hot.set(pc, (this.hot.get(pc) ?? 0) + 1);
     this.dv.setInt32(STATE + S_TICK, this.tickEvery, true);
     this.onTick?.(pc);
+    if (this.interrupts) this.checkInterrupts(pc);
+  }
+
+  // ---- exceptions / interrupts ----
+  // Interrupts are taken at backward branches (the loop target pc is SRR0). The handler runs as a
+  // nested call; an rfi back to the interrupted pc returns from it. An rfi elsewhere is a jump
+  // (the OS uses rfi to enter handlers and to switch threads).
+  sprw(n, v) { const o = STATE + S.SPR + n * 4; if (v === undefined) return this.dv.getUint32(o, true); this.dv.setUint32(o, v >>> 0, true); }
+  checkInterrupts(pc) {
+    this.hw.update((globalThis.performance ?? Date).now());
+    const msr = this.spr('MSR');
+    if (!(msr & 0x8000)) return;                      // MSR[EE] off
+    // decrementer (SPR 22): a new value written by the game arms it
+    const dec = this.sprw(22);
+    if (this.decShadow === undefined) { this.decShadow = dec; this.decDeadline = Infinity; }
+    if (dec !== this.decShadow) { this.decShadow = dec; this.decDeadline = (dec & 0x80000000) ? Infinity : this.timeBase() + dec; }
+    if (this.timeBase() >= this.decDeadline) { this.decDeadline = Infinity; this.sprw(22, 0xffffffff); this.decShadow = 0xffffffff; return this.exception(0x900, pc); }
+    if (this.hw.pending()) return this.exception(0x500, pc);
+  }
+  exception(vec, pc) {
+    this.excCount = (this.excCount ?? 0) + 1;
+    (this.excByVec ??= new Map()).set(vec, (this.excByVec.get(vec) ?? 0) + 1);
+    const msr = this.spr('MSR');
+    this.sprw(26, pc); this.sprw(27, msr & 0x87c0ffff);
+    this.spr('MSR', msr & ~0x8000 & ~0x2000 & ~0x30);  // EE, FP, IR/DR off
+    const frame = { pc: pc >>> 0 };
+    (this.excStack ??= []).push(frame);
+    try { this.icall(0x80000000 | vec); }
+    catch (e) { if (!(e instanceof Resume && e.frame === frame)) { this.excStack.pop(); throw e; } }
+    this.excStack.pop();
+  }
+  rfi() {
+    const target = (this.sprw(26) & ~3) >>> 0;
+    this.spr('MSR', this.sprw(27));
+    const st = this.excStack ?? [];
+    if (st.length && st[st.length - 1].pc === target) return;       // normal return from the interrupt
+    const k = st.findIndex((f) => f.pc === target);
+    if (k >= 0) { this.lossySwitches = (this.lossySwitches ?? 0) + 1; throw new Resume(st[k]); }
+    this.rfiJumps = (this.rfiJumps ?? 0) + 1;
+    if (st.length) st[st.length - 1].jumped = true;
+    this.icall(target);                                              // rfi used as a jump
   }
 
   // Recompile every reachable function, in chunks of about `chunkInsns` instructions.
@@ -135,3 +176,5 @@ export class Runtime {
   gqr(n, v) { const o = STATE + S.SPR + (912 + n) * 4; if (v === undefined) return this.dv.getUint32(o, true); this.dv.setUint32(o, v >>> 0, true); }
   call(addr) { this.icall(addr >>> 0); }
 }
+
+class Resume extends Error { constructor(frame) { super('resume'); this.frame = frame; } }
