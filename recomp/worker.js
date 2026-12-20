@@ -1,5 +1,5 @@
 // Module worker: disc -> DOL -> wasm, entirely on the device.
-import { extractDol } from './src/disc.js';
+import { extractDol, openDiscSync } from './src/disc.js';
 import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe } from './src/boot.js';
 
@@ -20,6 +20,8 @@ self.onmessage = async ({ data: { file } }) => {
     let probe = null;
     if (disc) {
       post({ status: `Booting ${name} for 5 seconds…` });
+      const frs = new FileReaderSync();
+      rt.hw.disc = openDiscSync((a, b) => new Uint8Array(frs.readAsArrayBuffer(file.slice(a, b))));
       await setupLowMemory(rt, disc, header);
       probe = runProbe(rt, info.entry, { seconds: 5 });
     }

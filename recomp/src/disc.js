@@ -67,3 +67,21 @@ export async function extractDol(readSlice, fileSize) {
   if (!checkDol(dol)) throw new Error(`Found ${name} (${id}) but its main.dol looks damaged.`);
   return { id, name, format: disc.format, dol, disc, header: hdr };
 }
+
+// Synchronous disc reader for the hardware model (DI DMA happens in the middle of guest code).
+// readSync(start, end) -> Uint8Array, e.g. FileReaderSync over File.slice in a worker.
+export function openDiscSync(readSync) {
+  const head = readSync(0, 0x8000);
+  if (String.fromCharCode(...head.subarray(0, 4)) !== 'CISO') return { readSync: (off, len) => readSync(off, off + len) };
+  const bs = new DataView(head.buffer, head.byteOffset).getUint32(4, true), map = head.subarray(8, 0x8000), index = new Int32Array(map.length);
+  let n = 0; for (let k = 0; k < map.length; k++) index[k] = map[k] ? n++ : -1;
+  return { readSync(off, len) {
+    const out = new Uint8Array(len);
+    for (let pos = off; pos < off + len;) {
+      const blk = Math.floor(pos / bs), o = pos % bs, l = Math.min(bs - o, off + len - pos);
+      if (index[blk] >= 0) { const src = 0x8000 + index[blk] * bs + o; out.set(readSync(src, src + l), pos - off); }
+      pos += l;
+    }
+    return out;
+  } };
+}

@@ -68,7 +68,8 @@
     return `<div class="card"><b>Boot probe</b><br><small>Stopped: ${esc(p.reason)} · ran ${(p.ms / 1000).toFixed(1)} s · ${p.ticks.toLocaleString()} ticks · ${p.fragments} on-demand fragments · GX FIFO ${p.fifoBytes.toLocaleString()} bytes · LR ${p.pc.lr} · MSR ${p.pc.msr}</small>
       <br><br><b>Hardware touched</b>${rows(p.hwBlocks)}
       <br><b>Busiest registers</b>${rows(p.hwTop)}
-      <br><b>Hot loops</b>${rows(p.hot)}</div>`;
+      <br><b>Hot loops</b>${rows(p.hot)}
+      ${p.events?.length ? `<br><b>Device events</b>${rows(p.events.map((e) => [e]))}` : ''}<small>PI interrupt cause: ${p.piCause}</small></div>`;
   }
   function run(file) {
     if (!file) return;

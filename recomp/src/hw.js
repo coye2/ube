@@ -1,6 +1,7 @@
-// GameCube hardware registers (0xCC000000...). v0: a logging register file with a few
-// behaviours games poll for at boot. Each block gets real behaviour as the boot probe shows
-// what Wind Waker waits on.
+// GameCube hardware registers (0xCC000000...). Working models of the devices the OS touches at
+// boot (EXI clock/settings memory, DI disc drive, ARAM DMA, DSP startup handshake); everything
+// else is a logging register file. Transfers complete instantly and raise their interrupt cause
+// in PI; actually delivering interrupts comes with the thread/interrupt stage.
 export const BLOCKS = [
   [0xcc000000, 0x1000, 'CP (command processor)'], [0xcc001000, 0x1000, 'PE (pixel engine)'],
   [0xcc002000, 0x1000, 'VI (video)'], [0xcc003000, 0x1000, 'PI (interrupts)'], [0xcc004000, 0x1000, 'MI (memory)'],
@@ -8,42 +9,174 @@ export const BLOCKS = [
   [0xcc006800, 0x400, 'EXI (memory card, RTC)'], [0xcc006c00, 0x400, 'AI (audio)'], [0xcc008000, 0x1000, 'GX FIFO (graphics commands)'],
 ];
 export const blockName = (a) => (BLOCKS.find(([b, n]) => a >= b && a < b + n) ?? [0, 0, 'unknown'])[2];
+export const INT = { DI: 0x4, SI: 0x8, EXI: 0x10, AI: 0x20, DSP: 0x40, VI: 0x100 }; // PI interrupt cause bits
 
 export class Hardware {
-  constructor() {
-    this.regs = new Map();          // aligned 32-bit address -> value
-    this.log = new Map();           // "R 0xcc002000" -> count
-    this.fifoBytes = 0;
-    this.viLine = 0;
+  // ram: { read(addr, n) -> Uint8Array copy, write(addr, bytes) } over guest memory
+  // disc: { readSync(offset, length) -> Uint8Array } or null
+  constructor({ ram = null, disc = null, now = () => Date.now() } = {}) {
+    this.regs = new Map(); this.log = new Map(); this.events = [];
+    this.fifoBytes = 0; this.viLine = 0;
+    this.ram = ram; this.disc = disc; this.now = now;
+    this.exi = [0, 1, 2].map(() => ({ dev: -1, cursor: 0, cmd: 0 }));
+    this.sram = defaultSram();
+    this.aram = null; // allocated on first use (16 MiB)
+    this.dspMail = 0; this.dspMailFull = false;
   }
+  event(msg) { if (this.events.length < 40) this.events.push(msg); }
   note(kind, a) { const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
-  word(a) { return this.regs.get(a & ~3) ?? 0; }
+  word(a) { return this.regs.get((a & ~3) >>> 0) ?? 0; }
+  setWord(a, v) { this.regs.set((a & ~3) >>> 0, v >>> 0); }
+  raise(bit) { this.setWord(0xcc003000, this.word(0xcc003000) | bit); }
+
   read(a, size) {
     a >>>= 0;
     if (a >= 0xcc008000 && a < 0xcc009000) return 0;
     this.note('R', a);
+    const r = (a & ~3) >>> 0;
     let w = this.word(a);
-    if ((a & ~3) === 0xcc00202c) { this.viLine = (this.viLine + 1) % 525; w = (this.viLine & 0x7ff) << 16 | (this.viLine & 0x7ff); } // VI current line
-    if ((a & ~3) === 0xcc00302c) w = 0x245010b1; // PI console revision (retail, GC rev C)
-    return extract(w, a, size);
+    if (r === 0xcc00202c) { this.viLine = (this.viLine + 1) % 525; w = ((this.viLine & 0x7ff) << 16) | (this.viLine & 0x7ff); }
+    else if (r === 0xcc00302c) w = 0x245010b1;                      // PI console revision (retail)
+    else if (r === 0xcc005004) w = this.dspMailFull ? this.dspMail : 0; // DSP->CPU mailbox (hi|lo)
+    else if (r === 0xcc005000) w = 0;                                // CPU->DSP mailbox: DSP always ready
+    const v = extract(w, a, size);
+    if (r === 0xcc005004 && size === 2 && (a & 2)) this.dspMailFull = false; // reading low half pops the mail
+    if (r === 0xcc005004 && size === 4) this.dspMailFull = false;
+    return v;
   }
+
   write(a, size, v) {
     a >>>= 0;
-    if (a >= 0xcc008000 && a < 0xcc009000) { this.fifoBytes += size; return; } // GX FIFO: count for now
+    if (a >= 0xcc008000 && a < 0xcc009000) { this.fifoBytes += size; return; }
     this.note('W', a);
-    this.regs.set(a & ~3, insert(this.word(a), a, size, v));
+    const r = (a & ~3) >>> 0, old = this.word(a);
+    let nw = insert(old, a, size, v);
+    // write-1-to-clear interrupt cause bits in PI
+    if (r === 0xcc003000) nw = old & ~nw;
+    this.setWord(a, nw);
+    if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
+    else if (r === 0xcc00601c) this.diWrite(nw);
+    else if (r === 0xcc006000) this.setWord(r, (old & ~(nw & 0x54)) | (nw & 0x2a)); // DISR: ack (w1c) interrupt bits, keep masks
+    else if (r === 0xcc005008) this.dspCrWrite(a, size, v, old);
+    else if (r === 0xcc005028) this.aramDma(nw);
   }
+
+  // ---- EXI: channel c at 0xCC006800 + c*0x14: CSR, MAR, LENGTH, CR, DATA ----
+  exiWrite(r, nw, old) {
+    const c = Math.floor((r - 0xcc006800) / 0x14), base = 0xcc006800 + c * 0x14, reg = r - base;
+    const ch = this.exi[c];
+    if (reg === 0) { // CSR: chip select bits 7-9; TCINT/EXIINT/EXTINT are write-1-to-clear
+      const clr = nw & 0x80a, cs = (nw >>> 7) & 7;
+      const dev = cs & 1 ? 0 : cs & 2 ? 1 : cs & 4 ? 2 : -1;
+      if (dev !== ch.dev) { ch.dev = dev; ch.cursor = 0; ch.cmd = 0; }
+      this.setWord(r, (nw & ~0x80a & ~0x1000) | (old & 0x80a & ~clr) | 0); // EXT=0: no memory cards attached
+    } else if (reg === 0xc && (nw & 1)) { // CR TSTART
+      const dma = nw & 2, rw = (nw >>> 2) & 3, len = ((nw >>> 4) & 3) + 1;
+      if (dma) {
+        const mar = this.word(base + 4) & 0x03ffffe0, n = this.word(base + 8);
+        if (rw === 0 && this.ram) this.ram.write(0x80000000 | mar, this.exiBytes(c, n, null));
+        else if (rw === 1 && this.ram) this.exiBytes(c, n, this.ram.read(0x80000000 | mar, n));
+      } else {
+        const data = this.word(base + 0x10), out = new Uint8Array(len);
+        for (let k = 0; k < len; k++) out[k] = (data >>> (24 - 8 * k)) & 0xff;
+        const got = this.exiBytes(c, len, rw === 1 ? out : null, rw === 2 ? out : null);
+        if (rw !== 1) { let d = 0; for (let k = 0; k < len; k++) d |= got[k] << (24 - 8 * k); this.setWord(base + 0x10, d >>> 0); }
+      }
+      this.setWord(r, nw & ~1);                                   // transfer done
+      this.setWord(base, this.word(base) | 0x8);                  // TCINT
+      this.raise(INT.EXI);
+    }
+  }
+  // Move n bytes with the selected device. write: bytes from CPU (or null), returns bytes to CPU.
+  exiBytes(c, n, write, both = null) {
+    const ch = this.exi[c], out = new Uint8Array(n), src = write ?? both;
+    for (let k = 0; k < n; k++) {
+      const inb = src ? src[k] : 0;
+      if (c === 0 && ch.dev === 1) out[k] = this.iplByte(ch, inb);
+      else out[k] = 0; // nothing attached (memory cards, broadband adapter, mic)
+    }
+    return out;
+  }
+  // IPL device (channel 0, device 1): 4-byte command (address<<6 | write<<31), then data.
+  iplByte(ch, inb) {
+    if (ch.cursor < 4) { ch.cmd = ((ch.cmd << 8) | inb) >>> 0; ch.cursor++; if (ch.cursor === 4) this.event(`EXI IPL command ${ch.cmd.toString(16)}`); return 0; }
+    const isWrite = ch.cmd >>> 31, addr = (ch.cmd >>> 6) & 0x1ffffff, off = ch.cursor++ - 4;
+    if (addr === 0x800000) { // RTC: seconds since 2000-01-01
+      const rtc = Math.floor((this.now() - Date.UTC(2000, 0, 1)) / 1000);
+      return isWrite ? 0 : (rtc >>> (24 - 8 * (off & 3))) & 0xff;
+    }
+    if (addr >= 0x800004 && addr < 0x800004 + 16) { // SRAM (64 bytes)
+      const i = ((addr - 0x800004) * 4 + off) & 63;
+      if (isWrite) { this.sram[i] = inb; return 0; }
+      return this.sram[i];
+    }
+    return 0; // UART, IPL ROM (fonts) not modelled yet
+  }
+
+  // ---- DI: disc drive ----
+  diWrite(cr) {
+    if (!(cr & 1)) return;
+    const cmd = this.word(0xcc006008), op = cmd >>> 24;
+    if (op === 0xa8) { // read: offset = BUF1 << 2, length = BUF2, DMA to MAR
+      const off = this.word(0xcc00600c) * 4, len = this.word(0xcc006010), mar = this.word(0xcc006014) & 0x03ffffe0;
+      if (this.disc && this.ram) this.ram.write(0x80000000 | mar, this.disc.readSync(off, len));
+      this.event(`DI read ${len.toString(16)} bytes from disc ${off.toString(16)} -> ${mar.toString(16)}`);
+      this.setWord(0xcc006018, 0);
+    } else if (op === 0x12) { // inquiry: 32 bytes of drive info
+      const mar = this.word(0xcc006014) & 0x03ffffe0;
+      if (this.ram) this.ram.write(0x80000000 | mar, new Uint8Array(32));
+      this.setWord(0xcc006018, 0);
+    } else if (op === 0xe0) this.setWord(0xcc006020, 0); // request error: none
+    else this.event(`DI command ${cmd.toString(16)}`);
+    this.setWord(0xcc00601c, cr & ~1);
+    this.setWord(0xcc006000, this.word(0xcc006000) | 0x10); // TCINT
+    this.raise(INT.DI);
+  }
+
+  // ---- DSP control (0xCC00500A, the low half of 0xCC005008) and ARAM DMA ----
+  dspCrWrite(a, size, v, old) {
+    const cr = (this.word(0xcc005008) & 0xffff);
+    // interrupt bits AIDINT 0x08, ARINT 0x20, DSPINT 0x80 are write-1-to-clear
+    const prev = old & 0xffff, keep = prev & 0xa8 & ~(cr & 0xa8);
+    let n = (cr & ~0xa8) | keep;
+    if (cr & 0x1) { // DSP reset: the DSP ROM boots and mails 0x8071FEED to the CPU
+      n &= ~0x1; this.dspMail = 0x8071feed; this.dspMailFull = true; this.event('DSP reset -> mail 8071feed');
+    }
+    n &= ~0x200; // ARAM DMA never busy (completes instantly)
+    this.setWord(0xcc005008, (this.word(0xcc005008) & 0xffff0000) | n);
+  }
+  aramDma(count) {
+    const mm = this.word(0xcc005020) & 0x03ffffe0, ar = this.word(0xcc005024) & 0x00ffffe0, n = count & 0x7fffffff, toRam = count >>> 31;
+    this.aram ??= new Uint8Array(0x1000000);
+    if (this.ram && n) {
+      if (toRam) this.ram.write(0x80000000 | mm, this.aram.subarray(ar, ar + n));
+      else this.aram.set(this.ram.read(0x80000000 | mm, n), ar);
+    }
+    this.setWord(0xcc005028, 0);
+    this.setWord(0xcc005008, this.word(0xcc005008) | 0x20); // ARINT
+    this.raise(INT.DSP);
+  }
+
   summary(limit = 12) {
     const byBlock = new Map();
     for (const [k, n] of this.log) { const b = blockName(parseInt(k.slice(2), 16)); byBlock.set(b, (byBlock.get(b) ?? 0) + n); }
     return {
       blocks: [...byBlock].sort((x, y) => y[1] - x[1]),
       top: [...this.log].sort((x, y) => y[1] - x[1]).slice(0, limit),
-      fifoBytes: this.fifoBytes,
+      fifoBytes: this.fifoBytes, events: this.events.slice(0, 12),
     };
   }
 }
-// sub-word access within a big-endian 32-bit register
+
+// Valid SRAM with correct checksums (English, stereo, no offsets).
+function defaultSram() {
+  const s = new Uint8Array(64), dv = new DataView(s.buffer);
+  s[0x12] = 0x04; s[0x13] = 0x2c;          // NTD/language/flags: flags 0x2c (progressive off, stereo)
+  let sum = 0, inv = 0;
+  for (let i = 0x0c; i < 0x14; i += 2) { const w = dv.getUint16(i); sum = (sum + w) & 0xffff; inv = (inv + (~w & 0xffff)) & 0xffff; }
+  dv.setUint16(0, sum); dv.setUint16(2, inv);
+  return s;
+}
 function extract(w, a, size) {
   if (size === 4) return w >>> 0;
   const sh = size === 2 ? (2 - (a & 2)) * 8 : (3 - (a & 3)) * 8;

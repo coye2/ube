@@ -17,7 +17,9 @@ export class Runtime {
     this.mftb = opts.mftb ?? (() => 0);
     this.sc = opts.sc ?? (() => {});
     this.stats = null;
-    this.hw = opts.hw ?? new Hardware();
+    // guest RAM view for device DMA
+    const ram = { read: (a, n) => this.u8.slice(phys(a), phys(a) + n), write: (a, b) => this.u8.set(b, phys(a)) };
+    this.hw = opts.hw ?? new Hardware({ ram });
     this.tickEvery = opts.tickEvery ?? 0x40000000;
     this.onTick = opts.onTick ?? null;
     this.ticks = 0; this.hot = new Map();
