@@ -1,5 +1,5 @@
 // Offline cache for the app shell.
-const CACHE = 'gc-recomp-v3';
+const CACHE = 'gc-recomp-v4';
 const FILES = ['./', 'index.html', 'worker.js', 'manifest.webmanifest',
   'src/wasm.js', 'src/ppc.js', 'src/recomp.js', 'src/runtime.js', 'src/disc.js', 'src/fpu.js', 'src/recomp-fpu.js', 'lab-worker.js', 'test/suite.js', 'test/asm.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))));

@@ -30,4 +30,24 @@ rt.reg(1, 0x80400000);
 rt.call(info.entry);
 const ok = s.emptyEntries?.length === 1 && got.id === 'GTST01' && got.name === 'Recomp Test Disc' && rt.reg(3) === 3628800;
 console.log(`disc ${got.id} "${got.name}", ${s.functions} functions, main() -> ${rt.reg(3)} ${ok ? 'OK' : 'WRONG'}`);
-process.exit(ok ? 0 : 1);
+if (!ok) process.exit(1);
+
+// --- container formats ---
+{
+  const bs = 0x8000, nblk = Math.ceil(disc.length / bs), head = new Uint8Array(0x8000), blocks = [];
+  head.set(new TextEncoder().encode('CISO')); new DataView(head.buffer).setUint32(4, bs, true);
+  for (let k = 0; k < nblk; k++) {
+    const blk = disc.slice(k * bs, (k + 1) * bs);
+    if (blk.some((x) => x)) { head[8 + k] = 1; const full = new Uint8Array(bs); full.set(blk); blocks.push(full); }
+  }
+  const ciso = new Uint8Array(0x8000 + blocks.length * bs); ciso.set(head); blocks.forEach((b, k) => ciso.set(b, 0x8000 + k * bs));
+  const c = await extractDol(async (a, b) => ciso.slice(a, b), ciso.length);
+  const same = c.dol.length === got.dol.length && c.dol.every((x, k) => x === got.dol[k]);
+  console.log(`ciso: ${c.format} ${c.id} dol ${same ? 'matches' : 'DIFFERS'}`);
+  const rvz = new Uint8Array(0x9000); rvz.set(new TextEncoder().encode('RVZ\x01'));
+  const junk = new Uint8Array(0x9000).fill(1);
+  const msgs = [];
+  for (const f of [rvz, junk]) try { await extractDol(async (a, b) => f.slice(a, b), f.length); msgs.push('no error'); } catch (e) { msgs.push(e.message.slice(0, 40)); }
+  console.log('errors:', msgs.join(' | '));
+  if (!same || c.format !== 'CISO' || msgs.includes('no error')) process.exit(1);
+}

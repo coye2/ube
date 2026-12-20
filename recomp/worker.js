@@ -7,8 +7,8 @@ self.onmessage = async ({ data: { file } }) => {
     const post = (m) => self.postMessage(m);
     post({ status: 'Reading disc header…' });
     const readSlice = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
-    const { id, name, dol } = await extractDol(readSlice, file.size);
-    post({ status: `Found ${name ?? 'DOL'} ${id ? '(' + id + ')' : ''} · ${(dol.length / 1024).toFixed(0)} KB of code. Recompiling…`, id, name });
+    const { id, name, format, dol } = await extractDol(readSlice, file.size);
+    post({ status: `Found ${name ?? 'DOL'} ${id ? '(' + id + ')' : ''} · ${format} · ${(dol.length / 1024).toFixed(0)} KB of code. Recompiling…`, id, name });
     const rt = new Runtime({ onUnimpl: () => {} });
     const info = rt.loadDolBytes(dol);
     const s = rt.compileAll();
