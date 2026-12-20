@@ -87,22 +87,30 @@ export class Runtime {
     const msr = this.spr('MSR');
     this.sprw(26, pc); this.sprw(27, msr & 0x87c0ffff);
     this.spr('MSR', msr & ~0x8000 & ~0x2000 & ~0x30);  // EE, FP, IR/DR off
-    const frame = { pc: pc >>> 0 };
+    const frame = { pc: this.norm(pc), kind: 'exc' };
     (this.excStack ??= []).push(frame);
     try { this.icall(0x80000000 | vec); }
     catch (e) { if (!(e instanceof Resume && e.frame === frame)) { this.excStack.pop(); throw e; } }
     this.excStack.pop();
   }
   rfi() {
-    const target = (this.sprw(26) & ~3) >>> 0;
+    // Frames: 'exc' = an interrupt (resume address = interrupted pc); 'jump' = an rfi used as a jump
+    // (resume address = the LR at that moment, i.e. where the jumping function returns to, as in the
+    // OS's real-mode calls). An rfi to the top frame's address returns; to a deeper one unwinds to it.
+    const target = this.norm(this.sprw(26) & ~3);
     this.spr('MSR', this.sprw(27));
-    const st = this.excStack ?? [];
-    if (st.length && st[st.length - 1].pc === target) return;       // normal return from the interrupt
-    const k = st.findIndex((f) => f.pc === target);
-    if (k >= 0) { this.lossySwitches = (this.lossySwitches ?? 0) + 1; throw new Resume(st[k]); }
+    const st = (this.excStack ??= []);
+    if (st.length && st[st.length - 1].pc === target) return;
+    for (let k = st.length - 1; k >= 0; k--) if (st[k].pc === target) {
+      if (st.slice(k + 1).some((f) => f.kind === 'exc')) this.lossySwitches = (this.lossySwitches ?? 0) + 1;
+      throw new Resume(st[k]);
+    }
     this.rfiJumps = (this.rfiJumps ?? 0) + 1;
-    if (st.length) st[st.length - 1].jumped = true;
-    this.icall(target);                                              // rfi used as a jump
+    const frame = { pc: this.norm(this.spr('LR') & ~3), kind: 'jump' };
+    st.push(frame);
+    try { this.icall(target); }
+    catch (e) { if (!(e instanceof Resume && e.frame === frame)) { st.splice(st.indexOf(frame)); throw e; } }
+    st.splice(st.indexOf(frame));
   }
 
   // Recompile every reachable function, in chunks of about `chunkInsns` instructions.
@@ -149,7 +157,10 @@ export class Runtime {
   }
 
   // Indirect call to an address with no compiled entry: compile a fragment on demand.
+  // physical (MMU off, 0x0xxxxxxx) and uncached (0xCxxxxxxx) RAM addresses run the same code as 0x8xxxxxxx
+  norm(a) { a >>>= 0; return (a < 0x01800000 || (a >= 0xc0000000 && a < 0xc1800000)) ? ((a & 0x01ffffff) | 0x80000000) >>> 0 : a; }
   icall(addr) {
+    addr = this.norm(addr);
     let f = this.fns.get(addr);
     if (!f) {
       if (!this.inText(addr) && !isRam(addr)) return this.onUnimpl(addr, 0);

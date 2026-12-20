@@ -95,3 +95,24 @@ if (!ok) process.exit(1);
   console.log(`interrupts: ${rep.reason}, handler ran ${count}x, rfi jumps ${rep.rfiJumps}, ${rep.ms} ms ${ok3 ? 'OK' : 'WRONG ' + JSON.stringify(rep.exceptions)}`);
   if (!ok3) process.exit(1);
 }
+
+// --- OS "real mode" call: rfi to a physical address with MMU off, callee returns with rfi to LR ---
+{
+  const { runProbe } = await import('../src/boot.js');
+  const M = new Asm(0x80003100);
+  M.label('main').mflr(0).stw(0, 4, 1).stwu(1, -16, 1)
+    .w(() => (15 << 26) | (3 << 21) | ((M.addr('cfg') >>> 16) & 0xffff)).w(() => (24 << 26) | (3 << 21) | (3 << 16) | (M.addr('cfg') & 0xffff))
+    .bl('real').li32(8, 0x80001000).lwz(4, 0, 8).addi(4, 4, 1).stw(4, 0, 8).li(5, 7)
+    .addi(1, 1, 16).lwz(0, 4, 1).mtlr(0).blr();
+  M.label('real').rlwinm(3, 3, 0, 2, 31).X(467, 3, 26, 0).X(83, 4, 0, 0).rlwinm(4, 4, 0, 28, 25).X(467, 4, 27, 0).XL(50, 0, 0, 0);
+  M.label('cfg').li(6, 9).mflr(3).X(467, 3, 26, 0).X(83, 4, 0, 0).D(24, 4, 4, 0x30).X(467, 4, 27, 0).XL(50, 0, 0, 0);
+  const w = M.words(), dol4 = new Uint8Array(0x100 + w.length * 4), d4 = new DataView(dol4.buffer);
+  d4.setUint32(0, 0x100); d4.setUint32(0x48, M.base); d4.setUint32(0x90, w.length * 4); d4.setUint32(0xe0, M.addr('main'));
+  w.forEach((x, k) => d4.setUint32(0x100 + 4 * k, x));
+  const rt4 = new Runtime(); const info4 = rt4.loadDolBytes(dol4); rt4.compileAll(); rt4.spr('MSR', 0x2032); rt4.reg(1, 0x80400000);
+  const rep = runProbe(rt4, info4.entry, { seconds: 1 });
+  const cnt = rt4.dv.getUint32(rt4.physOf(0x80001000));
+  const ok4 = rep.reason === 'entry function returned' && cnt === 1 && rt4.reg(5) === 7 && rt4.reg(6) === 9 && (rt4.spr('MSR') & 0x30) === 0x30;
+  console.log(`real-mode call: ${rep.reason}, continuation ran ${cnt}x, r5=${rt4.reg(5)} r6=${rt4.reg(6)} ${ok4 ? 'OK' : 'WRONG'}`);
+  if (!ok4) process.exit(1);
+}
