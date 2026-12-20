@@ -103,3 +103,14 @@ export function makeReport(rt, reason, ms) {
     fragments: rt.fragments ?? 0, pc: { lr: rt.spr('LR').toString(16), msr: rt.spr('MSR').toString(16), r1: (rt.reg(1) >>> 0).toString(16) },
   };
 }
+
+// Per-thread dump + CPU→DSP mail lines for the phone report. Mail is printed even when empty.
+export function probeWaitText(p) {
+  const L = [];
+  if (Array.isArray(p.threads) && p.threads.length) {
+    L.push('Threads:\n' + p.threads.map((t) => `  ${t.thread} ${t.state} pri ${t.priority} queue ${t.waitQueue}\n` + t.chain.map((c) => '      ' + c).join('\n')).join('\n'));
+  }
+  const mail = Array.isArray(p.dspMail) ? p.dspMail : [];
+  L.push('CPU→DSP mail: ' + (mail.length ? mail.join(' ') : '(none)'));
+  return L.join('\n');
+}

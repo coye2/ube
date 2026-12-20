@@ -48,6 +48,7 @@
   <div id="out"></div>
 </main>
 <script type="module">
+  import { probeWaitText } from './src/boot.js';
   const $ = (s) => document.querySelector(s);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const BUILD = document.querySelector('.lead small')?.textContent ?? '';
@@ -95,7 +96,7 @@
 
   function probeCard(p) {
     return `<div class="card"><b>Boot probe</b><br><small>Stopped: ${esc(p.reason)} · ran ${(p.ms / 1000).toFixed(1)} s · ${p.ticks.toLocaleString()} ticks · ${p.fragments} on-demand fragments · GX FIFO ${p.fifoBytes.toLocaleString()} bytes · LR ${p.pc.lr} · MSR ${p.pc.msr}</small>
-      <br><small>Threads: ${p.threaded ? `${p.threads ?? 1} workers, ${p.switches ?? 0} switches` : 'off (not isolated)'} · interrupts ${p.exceptions?.length ? p.exceptions.map(([v, n]) => v + '×' + n).join(', ') : 'none'} · rfi jumps ${p.rfiJumps ?? 0} · lost switches ${p.lossySwitches ?? 0} · retraces ${p.retraces ?? 0}</small>
+      <br><small>Threads: ${p.threaded ? `${p.workers ?? 1} workers, ${p.switches ?? 0} switches` : 'off (not isolated)'} · interrupts ${p.exceptions?.length ? p.exceptions.map(([v, n]) => v + '×' + n).join(', ') : 'none'} · rfi jumps ${p.rfiJumps ?? 0} · lost switches ${p.lossySwitches ?? 0} · retraces ${p.retraces ?? 0}</small>
       <br><br><b>Hardware touched</b>${rows(p.hwBlocks)}
       <br><b>Busiest registers</b>${rows(p.hwTop)}
       <br><b>Hot loops</b>${rows(p.hot)}
@@ -112,7 +113,7 @@
     if (s.emptyEntries.length) L.push('No-code addresses: ' + s.emptyEntries.join(', ') + ` (entry in text: ${s.entryInText})`);
     if (p) {
       L.push(`Probe: stopped "${p.reason}" after ${p.ms} ms, ${p.ticks} ticks, ${p.fragments} fragments, FIFO ${p.fifoBytes} bytes, LR ${p.pc.lr}, MSR ${p.pc.msr}, r1 ${p.pc.r1}`);
-      L.push(`Threads: ${p.threaded ? `${p.threads} workers, ${p.switches} switches` : 'off'} · interrupts ${p.exceptions?.map(([v, n]) => v + '×' + n).join(', ') || 'none'}, rfi jumps ${p.rfiJumps}, lost switches ${p.lossySwitches}, retraces ${p.retraces}, PI cause ${p.piCause}`);
+      L.push(`Threads: ${p.threaded ? `${p.workers} workers, ${p.switches} switches` : 'off'} · interrupts ${p.exceptions?.map(([v, n]) => v + '×' + n).join(', ') || 'none'}, rfi jumps ${p.rfiJumps}, lost switches ${p.lossySwitches}, retraces ${p.retraces}, PI cause ${p.piCause}`);
       L.push('Hardware: ' + p.hwBlocks.map(([b, n]) => `${b} ${n}`).join(' | '));
       L.push('Registers: ' + p.hwTop.map(([k, , n]) => `${k}×${n}`).join(', '));
       L.push('Hot loops: ' + p.hot.map(([a, n]) => `${a}×${n}`).join(', '));
@@ -123,8 +124,7 @@
       if (p.console) L.push('Game console (OSReport):\n' + p.console);
       if (p.stack?.length) L.push('Stack (LR, then callers): ' + p.stack.join(' ← '));
       if (p.calls?.length) L.push('Calls and strings:\n' + p.calls.map((c) => '  ' + c).join('\n'));
-      if (p.threads?.length) L.push('Threads:\n' + p.threads.map((t) => `  ${t.thread} ${t.state} pri ${t.priority} queue ${t.waitQueue}\n` + t.chain.map((c) => '      ' + c).join('\n')).join('\n'));
-      if (p.dspMail?.length) L.push('CPU→DSP mail: ' + p.dspMail.join(' '));
+      L.push(probeWaitText(p));
       if (p.discReads) L.push(`Disc reads: ${p.discReads.total} (FST ${p.discReads.fstFiles} files)\n  by file: ${p.discReads.files.join(', ')}\n  last:\n` + p.discReads.last.map((x) => '    ' + x).join('\n'));
       if (p.timeline?.length) L.push('Timeline (s: fifo bytes, disc cmds, switches, interrupts, retraces):\n' + p.timeline.map((r) => '  ' + r[0] + ': ' + r.slice(1).join(' ')).join('\n'));
     }

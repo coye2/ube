@@ -48,6 +48,6 @@ export async function pingPong(spawn, irq = false) {
   const rep = await runThreaded(rt, info.entry, { seconds: 3, spawn, hostSc: true, tickEvery: 5000 });
   const budget = rt.dv.getInt32(0x1800, true);
   const na = rt.dv.getUint32(rt.physOf(NA)), nb = rt.dv.getUint32(rt.physOf(NB)), ni = rt.dv.getUint32(rt.physOf(IRQ)), poison = rt.dv.getUint32(rt.physOf(IRQ + 8));
-  const ok = rep.reason === 'guest sc (test done)' && na === 5 && nb === 5 && rep.threads === 2 && rep.switches === 10 && rep.lossySwitches === 0 && budget <= 5000 && (!irq || ni >= 5) && poison === 0;
-  return { ok, line: `threads${irq ? ' + interrupts' : ''}: ${rep.reason}, ${irq ? ni + ' interrupts, ' : ''} A ran ${na}x, B ran ${nb}x, ${rep.threads} workers, ${rep.switches} switches, lossy ${rep.lossySwitches}, budget ${budget} ${ok ? 'OK' : 'WRONG'}` };
+  const ok = rep.reason === 'guest sc (test done)' && na === 5 && nb === 5 && rep.workers === 2 && rep.switches === 10 && rep.lossySwitches === 0 && budget <= 5000 && (!irq || ni >= 5) && poison === 0;
+  return { ok, line: `threads${irq ? ' + interrupts' : ''}: ${rep.reason}, ${irq ? ni + ' interrupts, ' : ''} A ran ${na}x, B ran ${nb}x, ${rep.workers} workers, ${rep.switches} switches, lossy ${rep.lossySwitches}, budget ${budget} ${ok ? 'OK' : 'WRONG'}` };
 }

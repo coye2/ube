@@ -20,7 +20,7 @@ export function runThreaded(rt, entry, { seconds = 5, tickEvery = 200000, spawn,
       if (done) return; done = true;
       rt.loadShared();
       const r = makeReport(rt, reason, Date.now() - start);
-      r.threads = workers.length; r.switches = rt.switches ?? 0;
+      r.workers = workers.length; r.switches = rt.switches ?? 0; // keep makeReport's OS thread dump in r.threads
       workers.forEach((w) => w.terminate());
       resolve(r);
     };

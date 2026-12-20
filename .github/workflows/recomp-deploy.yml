@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 22
       - name: Tests (recompiler fuzz, disc, hardware, threads)
-        run: node test/run.mjs 500 && node test/disc-test.mjs && node test/hw-test.mjs && node test/threads-test.mjs
+        run: node test/run.mjs 500 && node test/disc-test.mjs && node test/hw-test.mjs && node test/threads-test.mjs && node test/report-test.mjs
       - name: Build the Worker bundle
         run: node tools/build-worker.mjs
       - name: Get the Cloudflare token from kinako
