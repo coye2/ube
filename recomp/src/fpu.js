@@ -29,6 +29,13 @@ export function decodeFp(op6, w) {
 export const QSIZE = (t) => (t & 4 ? (t & 1 ? 2 : 1) : 4);
 const QRANGE = { 4: [0, 255], 5: [0, 65535], 6: [-128, 127], 7: [-32768, 32767] };
 const sx6 = (s) => (s << 26) >> 26;
+// double -> single bits like the hardware: NaNs keep their sign and top payload bits (JS would canonicalise them)
+const _cv = new DataView(new ArrayBuffer(8));
+export function f32bits(bits64) {
+  if ((bits64 & 0x7ff0000000000000n) === 0x7ff0000000000000n && (bits64 & 0xfffffffffffffn) !== 0n)
+    return (Number(bits64 >> 63n) << 31 | 0x7fc00000 | Number((bits64 >> 29n) & 0x3fffffn)) >>> 0;
+  _cv.setBigUint64(0, bits64); _cv.setFloat32(0, _cv.getFloat64(0)); return _cv.getUint32(0);
+}
 const fr = Math.fround;
 const roundEven = (x) => { const r = Math.round(x); return (Math.abs(x % 1) === 0.5 && r % 2 !== 0) ? r - 1 : r; };
 
@@ -57,8 +64,8 @@ export function fpuStep(m, i) {
     const v = t === 4 ? m.ld8(a) : t === 5 ? m.ld16(a) : t === 6 ? (m.ld8(a) << 24) >> 24 : (m.ld16(a) << 16) >> 16;
     return v * 2 ** -sx6(s);
   };
-  const q = (a, t, s, x) => {
-    if (t < 4) { m.dv.setFloat32(phys(a), x); return; }
+  const q = (a, t, s, x, xb) => {
+    if (t < 4) { m.dv.setUint32(phys(a), f32bits(xb)); return; }
     let y = x * 2 ** sx6(s); const [lo, hi] = QRANGE[t];
     y = Number.isNaN(y) ? 0 : Math.trunc(Math.min(hi, Math.max(lo, y)));
     if (t & 1) m.st16(a, y); else m.st8(a, y);
@@ -69,7 +76,7 @@ export function fpuStep(m, i) {
     case 'lfd': case 'lfdu': case 'lfdx': case 'lfdux': {
       const a = op.endsWith('x') ? eax : ea; F.sb0(D, m.dv.getBigUint64(phys(a))); if (op.includes('u')) r[A] = a; return true; }
     case 'stfs': case 'stfsu': case 'stfsx': case 'stfsux': {
-      const a = op.endsWith('x') ? eax : ea; m.dv.setFloat32(phys(a), F.p0(D)); if (op.includes('u')) r[A] = a; return true; }
+      const a = op.endsWith('x') ? eax : ea; m.dv.setUint32(phys(a), f32bits(F.b0(D))); if (op.includes('u')) r[A] = a; return true; }
     case 'stfd': case 'stfdu': case 'stfdx': case 'stfdux': {
       const a = op.endsWith('x') ? eax : ea; m.dv.setBigUint64(phys(a), F.b0(D)); if (op.includes('u')) r[A] = a; return true; }
     case 'stfiwx': m.st32(eax, Number(F.b0(D) & 0xffffffffn)); return true;
@@ -150,7 +157,7 @@ export function fpuStep(m, i) {
         F.s0(D, x); F.s1(D, y);
       } else {
         const t = g & 7, s = (g >>> 8) & 63;
-        q(a, t, s, F.p0(D)); if (!W) q(a + QSIZE(t), t, s, F.p1(D));
+        q(a, t, s, F.p0(D), F.b0(D)); if (!W) q(a + QSIZE(t), t, s, F.p1(D), F.b1(D));
       }
       if (op.includes('u')) r[A] = a;
       return true;

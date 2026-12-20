@@ -3,7 +3,7 @@
 let log = console.log;
 import { Asm } from './asm.js';
 import { Runtime } from '../src/runtime.js';
-import { Interp, STATE, S, RAM_MASK, phys } from '../src/ppc.js';
+import { Interp, STATE, S, RAM_MASK, phys, decode } from '../src/ppc.js';
 import { Hardware } from '../src/hw.js';
 
 const SENTINEL = 0x80fffff0, STACK = 0x80400000, DATA = 0x80200000;
@@ -47,7 +47,13 @@ function runBoth(pair, entry, regs, data = null) {
   if (rt.spr('FPSCR') !== interp.fpscr >>> 0) diffs.push(`FPSCR: wasm ${hex(rt.spr('FPSCR'))} interp ${hex(interp.fpscr)}`);
   if (data) for (let k = 0; k < data.length; k++) {
     const a = phys(DATA) + k;
-    if (rt.u8[a] !== interp.m[a]) { diffs.push(`mem+${k}: wasm ${rt.u8[a]} interp ${interp.m[a]}`); break; }
+    if (rt.u8[a] !== interp.m[a]) {
+      // a float store of a NaN may differ only in the NaN's sign/payload (arithmetic NaNs are platform-defined in wasm)
+      const nanAt = (m, j) => j >= 0 && ((m[j] & 0x7f) === 0x7f) && (m[j + 1] & 0x80) && ((m[j + 1] & 0x7f) | m[j + 2] | m[j + 3]);
+      let nan = false; for (let j = a - 3; j <= a; j++) if (nanAt(rt.u8, j) && nanAt(interp.m, j)) nan = true;
+      if (nan) continue;
+      diffs.push(`mem+${k}: wasm ${rt.u8[a]} interp ${interp.m[a]}`); break;
+    }
   }
   return diffs;
 }
@@ -211,7 +217,13 @@ function fuzzFp(count, seed) {
       : f64bits(rnd(3) ? POOL[rnd(POOL.length)] : Math.fround((R() / 0x1000000 - 128) * (rnd(2) ? 1 : 1e-3))));
     regs.gqr = Array.from({ length: 8 }, () => ([0, 4, 5, 6, 7][rnd(5)] << 16) | (rnd(64) << 24) | [0, 4, 5, 6, 7][rnd(5)] | (rnd(64) << 8));
     for (let k = 0; k < data.length; k++) data[k] = R();
-    check(`fpfuzz#${p}`, runBoth(pair, entries[p], regs, data), ` (seed ${seed})`);
+    const dfs = runBoth(pair, entries[p], regs, data);
+    check(`fpfuzz#${p}`, dfs, ` (seed ${seed})`);
+    if (dfs.length && globalThis.process?.env?.DEBUG_FUZZ) {
+      const end = entries[p + 1] ?? (entries[p] + 4 * 40);
+      for (let a = entries[p]; a < end; a += 4) { const i = decode(pair.rt.read32(a), a); log(`  ${a.toString(16)} ${i.op} d${i.d} a${i.a} b${i.b} c${(i.w >>> 6) & 31} w${(i.w >>> 15) & 1} I${(i.w >>> 12) & 7} off${i.w & 0xfff}`); }
+      log('  gqr ' + regs.gqr.map((g) => g.toString(16)).join(' '));
+    }
   }
 }
 
