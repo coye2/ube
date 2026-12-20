@@ -22,3 +22,14 @@ What `ube-core.patch` changes:
   "Skip EFB Access from CPU"); games that wait on such reads around videos and loading screens no longer hang there.
 - A `debug` command logs a snapshot (program counter, disc drive registers, interrupt state, scheduled events); the
   page asks for it when a running game shows no new pictures for 10 s, so freeze reports say what the game waits for.
+
+## Hot code memory (from the GC Recomp work)
+
+GC Recomp (the `recomp` branch) translates a game's code ahead of time. Ube's translator now does the cheap half
+of that: it remembers, per game, every block it translated (address plus a hash of the block's instructions).
+The page keeps the list in IndexedDB (`ube-hot`) and writes it to `/user/ube-hot.bin` before the next boot of the
+same game. A block on the list is queued for translation the first time it runs instead of after
+`HOT_THRESHOLD` interpreted runs, so the game is at full speed from the start and most translation happens while
+it loads. A block whose code changed has a different hash and is treated as new. `?jitoff=65536` turns it off in
+the core; `?hot=0` skips the list and `?hot=reset` forgets every game's list.
+

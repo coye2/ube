@@ -13,6 +13,50 @@ let mountCount = 0;
 let lastMount = null;
 let waitForCardWrites = async () => {};
 let pendingBoots = 0;
+
+// Ube change: hot code memory. The translator reports the blocks it translated (address + instruction hash,
+// as hex); they are kept per game in IndexedDB and written to /user/ube-hot.bin before the next boot, so those
+// blocks are translated the first time they run. ?hot=0 turns it off; ?hot=reset forgets every game's list.
+let hotGame = '';
+const HOT_MAX = 40000 * 8;
+function hotDb() {
+  return new Promise((res, rej) => {
+    const r = self.indexedDB.open('ube-hot', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('lists');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function hotGet(id) {
+  const db = await hotDb();
+  return new Promise((res) => { const g = db.transaction('lists').objectStore('lists').get(id); g.onsuccess = () => res(g.result || null); g.onerror = () => res(null); });
+}
+async function hotAdd(id, hex) {
+  if (!id || !hex) return;
+  const add = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < add.length; i++) add[i] = parseInt(hex.substr(i * 2, 2), 16);
+  // stored as little-endian u64s, the layout the core reads
+  const le = new Uint8Array(add.length);
+  for (let i = 0; i < add.length; i += 8) for (let b = 0; b < 8; b++) le[i + b] = add[i + 7 - b];
+  const old = await hotGet(id);
+  const merged = new Uint8Array(Math.min(HOT_MAX, (old?.byteLength || 0) + le.length));
+  if (old) merged.set(new Uint8Array(old).subarray(0, merged.length));
+  merged.set(le.subarray(0, merged.length - (old?.byteLength || 0)), old?.byteLength || 0);
+  const db = await hotDb();
+  db.transaction('lists', 'readwrite').objectStore('lists').put(merged.buffer, id);
+}
+async function hotPrepare(id) {
+  try { M.FS.unlink('/user/ube-hot.bin'); } catch (err) {}
+  hotGame = id;
+  if (!id || q.get('hot') === '0') return 0;
+  try {
+    if (q.get('hot') === 'reset') { const db = await hotDb(); db.transaction('lists', 'readwrite').objectStore('lists').clear(); return 0; }
+    const list = await hotGet(id);
+    if (!list) return 0;
+    try { M.FS.mkdirTree('/user'); } catch (err) {}
+    M.FS.writeFile('/user/ube-hot.bin', new Uint8Array(list));
+    return list.byteLength / 8;
+  } catch (err) { return 0; }
+}
 const post = (m, transfer) => self.postMessage(m, transfer || []);
 // Ube change: a heartbeat with disc-read counters (web/dolphin.js counts WORKERFS reads). If this worker is stuck
 // (for example inside a disc read), the heartbeats stop, which the page reports.
@@ -164,9 +208,12 @@ self.onmessage = (e) => {
     lastMount = dir;
     // Ube change: per-game Dolphin settings (e.g. CPU clock) as a game INI, which Dolphin layers over the base
     // config at boot. The disc's first 6 bytes are its game ID.
+    let gameId = '';
+    try { gameId = new TextDecoder().decode(new FileReaderSync().readAsArrayBuffer(m.file.slice(0, 6))).replace(/[^A-Z0-9]/g, ''); } catch (err) {}
+    if (gameId.length !== 6) gameId = '';
     if (m.ini) {
       try {
-        const id = new TextDecoder().decode(new FileReaderSync().readAsArrayBuffer(m.file.slice(0, 6))).replace(/[^A-Z0-9]/g, '');
+        const id = gameId;
         if (id.length === 6) {
           try { M.FS.mkdirTree('/user/GameSettings'); } catch (err) {}
           M.FS.writeFile('/user/GameSettings/' + id + '.ini', m.ini);
@@ -175,7 +222,10 @@ self.onmessage = (e) => {
       } catch (err) { post({ t: 'log', s: '[ube] could not write game settings: ' + err }); }
     }
     pendingBoots++;
-    command('boot ' + dir + '/' + m.name);
+    hotPrepare(gameId).then((n) => {
+      if (n) post({ t: 'log', s: `[ube] hot code memory: ${n} blocks from earlier runs of ${gameId}` });
+      command('boot ' + dir + '/' + m.name);
+    });
     if (old) setTimeout(() => { try { M.FS.unmount(old); M.FS.rmdir(old); } catch (err) {} }, 3000);
   }
 };
@@ -204,6 +254,7 @@ createDolphin({
       endSnapshot(kind === 'web-state-ok' ? undefined : snapshot?.ioError || text);
       return;
     }
+    if (kind === 'hot') { hotAdd(hotGame, text).catch(() => {}); return; }
     if (pendingBoots > 0 && (kind === 'booted' || kind === 'error')) pendingBoots--;
     post({ t: 'notify', kind, text });
   },

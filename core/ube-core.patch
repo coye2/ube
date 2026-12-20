@@ -1,8 +1,22 @@
 diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
-index 9847dde..f822559 100644
+index 9847dde..e151784 100644
 --- a/src/WasmJit.cpp
 +++ b/src/WasmJit.cpp
-@@ -105,9 +105,11 @@ struct Block
+@@ -23,6 +23,9 @@
+ // It plugs into Dolphin without a source patch: the linker wraps JitInterface::InitJitCore (see
+ // cmake/targets.cmake) and this file answers for core id 6.
+ 
++#include "Common/Timer.h"
++#include <cstdio>
++#include <unordered_set>
+ #include <algorithm>
+ #include <cmath>
+ #include <iterator>
+@@ -102,12 +105,53 @@ struct Block
+   s32 table_index;  // -1 while interpreted
+   u8 perfmon;       // performance monitor was on when built (part of Dolphin's block key)
+   u8 state;         // 0 cold, 1 queued, 2 translated, 3 never translate
++  u32 sig;          // Ube: hash of the block's instructions (hot code memory)
    Op ops[1];
  };
  
@@ -10,17 +24,56 @@ index 9847dde..f822559 100644
 -constexpr size_t BATCH_BLOCKS = 32; // translate at once when this many are waiting
 -constexpr u32 BATCH_SLICES = 12;
 +// Ube change: these three can be tuned from the page (gcw::g_shared.tune, read in ReadOptions)
++extern "C" void gcw_notify(const char* kind, const char* text);
 +u32 HOT_THRESHOLD = 24;   // runs before a block is queued for translation
++// Ube change: hot code memory (from the GC Recomp work: know a game's code ahead of time). Every block that
++// gets translated is remembered by address and a hash of its instructions; the page keeps the list per game
++// (IndexedDB) and hands it back at the next boot as /user/ube-hot.bin. A block on the list is queued for
++// translation the first time it is seen, instead of after HOT_THRESHOLD interpreted runs, so a game reaches
++// full speed straight away and translation happens while it loads rather than during play.
++std::unordered_set<u64> s_hot_known;
++std::vector<u64> s_hot_fresh;
++u64 s_hot_flushed_at = 0;
++bool s_hot_on = true;    // ?jitoff=65536: off
++u32 s_hot_hits = 0;      // blocks queued early because they were on the list
++inline u64 HotKey(u32 addr, u32 sig) { return (static_cast<u64>(addr) << 32) | sig; }
++void HotLoad()
++{
++  s_hot_known.clear(); s_hot_fresh.clear(); s_hot_hits = 0;
++  if (!s_hot_on) return;
++  if (std::FILE* f = std::fopen("/user/ube-hot.bin", "rb"))
++  {
++    u64 k;
++    while (std::fread(&k, sizeof k, 1, f) == 1 && s_hot_known.size() < 40000) s_hot_known.insert(k);
++    std::fclose(f);
++  }
++}
++// Sends what was learned since the last flush to the page, as hex, at most every 20 s (or when 512 wait).
++void HotFlush(bool force)
++{
++  if (s_hot_fresh.empty()) return;
++  const u64 now = Common::Timer::NowMs();
++  if (!force && s_hot_fresh.size() < 512 && now - s_hot_flushed_at < 20000) return;
++  s_hot_flushed_at = now;
++  std::string hex; hex.reserve(s_hot_fresh.size() * 16);
++  static const char* d = "0123456789abcdef";
++  for (u64 k : s_hot_fresh) for (int i = 60; i >= 0; i -= 4) hex.push_back(d[(k >> i) & 15]);
++  s_hot_fresh.clear();
++  gcw_notify("hot", hex.c_str());
++  const std::string info = fmt::format("{} blocks known, {} translated early this run", s_hot_known.size(), s_hot_hits);
++  gcw_notify("hotinfo", info.c_str());
++}
 +size_t BATCH_BLOCKS = 32; // translate at once when this many are waiting
 +u32 BATCH_SLICES = 12;
 +size_t BATCH_MAX = 0;     // most blocks translated in one go (0: all waiting); the rest wait for the next slice
  size_t MAX_REGION = 4;    // blocks per region function    // ... or when the oldest has waited this many time slices
  
  PowerPC::PowerPCState* s_ppc;
-@@ -1757,6 +1759,11 @@ public:
+@@ -1757,6 +1801,12 @@ public:
      s_lazy_regs = !(gcw::g_shared.jit_off & 16);
      s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
      s_direct_abi = !(gcw::g_shared.jit_off & 64);
++    s_hot_on = !(gcw::g_shared.jit_off & 65536);
 +    const auto& t = gcw::g_shared.tune;
 +    HOT_THRESHOLD = t[0] ? t[0] : 24;
 +    BATCH_BLOCKS = t[1] ? t[1] : 32;
@@ -29,7 +82,41 @@ index 9847dde..f822559 100644
    }
  
    bool Init() override
-@@ -2152,6 +2159,14 @@ private:
+@@ -1771,6 +1821,7 @@ public:
+     analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
+     if (!m_block_cache.Init())
+       return false;
++    HotLoad();  // Ube change: hot code memory
+     code_block.m_stats = &js.st;
+     code_block.m_gpa = &js.gpa;
+     code_block.m_fpa = &js.fpa;
+@@ -1855,6 +1906,13 @@ public:
+     b->normalEntry = b->near_begin = b->near_end = reinterpret_cast<u8*>(blk);
+     b->far_begin = b->far_end = nullptr;
+     m_block_cache.FinalizeBlock(*b, jo.enableBlocklink, code_block, m_code_buffer);
++    // Ube change: hot code memory: a block this game ran translated before is queued straight away
++    if (blk->state == 0 && !s_hot_known.empty() && s_hot_known.count(HotKey(blk->start, blk->sig)))
++    {
++      blk->hits = HOT_THRESHOLD;
++      s_hot_hits++;
++      Queue(blk);
++    }
+   }
+ 
+   void EraseSingleBlock(const JitBlock& block) override { m_block_cache.EraseSingleBlock(block); }
+@@ -2141,6 +2199,11 @@ private:
+     blk->perfmon = (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) != 0;
+     blk->state = has_hle ? 3 : 0;
+     std::memcpy(blk->ops, ops.data(), sizeof(Op) * ops.size());
++    {  // Ube: hash of the instructions, for hot code memory
++      u32 h = 2166136261u;
++      for (u32 k = 0; k < blk->nops; k++) { h ^= blk->ops[k].inst; h *= 16777619u; }
++      blk->sig = h ^ blk->nops;
++    }
+     return blk;
+   }
+ 
+@@ -2152,6 +2215,14 @@ private:
      batch.swap(m_pending);
      if (batch.empty())
        return;
@@ -44,7 +131,7 @@ index 9847dde..f822559 100644
  
      Gen gen;
      W code;  // code section body
-@@ -2277,7 +2292,7 @@ private:
+@@ -2277,7 +2348,7 @@ private:
        // probably no WebAssembly tail calls in this browser: translate again without chaining
        ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
        s_chain = false;
@@ -53,6 +140,23 @@ index 9847dde..f822559 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
+@@ -2290,6 +2361,8 @@ private:
+       }
+       blk->table_index = indices[i];
+       blk->state = 2;
++      if (s_hot_on && s_hot_known.size() < 40000 && s_hot_known.insert(HotKey(blk->start, blk->sig)).second)
++        s_hot_fresh.push_back(HotKey(blk->start, blk->sig));
+       if (regions[i].size() > 1)  // remember which blocks this function contains, for invalidation
+       {
+         m_members[blk] = regions[i];
+@@ -2299,6 +2372,7 @@ private:
+     }
+     if (ok)
+     {
++      HotFlush(false);
+       gcw::g_shared.jit_blocks += static_cast<u32>(batch.size());
+       gcw::g_shared.jit_modules += 1;
+       gcw::g_shared.jit_inline_ops += gen.inline_ops;
 diff --git a/src/WebGPUBackend.cpp b/src/WebGPUBackend.cpp
 index e333c8e..0861745 100644
 --- a/src/WebGPUBackend.cpp
