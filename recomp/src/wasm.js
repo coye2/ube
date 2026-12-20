@@ -51,7 +51,7 @@ export class ModuleBuilder {
     this.imports.push({ mod, name, kind: 0, type: this.type(params, results) });
     return this.imports.filter((x) => x.kind === 0).length - 1;
   }
-  importMemory(mod, name, minPages) { this.memImport = { mod, name, minPages }; }
+  importMemory(mod, name, minPages, shared = false) { this.memImport = { mod, name, minPages, shared }; }
   importTable(mod, name, minSize) { this.tableImport = { mod, name, minSize }; }
   elem(slot, funcIdx) { this.elems.push([slot, funcIdx]); }
   numImportedFuncs() { return this.imports.filter((x) => x.kind === 0).length; }
@@ -79,7 +79,7 @@ export class ModuleBuilder {
     const sec = (id, bytes) => { parts.push(new Uint8Array([id, ...uleb(bytes.length)])); parts.push(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)); };
     sec(1, vec(this.types.map((t) => [0x60, ...vec(t.params.map((x) => [x])), ...vec(t.results.map((x) => [x]))])));
     const imps = this.imports.map((im) => [...str(im.mod), ...str(im.name), 0x00, ...uleb(im.type)]);
-    if (this.memImport) imps.push([...str(this.memImport.mod), ...str(this.memImport.name), 0x02, 0x00, ...uleb(this.memImport.minPages)]);
+    if (this.memImport) imps.push([...str(this.memImport.mod), ...str(this.memImport.name), 0x02, ...(this.memImport.shared ? [0x03, ...uleb(this.memImport.minPages), ...uleb(this.memImport.minPages)] : [0x00, ...uleb(this.memImport.minPages)])]);
     if (this.tableImport) imps.push([...str(this.tableImport.mod), ...str(this.tableImport.name), 0x01, 0x70, 0x00, ...uleb(this.tableImport.minSize)]);
     sec(2, vec(imps));
     sec(3, vec(this.funcs.map((f) => uleb(f.type))));

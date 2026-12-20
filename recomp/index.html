@@ -29,6 +29,7 @@
   table { width:100%; border-collapse: collapse; font-size:14px; }
   td { padding:4px 0; border-bottom:1px solid #2c2843; } td:last-child { text-align:right; font-variant-numeric: tabular-nums; color:var(--dim); }
   .err { color: var(--bad); } .ok { color: var(--ok); }
+  .btn { flex:1; padding:10px; border:0; border-radius:10px; background:#2c2843; color:var(--ink); font:600 15px -apple-system, system-ui, sans-serif; }
   #copy { display:none; width:100%; margin-top:14px; padding:14px; border:0; border-radius:14px; background:var(--acc); color:#fff; font:600 17px -apple-system, system-ui, sans-serif; }
   #copy.show { display:block; }
   #copybox { width:100%; height:160px; margin-top:10px; display:none; background:var(--card); color:var(--ink); border-radius:12px; border:0; padding:10px; font:12px ui-monospace, Menlo, monospace; }
@@ -37,9 +38,11 @@
 <body>
 <main>
   <h1>GC Recomp</h1>
-  <p class="lead"><small style="opacity:.6">build __BUILD__</small><br>Pick your own GameCube disc image (.iso / .gcm) or a .dol. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
+  <p class="lead"><small style="opacity:.6">build __BUILD__</small><br>Pick your own GameCube disc image (.iso / .gcm / .ciso) or a .dol. It is saved on this device so later runs start by themselves. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
   <label class="drop"><input id="file" type="file"><strong>Choose a game file</strong><span>.iso, .gcm, .ciso or .dol</span></label>
+  <div id="auto" class="card" hidden><small id="autoinfo"></small><div style="display:flex;gap:8px;margin-top:10px"><button id="again" class="btn">Run again</button><button id="forget" class="btn">Forget saved game</button></div></div>
   <div id="status"></div>
+  <small id="note" style="display:block;margin-top:8px;color:var(--dim)"></small>
   <button id="copy">Copy report</button>
   <textarea id="copybox" readonly></textarea>
   <div id="out"></div>
@@ -47,49 +50,45 @@
 <script type="module">
   const $ = (s) => document.querySelector(s);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  $('#file').addEventListener('change', (ev) => run(ev.target.files[0]));
-  if (location.search.includes('lab')) {
-    document.querySelector('.drop').hidden = true;
-    document.querySelector('h1').textContent = 'GC Recomp Lab';
-    document.querySelector('.lead').textContent = 'Runs every recompiler test on this device\'s own WebAssembly engine and compares each result with the reference interpreter.';
-    $('#status').textContent = 'Running tests…';
-    const w = new Worker('lab-worker.js', { type: 'module' }), log = [];
-    w.onmessage = ({ data: m }) => {
-      if (m.line) log.push(m.line);
-      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; }
-      if (m.done) {
-        $('#status').className = m.fail ? 'err' : 'ok';
-        $('#status').textContent = m.fail ? `${m.fail} failed, ${m.pass} passed` : `All ${m.pass} tests passed in ${(m.ms / 1000).toFixed(1)} s`;
-        const pre = document.createElement('pre'); pre.className = 'card'; pre.style.whiteSpace = 'pre-wrap'; pre.style.fontSize = '12px';
-        pre.textContent = navigator.userAgent + '\n\n' + log.join('\n'); $('#out').append(pre);
-      }
-    };
-    w.postMessage({ n: 500 });
-  }
-  if (location.search.includes('selftest')) fetch('test/fixture.iso').then((r) => r.blob()).then((b) => run(new File([b], 'fixture.iso')));
+  const BUILD = document.querySelector('.lead small')?.textContent ?? '';
+  const q = new URLSearchParams(location.search);
   const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
   const rows = (list) => `<table>${list.map((r) => `<tr>${r.map((x) => `<td>${esc(typeof x === 'number' ? x.toLocaleString() : x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const note = (t) => { $('#note').textContent = t; };
+
+  // ---- reports go to this account's own D1 database (same as Ube Lab) ----
+  async function sendReport(kind, text, data) {
+    try {
+      const r = await fetch('__recomp/report', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ run: BUILD, kind, text, data }).slice(0, 60000) });
+      note(r.ok ? 'Report saved to your Cloudflare ✓ (Claude can read it)' : 'Report not saved (' + r.status + ')');
+    } catch (e) { note('Report not saved: ' + e.message); }
+  }
+  // ---- reload automatically when a new build is deployed ----
+  setInterval(async () => {
+    try { const b = await (await fetch('__recomp/build', { cache: 'no-store' })).text(); if (b && BUILD && !BUILD.includes(b)) location.reload(); } catch {}
+  }, 15000);
+
   function probeCard(p) {
     return `<div class="card"><b>Boot probe</b><br><small>Stopped: ${esc(p.reason)} · ran ${(p.ms / 1000).toFixed(1)} s · ${p.ticks.toLocaleString()} ticks · ${p.fragments} on-demand fragments · GX FIFO ${p.fifoBytes.toLocaleString()} bytes · LR ${p.pc.lr} · MSR ${p.pc.msr}</small>
-      <br><small>Interrupts taken: ${p.exceptions?.length ? p.exceptions.map(([v, n]) => v + '×' + n).join(', ') : 'none'} · rfi jumps ${p.rfiJumps ?? 0} · thread switches (unsupported yet) ${p.lossySwitches ?? 0} · video retraces ${p.retraces ?? 0}</small>
+      <br><small>Threads: ${p.threaded ? `${p.threads ?? 1} workers, ${p.switches ?? 0} switches` : 'off (not isolated)'} · interrupts ${p.exceptions?.length ? p.exceptions.map(([v, n]) => v + '×' + n).join(', ') : 'none'} · rfi jumps ${p.rfiJumps ?? 0} · lost switches ${p.lossySwitches ?? 0} · retraces ${p.retraces ?? 0}</small>
       <br><br><b>Hardware touched</b>${rows(p.hwBlocks)}
       <br><b>Busiest registers</b>${rows(p.hwTop)}
       <br><b>Hot loops</b>${rows(p.hot)}
       ${p.loop?.length ? `<br><b>Hottest loop code</b>${rows(p.loop)}` : ''}
       ${p.events?.length ? `<br><b>Device events</b>${rows(p.events.map((e) => [e]))}` : ''}<small>PI interrupt cause: ${p.piCause}</small></div>`;
   }
-  // plain-text report of everything on screen, for pasting into chat
   let lastReport = '';
   function reportText(m) {
     const s = m.stats, p = m.probe, L = [];
-    L.push(`GC Recomp report · ${document.querySelector('.lead small')?.textContent ?? ''}`);
+    L.push(`GC Recomp report · ${BUILD} · ${navigator.userAgent}`);
     L.push(`Game: ${m.name ?? 'DOL'} (${m.id ?? '-'}) · entry ${(m.entry >>> 0).toString(16)}`);
     L.push(`Recompile: ${s.functions} functions, ${s.instructions} instructions, ${s.wasmMB} MB in ${s.modules} modules, translate ${s.translateMs} ms, compile ${s.wasmCompileMs} ms`);
     if (s.unimplemented.length) L.push('Unimplemented: ' + s.unimplemented.map(([o, n]) => `${o}×${n}`).join(', '));
     if (s.emptyEntries.length) L.push('No-code addresses: ' + s.emptyEntries.join(', ') + ` (entry in text: ${s.entryInText})`);
     if (p) {
       L.push(`Probe: stopped "${p.reason}" after ${p.ms} ms, ${p.ticks} ticks, ${p.fragments} fragments, FIFO ${p.fifoBytes} bytes, LR ${p.pc.lr}, MSR ${p.pc.msr}, r1 ${p.pc.r1}`);
-      L.push(`Interrupts: ${p.exceptions?.map(([v, n]) => v + '×' + n).join(', ') || 'none'}, rfi jumps ${p.rfiJumps}, thread switches ${p.lossySwitches}, retraces ${p.retraces}, PI cause ${p.piCause}`);
+      L.push(`Threads: ${p.threaded ? `${p.threads} workers, ${p.switches} switches` : 'off'} · interrupts ${p.exceptions?.map(([v, n]) => v + '×' + n).join(', ') || 'none'}, rfi jumps ${p.rfiJumps}, lost switches ${p.lossySwitches}, retraces ${p.retraces}, PI cause ${p.piCause}`);
       L.push('Hardware: ' + p.hwBlocks.map(([b, n]) => `${b} ${n}`).join(' | '));
       L.push('Registers: ' + p.hwTop.map(([k, , n]) => `${k}×${n}`).join(', '));
       L.push('Hot loops: ' + p.hot.map(([a, n]) => `${a}×${n}`).join(', '));
@@ -106,12 +105,17 @@
     catch { const t = $('#copybox'); t.style.display = 'block'; t.value = lastReport; t.focus(); t.select(); b.textContent = 'Select all and copy below'; }
     setTimeout(() => (b.textContent = 'Copy report'), 2500);
   });
-  function run(file) {
-    if (!file) return;
+
+  function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
     w.onmessage = ({ data: m }) => {
-      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; lastReport = 'GC Recomp error: ' + m.error; $('#copy').classList.add('show'); w.terminate(); return; }
+      if (m.saving !== undefined) note(m.saving < 100 ? `Saving the game on this device for automatic runs… ${m.saving}%` : 'Game saved on this device: future runs start automatically ✓');
+      if (m.saveError) note('Could not save the game on this device: ' + m.saveError);
+      if (m.error) {
+        $('#status').className = 'err'; $('#status').textContent = m.error;
+        lastReport = `GC Recomp error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
+      }
       if (m.status) $('#status').textContent = m.status;
       if (m.done) {
         const s = m.stats;
@@ -133,11 +137,45 @@
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
           </div>`;
         lastReport = reportText(m); $('#copy').classList.add('show');
-        w.terminate();
+        sendReport('probe', lastReport, { probe: m.probe, stats: m.stats });
+        if (!msg.file) w.terminate();
       }
     };
-    w.onerror = (e) => { $('#status').className = 'err'; $('#status').textContent = 'Worker error: ' + (e.message || 'unknown'); };
-    w.postMessage({ file });
+    w.onerror = (e) => { $('#status').className = 'err'; $('#status').textContent = 'Worker error: ' + (e.message || 'unknown'); sendReport('error', 'Worker error: ' + (e.message || 'unknown'), null); };
+    w.postMessage(msg);
+  }
+
+  $('#file').addEventListener('change', (ev) => ev.target.files[0] && run({ file: ev.target.files[0] }));
+  $('#again').addEventListener('click', () => run({ stored: true }));
+  $('#forget').addEventListener('click', () => { const w = new Worker('worker.js', { type: 'module' }); w.onmessage = () => { note('Saved game removed from this device.'); $('#auto').hidden = true; w.terminate(); }; w.postMessage({ forget: true }); });
+
+  if (q.has('lab')) {
+    document.querySelector('.drop').hidden = true;
+    document.querySelector('h1').textContent = 'GC Recomp Lab';
+    $('#status').textContent = 'Running tests…';
+    const w = new Worker('lab-worker.js', { type: 'module' }), log = [];
+    w.onmessage = ({ data: m }) => {
+      if (m.line) log.push(m.line);
+      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; sendReport('lab', 'Lab error: ' + m.error, null); }
+      if (m.done) {
+        $('#status').className = m.fail ? 'err' : 'ok';
+        $('#status').textContent = m.fail ? `${m.fail} failed, ${m.pass} passed` : `All ${m.pass} tests passed in ${(m.ms / 1000).toFixed(1)} s`;
+        const pre = document.createElement('pre'); pre.className = 'card'; pre.style.whiteSpace = 'pre-wrap'; pre.style.fontSize = '12px';
+        pre.textContent = navigator.userAgent + '\n\n' + log.join('\n'); $('#out').append(pre);
+        sendReport('lab', `Lab · ${BUILD} · ${navigator.userAgent}\n${$('#status').textContent}\n${log.join('\n')}`, { pass: m.pass, fail: m.fail });
+      }
+    };
+    w.postMessage({ n: 500 });
+  } else if (q.has('selftest')) {
+    fetch('test/fixture.iso').then((r) => r.blob()).then((b) => run({ file: new File([b], 'fixture.iso') }));
+  } else {
+    // a game saved on this device runs automatically (hands-free testing)
+    const w = new Worker('worker.js', { type: 'module' });
+    w.onmessage = ({ data: m }) => {
+      w.terminate();
+      if (m.stored) { $('#auto').hidden = false; $('#autoinfo').textContent = `Saved game on this device (${(m.stored / 1048576).toFixed(0)} MB) runs automatically on open and after each deploy.`; run({ stored: true }); }
+    };
+    w.postMessage({ check: true });
   }
 </script>
 </body>

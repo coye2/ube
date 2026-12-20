@@ -32,7 +32,11 @@ export function runProbe(rt, entry, { seconds = 5, tickEvery = 200000 } = {}) {
   let reason;
   try { rt.call(entry); reason = 'entry function returned'; }
   catch (e) { reason = e instanceof Stop ? e.message : `${e.name}: ${e.message}`; }
-  const ms = Date.now() - t0, hw = rt.hw.summary(12);
+  return makeReport(rt, reason, Date.now() - t0);
+}
+
+export function makeReport(rt, reason, ms) {
+  const hw = rt.hw.summary(12);
   // disassemble the hottest loop so a stall can be diagnosed from one screenshot
   const hotPc = [...rt.hot].sort((a, b) => b[1] - a[1])[0]?.[0], loop = [];
   if (hotPc !== undefined) for (let a = hotPc - 8; a < hotPc + 40; a += 4) {

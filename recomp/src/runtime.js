@@ -1,13 +1,15 @@
 // Runtime: owns guest memory, compiles a DOL to wasm, resolves indirect calls.
 // Works in Node and in a browser Worker (sync compile of fragments needs a Worker in browsers).
-import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK } from './ppc.js';
+import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK, S_RESUME, S_RUN, S_THR, ARAM_BASE, HWS_BASE } from './ppc.js';
 import { Hardware } from './hw.js';
 import { isRam } from './recomp.js';
 import { Recompiler } from './recomp.js';
 
 export class Runtime {
   constructor(opts = {}) {
-    this.memory = new WebAssembly.Memory({ initial: MEM_PAGES });
+    // shared memory lets several thread workers run the same guest (see threads.js)
+    this.shared = !!(opts.shared || opts.memory);
+    this.memory = opts.memory ?? new WebAssembly.Memory(this.shared ? { initial: MEM_PAGES, maximum: MEM_PAGES, shared: true } : { initial: MEM_PAGES });
     this.u8 = new Uint8Array(this.memory.buffer);
     this.dv = new DataView(this.memory.buffer);
     this.fns = new Map();
@@ -15,18 +17,19 @@ export class Runtime {
     this.log = opts.log ?? (() => {});
     this.onUnimpl = opts.onUnimpl ?? ((pc, w) => { throw new Error(`unimplemented ${w.toString(16)} @${pc.toString(16)}`); });
     // time base: 40.5 MHz (bus clock / 4), counted from when the runtime was created
-    const t0 = (globalThis.performance ?? Date).now();
-    this.timeBase = () => ((globalThis.performance ?? Date).now() - t0) * 40500 + (this.tbOffset ?? 0);
+    this.nowAbs = () => (globalThis.performance?.timeOrigin ?? 0) + (globalThis.performance ?? Date).now();
+    this.t0 = opts.t0 ?? this.nowAbs();
+    this.timeBase = () => (this.nowAbs() - this.t0) * 40500;
     this.mftb = opts.mftb ?? ((spr) => { const t = this.timeBase(); return spr === 269 ? Math.floor(t / 4294967296) | 0 : (t % 4294967296) | 0; });
     this.sc = opts.sc ?? (() => {});
     this.stats = null;
     // guest RAM view for device DMA
     const ram = { read: (a, n) => this.u8.slice(phys(a), phys(a) + n), write: (a, b) => this.u8.set(b, phys(a)) };
-    this.hw = opts.hw ?? new Hardware({ ram });
+    this.hw = opts.hw ?? new Hardware({ ram, aram: new Uint8Array(this.memory.buffer, ARAM_BASE, 0x1000000) });
     this.tickEvery = opts.tickEvery ?? 0x40000000;
     this.onTick = opts.onTick ?? null;
     this.ticks = 0; this.hot = new Map();
-    this.dv.setInt32(STATE + S_TICK, this.tickEvery, true);
+    if (!opts.memory) this.dv.setInt32(STATE + S_TICK, this.tickEvery, true);
   }
   physOf(a) { return phys(a); }
   read32(a) { return this.dv.getUint32(phys(a)); }
@@ -71,7 +74,7 @@ export class Runtime {
   // (the OS uses rfi to enter handlers and to switch threads).
   sprw(n, v) { const o = STATE + S.SPR + n * 4; if (v === undefined) return this.dv.getUint32(o, true); this.dv.setUint32(o, v >>> 0, true); }
   checkInterrupts(pc) {
-    this.hw.update((globalThis.performance ?? Date).now());
+    this.hw.update(this.nowAbs());
     const msr = this.spr('MSR');
     if (!(msr & 0x8000)) return;                      // MSR[EE] off
     // decrementer (SPR 22): a new value written by the game arms it
@@ -110,6 +113,9 @@ export class Runtime {
       if (st.slice(k + 1).some((f) => f.kind === 'exc')) this.lossySwitches = (this.lossySwitches ?? 0) + 1;
       throw new Resume(st[k]);
     }
+    // MMU on: a context load. Same thread -> continue at a resume site in our own stack; another
+    // thread -> hand the CPU to that thread's worker (or start one) and sleep until we're loaded again.
+    if (this.threads && (this.sprw(27) & 0x30) === 0x30 && this.threadSwitch(target, cur)) return;
     this.rfiJumps = (this.rfiJumps ?? 0) + 1;
     const frame = { pc: this.norm(this.spr('LR') & ~3), kind: 'jump' };
     st.push(frame);
@@ -118,18 +124,70 @@ export class Runtime {
     st.splice(st.indexOf(frame));
   }
 
+  // ---- threads (one worker per OS context, see threads.js) ----
+  isEntry(a) { return this.fns.has(a) || (this.recomp?.entries.has(a) ?? false); }
+  setResume(pc) { this.dv.setUint32(STATE + S_RESUME, pc >>> 0, true); }
+  getResume() { return this.dv.getUint32(STATE + S_RESUME, true); }
+  get ctrl() { return (this._ctrl ??= new Int32Array(this.memory.buffer, 0, 0x2000 / 4)); }
+  ownerOf(ctx) { const c = this.ctrl; for (let k = 0; k < 60; k++) if (c[S_THR / 4 + 2 * k] === (ctx | 0)) return c[S_THR / 4 + 2 * k + 1]; return -1; }
+  registerCtx(ctx, id = this.threads.id) {
+    const c = this.ctrl;
+    for (let k = 0; k < 60; k++) { const i = S_THR / 4 + 2 * k; if (c[i] === (ctx | 0) || c[i] === 0) { c[i] = ctx | 0; c[i + 1] = id; return; } }
+  }
+  waitTurn() { const c = this.ctrl, me = this.threads.id; let v; while ((v = Atomics.load(c, S_RUN / 4)) !== me) Atomics.wait(c, S_RUN / 4, v, 1000); }
+  runWorker(id) { Atomics.store(this.ctrl, S_RUN / 4, id); Atomics.notify(this.ctrl, S_RUN / 4); }
+  threadSwitch(target, ctx) {
+    if (!this.myCtx) { this.myCtx = ctx; this.registerCtx(ctx); return false; }  // first context this worker loads: it's ours
+    if (ctx === this.myCtx) { if (this.isEntry(target)) return false; this.setResume(target); return true; }
+    this.switches = (this.switches ?? 0) + 1;
+    const owner = this.ownerOf(ctx);
+    if (owner >= 0) { this.setResume(target); this.saveShared(); this.runWorker(owner); }
+    else { this.setResume(0); this.saveShared(); Atomics.store(this.ctrl, S_RUN / 4, -2); this.threads.spawn(ctx, target); }
+    this.waitTurn();
+    this.loadShared();                       // the thread that woke us set RESUME to our continuation
+    return true;
+  }
+  // Hardware + run statistics travel with the CPU between thread workers.
+  saveShared() {
+    const st = { hw: this.hw.serialize(), rt: {
+      ticks: this.ticks, hot: [...this.hot], exc: [...(this.excByVec ?? [])], rfiJumps: this.rfiJumps ?? 0, rfiLog: this.rfiLog ?? [],
+      callLog: this.callLog ?? [], lossy: this.lossySwitches ?? 0, dec: [this.decShadow ?? null, this.decDeadline ?? null],
+      switches: this.switches ?? 0, fragments: this.fragments ?? 0 } };
+    const b = new TextEncoder().encode(JSON.stringify(st, (k, v) => v === Infinity ? 'Inf' : v));
+    this.dv.setUint32(HWS_BASE, b.length, true); this.u8.set(b, HWS_BASE + 4);
+  }
+  loadShared() {
+    const n = this.dv.getUint32(HWS_BASE, true); if (!n) return;
+    const st = JSON.parse(new TextDecoder().decode(this.u8.slice(HWS_BASE + 4, HWS_BASE + 4 + n)), (k, v) => v === 'Inf' ? Infinity : v);
+    this.hw.deserialize(st.hw); const r = st.rt;
+    this.ticks = r.ticks; this.hot = new Map(r.hot); this.excByVec = new Map(r.exc); this.rfiJumps = r.rfiJumps; this.rfiLog = r.rfiLog;
+    this.callLog = r.callLog; this.lossySwitches = r.lossy; [this.decShadow, this.decDeadline] = r.dec; this.switches = r.switches; this.fragments = r.fragments;
+    if (this.decShadow === null) { this.decShadow = undefined; this.decDeadline = undefined; }
+  }
+  // Thread workers instantiate the modules compiled by the coordinator, with their own table.
+  attach(modules, list) {
+    this.slotOf = new Map(list.map((e, k) => [e, k]));
+    this.recomp = { entries: new Set(list) };
+    this.table = new WebAssembly.Table({ element: 'anyfunc', initial: list.length + 16 });
+    for (const { module, entries } of modules) {
+      const inst = new WebAssembly.Instance(module, this.imports());
+      for (const e of entries) this.fns.set(e, inst.exports['f_' + e.toString(16).padStart(8, '0')]);
+    }
+  }
+
   // Recompile every reachable function, in chunks of about `chunkInsns` instructions.
   // Each chunk is its own wasm module; all share one funcref table so they call each other directly.
   *compileSteps(extraEntries = [], chunkInsns = 120000) {
     const t0 = Date.now();
     const rc = new Recompiler((a) => this.read32(a), (a) => this.inText(a));
+    rc.shared = this.shared; this.modules = [];
     if (this.dol) rc.entries.add(this.dol.entry);
     extraEntries.forEach((e) => rc.entries.add(e >>> 0));
     rc.scanCalls(this.textRanges);
     const list = [...rc.entries].sort((a, b) => a - b);
     const slotOf = new Map(list.map((e, k) => [e, k]));
     this.table = new WebAssembly.Table({ element: 'anyfunc', initial: list.length + 16 });
-    this.slotOf = slotOf; this.recomp = rc;
+    this.slotOf = slotOf; this.recomp = rc; this.list = list;
     const textWords = this.textRanges.reduce((n, [lo, hi]) => n + (hi - lo) / 4, 0);
     const perChunk = Math.max(1, Math.round(chunkInsns / Math.max(1, textWords / list.length)));
     let wasmBytes = 0, translateMs = 0, compileMs = 0, modules = 0;
@@ -139,6 +197,7 @@ export class Runtime {
       const bytes = rc.compileModule(chunk, { slotOf, size: this.table.length });
       const b = Date.now();
       const mod = yield bytes; // caller compiles (sync or async) and sends the Module back
+      this.modules.push({ module: mod, entries: chunk });
       const inst = new WebAssembly.Instance(mod, this.imports());
       for (const e of chunk) this.fns.set(e, inst.exports['f_' + e.toString(16).padStart(8, '0')]);
       wasmBytes += bytes.length; translateMs += b - a; compileMs += Date.now() - b; modules++;
@@ -172,6 +231,7 @@ export class Runtime {
       if (!this.inText(addr) && !isRam(addr)) return this.onUnimpl(addr, 0);
       // code outside the DOL (copied into RAM at run time, e.g. exception vectors) is compiled from RAM
       const rc = new Recompiler((a) => this.read32(a), (a) => this.inText(a) || isRam(a));
+      rc.shared = this.shared;
       for (const e of this.recomp.entries) rc.entries.add(e);
       rc.entries.add(addr);
       const slot = this.table.grow(1);

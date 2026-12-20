@@ -14,13 +14,13 @@ export const INT = { DI: 0x4, SI: 0x8, EXI: 0x10, AI: 0x20, DSP: 0x40, VI: 0x100
 export class Hardware {
   // ram: { read(addr, n) -> Uint8Array copy, write(addr, bytes) } over guest memory
   // disc: { readSync(offset, length) -> Uint8Array } or null
-  constructor({ ram = null, disc = null, now = () => Date.now() } = {}) {
+  constructor({ ram = null, disc = null, aram = null, now = () => Date.now() } = {}) {
     this.regs = new Map(); this.log = new Map(); this.events = [];
     this.fifoBytes = 0; this.viLine = 0;
     this.ram = ram; this.disc = disc; this.now = now;
     this.exi = [0, 1, 2].map(() => ({ dev: -1, cursor: 0, cmd: 0 }));
     this.sram = defaultSram();
-    this.aram = null; // allocated on first use (16 MiB)
+    this.aram = aram; // 16 MiB, normally a view into guest linear memory (shared between thread workers)
     this.dspMail = 0; this.dspMailFull = false;
   }
   event(msg) { if (this.events.length < 40) this.events.push(msg); }
@@ -180,6 +180,15 @@ export class Hardware {
     }
   }
   pending() { return this.cause() & this.word(0xcc003004); }
+  serialize() {
+    return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
+      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0 };
+  }
+  deserialize(o) {
+    this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
+    this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull;
+    this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces;
+  }
   summary(limit = 12) {
     const byBlock = new Map();
     for (const [k, n] of this.log) { const b = blockName(parseInt(k.slice(2), 16)); byBlock.set(b, (byBlock.get(b) ?? 0) + n); }

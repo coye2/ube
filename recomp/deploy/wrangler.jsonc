@@ -2,5 +2,9 @@
   // Deploy from your iPhone with kinako:  gh-deploy coye2/ube@recomp recomp/deploy
   "name": "ube-recomp",
   "main": "worker.js",
-  "compatibility_date": "2025-06-01"
+  "compatibility_date": "2025-06-01",
+  // reports go to the same D1 database as Ube Lab (rows with kind "recomp-…")
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ube-reports", "database_id": "4bd60fb8-161b-4363-a939-c802c1db3787" }
+  ]
 }

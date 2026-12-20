@@ -10,7 +10,10 @@ export const phys = (a) => ((a >>> 24) === 0xe0 ? LOCKED + (a & 0x3fff) : a & RA
 export const isMMIO = (a) => (a >>> 26) === 0x33;   // 0xCC000000-0xCFFFFFFF hardware registers
 export const S_SR = 0x1a00, S_TICK = 0x1800;        // segment registers, run-budget counter
 export const S = { LR: 128, CTR: 132, CR: 136, XER: 140, PC: 144, MSR: 148, FPSCR: 152, FPR: 0x200, SPR: 0x400 };
-export const MEM_PAGES = (RAM_BASE + RAM_MASK + 1) / 65536;
+export const ARAM_BASE = RAM_BASE + RAM_MASK + 1;   // 16 MiB audio RAM, in linear memory so threads share it
+export const HWS_BASE = ARAM_BASE + 0x1000000;      // 1 MiB: serialized hardware/runtime state passed between thread workers
+export const MEM_PAGES = (HWS_BASE + 0x100000) / 65536;
+export const S_RESUME = 0x1804, S_RUN = 0x1c00, S_THR = 0x1c10; // pending resume pc, running worker id, ctx->worker table
 
 const ARITH = new Set([8, 10, 11, 40, 75, 104, 136, 138, 200, 202, 232, 234, 235, 266, 459, 491]);
 

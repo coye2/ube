@@ -3,7 +3,7 @@
 // nothing to save/restore around calls and any number of modules interoperate. Memory and
 // compare operations go through small per-module helper functions to keep code compact.
 import { ModuleBuilder, OP, T, VOID, sleb, uleb } from './wasm.js';
-import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES, LOCKED, S_SR, S_TICK } from './ppc.js';
+import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES, LOCKED, S_SR, S_TICK, S_RESUME } from './ppc.js';
 import { emitFpu, isFpr, fpSlot, buildFpuHelpers } from './recomp-fpu.js';
 
 // Virtual register ids: 0-31 GPR, 32 LR, 33 CTR, 34 CR, 35 XER; FPRs via recomp-fpu (41..104).
@@ -24,6 +24,9 @@ export const lget = (l) => [OP.local_get, l];
 export const lset = (l) => [OP.local_set, l];
 export const ltee = (l) => [OP.local_tee, l];
 export const mem = (op, off = 0) => [op, 0, ...uleb(off)];
+
+// instructions after which control may come back from elsewhere (other code, other threads)
+const isCall = (i) => i.op === 'sc' || (i.lk && (i.op === 'b' || i.op === 'bc' || i.op === 'bclr' || i.op === 'bcctr'));
 
 export class Recompiler {
   constructor(readWord /* (addr)=>u32 */, inText /* (addr)=>bool */) {
@@ -61,6 +64,7 @@ export class Recompiler {
           pc += 4; continue;
         }
         if (i.op === null || i.op === 'rfi') break;
+        if (isCall(i)) leaders.add(pc + 4); // return sites are resume points
         pc += 4;
       }
     }
@@ -78,7 +82,7 @@ export class Recompiler {
   // functions compiled elsewhere go through call_indirect.
   compileModule(entryList, table = null, fnName = (a) => 'f_' + a.toString(16).padStart(8, '0')) {
     const mb = new ModuleBuilder();
-    mb.importMemory('env', 'mem', MEM_PAGES);
+    mb.importMemory('env', 'mem', MEM_PAGES, !!this.shared);
     if (table) mb.importTable('env', 'tbl', table.size);
     this.imp = {
       icall: mb.importFunc('env', 'icall', [T.i32], []),
@@ -114,7 +118,15 @@ export class Recompiler {
     const bidx = new Map(blocks.map((b, k) => [b.start, k]));
     const N = blocks.length, o = [];
     const push = (arr) => { for (let k = 0; k < arr.length; k++) o.push(arr[k]); };
-    if (N === 1) { // straight-line function: no dispatcher
+    // Resume sites: after calls and at loop targets (where interrupts are taken). If guest code
+    // elsewhere asks to continue at one of these (thread switch back, longjmp), a pending resume pc
+    // makes each frame return until the frame that contains it, which jumps there.
+    const sites = new Set();
+    for (const b of blocks) for (const i of b.insns) {
+      if (isCall(i) && bidx.has(i.pc + 4)) sites.add(i.pc + 4);
+      if ((i.op === 'b' || i.op === 'bc') && !i.lk && i.target <= i.pc && bidx.has(i.target)) sites.add(i.target);
+    }
+    if (N === 1 && !sites.size && !blocks[0].insns.some(isCall)) { // straight-line function: no dispatcher
       push([OP.loop, VOID]); // keep label depth 0 = restart (only reached by a self-branch)
       const ctx = { loopDepth: 0, bidx };
       for (const i of blocks[0].insns) { this.stats.instructions++; push(this.insn(i, ctx)); }
@@ -123,26 +135,39 @@ export class Recompiler {
       push([OP.end]);
       return o;
     }
+    const M = N + 1; // blocks + resume dispatcher
     push([...c(bidx.get(entry)), ...lset(BLK), OP.loop, VOID]);
-    for (let k = 0; k < N; k++) o.push(OP.block, VOID);
-    push([...lget(BLK), OP.br_table, ...uleb(N)]);
-    for (let k = 0; k < N; k++) push(uleb(k));
-    push(uleb(N - 1));
+    for (let k = 0; k < M; k++) o.push(OP.block, VOID);
+    push([...lget(BLK), OP.br_table, ...uleb(M)]);
+    for (let k = 0; k < M; k++) push(uleb(k));
+    push(uleb(M - 1));
     blocks.forEach((blk, k) => {
       o.push(OP.end);
-      const ctx = { loopDepth: N - 1 - k, bidx };
+      const ctx = { loopDepth: M - 1 - k, bidx, resumeBlk: N };
       for (const i of blk.insns) { this.stats.instructions++; push(this.insn(i, ctx)); }
       const last = blk.insns[blk.insns.length - 1];
       if (!this.ends(last) && !(k + 1 < N && blocks[k + 1].start === blk.end)) push(this.jump(blk.end, ctx));
+      else if (k === N - 1 && !this.ends(last)) push(this.jump(blk.end, ctx));
     });
+    // resume dispatcher: pending pc in this function -> clear it and go there; otherwise return (keep unwinding)
+    o.push(OP.end);
+    push([...c(0), ...mem(OP.i32_load, STATE + S_RESUME), ...lset(T0)]);
+    for (const site of sites) push([...lget(T0), ...c(site), OP.i32_eq, OP.if, VOID, ...c(0), ...c(0), ...mem(OP.i32_store, STATE + S_RESUME),
+      ...c(bidx.get(site)), ...lset(BLK), OP.br, 1, OP.end]);
+    push([OP.return]);
     o.push(OP.end);
     return o;
   }
   ends(last) { return (last.op === 'b' && !last.lk) || ((last.op === 'bclr' || last.op === 'bcctr') && !last.lk && (last.d & 0x14) === 0x14); }
 
+  // after a call: if a resume is pending, go to this function's resume dispatcher
+  chk(ctx, extra = 0) {
+    if (ctx.resumeBlk === undefined) return [];
+    return [...c(0), ...mem(OP.i32_load, STATE + S_RESUME), OP.if, VOID, ...c(ctx.resumeBlk), ...lset(BLK), OP.br, ...uleb(ctx.loopDepth + extra + 1), OP.end];
+  }
   jump(tgt, ctx) {
     if (ctx.bidx.has(tgt)) {
-      if (ctx.bidx.size === 1) return [OP.br, ...uleb(ctx.loopDepth)];
+      if (ctx.resumeBlk === undefined && ctx.bidx.size === 1) return [OP.br, ...uleb(ctx.loopDepth)];
       return [...c(ctx.bidx.get(tgt)), ...lset(BLK), OP.br, ...uleb(ctx.loopDepth)];
     }
     return [...this.callTo(tgt), OP.return];
@@ -155,7 +180,7 @@ export class Recompiler {
   }
 
   // Backward branch: count down the run budget so the host can stop/interrupt the game.
-  backedge(i) { return i.target <= i.pc ? [...c(i.target), OP.call, ...uleb(this.h.bump)] : []; }
+  backedge(i, ctx, extra = 0) { return i.target <= i.pc ? [...c(i.target), OP.call, ...uleb(this.h.bump), ...this.chk(ctx, extra)] : []; }
   setCr(f, nibbleCode) { return [...nibbleCode, ...c(28 - 4 * f), OP.call, ...uleb(this.h.setcr)]; }
   cmpNib(x, y, uns) { return [...x, ...y, OP.call, ...uleb(uns ? this.h.cmpu : this.h.cmps)]; }
   record(reg) { return [...get(reg), OP.call, ...uleb(this.h.rec)]; }
@@ -301,24 +326,25 @@ export class Recompiler {
       case 'mfmsr': return un(D, [...c(0), ...mem(OP.i32_load, STATE + S.MSR)], 0);
       case 'mtmsr': return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S.MSR)];
       case 'mftb': return un(D, [...c(i.spr), ...call(this.imp.mftb)], 0);
-      case 'sc': return [...c(0), ...c(i.pc + 4), ...mem(OP.i32_store, STATE + S.PC), ...call(this.imp.sc)];
+      case 'sc': return [...c(0), ...c(i.pc + 4), ...mem(OP.i32_store, STATE + S.PC), ...call(this.imp.sc), ...this.chk(ctx)];
       case 'b': {
         const next = i.pc + 4;
         if (i.lk) {
           if (i.target === next) return un(LR, c(next), 0);
-          return [...un(LR, c(next), 0), ...this.callTo(i.target)];
+          return [...un(LR, c(next), 0), ...this.callTo(i.target), ...this.chk(ctx)];
         }
-        return [...this.backedge(i), ...this.jump(i.target, ctx)];
+        return [...this.backedge(i, ctx), ...this.jump(i.target, ctx)];
       }
       case 'bc': {
         const next = i.pc + 4;
-        const body = i.lk ? [...un(LR, c(next), 0), ...this.callTo(i.target)] : [...this.backedge(i), ...this.jump(i.target, { ...ctx, loopDepth: ctx.loopDepth + 1 })];
+        const body = i.lk ? [...un(LR, c(next), 0), ...this.callTo(i.target), ...this.chk(ctx, 1)] : [...this.backedge(i, ctx, 1), ...this.jump(i.target, { ...ctx, loopDepth: ctx.loopDepth + 1 })];
         return [...this.cond(i), OP.if, VOID, ...body, OP.end];
       }
       case 'bclr': case 'bcctr': {
         const next = i.pc + 4, tgtReg = i.op === 'bclr' ? LR : CTR;
         let body;
-        if (i.lk) body = [...R(tgtReg), ...c(~3), OP.i32_and, ...lset(T1), ...un(LR, c(next), 0), ...lget(T1), ...call(this.imp.icall)];
+        const cond = (i.d & 0x14) !== 0x14;
+        if (i.lk) body = [...R(tgtReg), ...c(~3), OP.i32_and, ...lset(T1), ...un(LR, c(next), 0), ...lget(T1), ...call(this.imp.icall), ...this.chk(ctx, cond ? 1 : 0)];
         else if (i.op === 'bclr') body = [OP.return];
         else body = [...R(CTR), ...c(~3), OP.i32_and, ...call(this.imp.icall), OP.return];
         if ((i.d & 0x14) === 0x14) return body;

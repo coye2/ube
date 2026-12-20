@@ -1,16 +1,46 @@
-// Module worker: disc -> DOL -> wasm, entirely on the device.
+// Compile worker: disc -> DOL -> wasm, then boot the game for a few seconds and report.
+// With cross-origin isolation (shared memory) the game's OS threads each get a thread worker.
+// Messages in: { file } (a picked game; it is also saved on the device for automatic runs) or { stored: true }.
 import { extractDol, openDiscSync } from './src/disc.js';
 import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe } from './src/boot.js';
+import { runThreaded } from './src/threads.js';
 
-self.onmessage = async ({ data: { file } }) => {
+const post = (m) => self.postMessage(m);
+
+async function storedGame() {
+  const dir = await navigator.storage.getDirectory();
+  try { return await (await dir.getFileHandle('game.bin')).getFile(); } catch { return null; }
+}
+// Copy the picked game into the origin's private storage (once), so later runs need no picking.
+async function saveGame(file) {
+  const dir = await navigator.storage.getDirectory();
+  const old = await storedGame();
+  if (old && old.size === file.size) return;
+  await navigator.storage.persist?.();
+  const h = await (await dir.getFileHandle('game.bin', { create: true })).createSyncAccessHandle();
+  h.truncate(0);
+  const step = 8 << 20;
+  for (let off = 0; off < file.size; off += step) {
+    h.write(new Uint8Array(await file.slice(off, off + step).arrayBuffer()), { at: off });
+    if ((off / step) % 8 === 0) post({ saving: Math.round((100 * off) / file.size) });
+  }
+  h.flush(); h.close();
+  post({ saving: 100 });
+}
+
+self.onmessage = async ({ data }) => {
   try {
-    const post = (m) => self.postMessage(m);
+    if (data.forget) { const dir = await navigator.storage.getDirectory(); await dir.removeEntry('game.bin').catch(() => {}); post({ forgotten: true }); return; }
+    if (data.check) { const f = await storedGame(); post({ stored: f ? f.size : 0 }); return; }
+    const file = data.file ?? await storedGame();
+    if (!file) { post({ error: 'No game saved on this device yet. Pick one first.' }); return; }
     post({ status: 'Reading disc header…' });
     const readSlice = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
     const { id, name, format, dol, disc, header } = await extractDol(readSlice, file.size);
     post({ status: `Found ${name ?? 'DOL'} ${id ? '(' + id + ')' : ''} · ${format} · ${(dol.length / 1024).toFixed(0)} KB of code. Recompiling…`, id, name });
-    const rt = new Runtime({ onUnimpl: () => {} });
+    const threads = !!self.crossOriginIsolated;
+    const rt = new Runtime({ onUnimpl: () => {}, shared: threads });
     const info = rt.loadDolBytes(dol);
     let last = 0;
     const s = await rt.compileAllAsync([], { onProgress: (p) => {
@@ -19,11 +49,17 @@ self.onmessage = async ({ data: { file } }) => {
     } });
     let probe = null;
     if (disc) {
-      post({ status: `Booting ${name} for 5 seconds…` });
-      const frs = new FileReaderSync();
-      rt.hw.disc = openDiscSync((a, b) => new Uint8Array(frs.readAsArrayBuffer(file.slice(a, b))));
+      post({ status: `Booting ${name} for 5 seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
       await setupLowMemory(rt, disc, header);
-      probe = runProbe(rt, info.entry, { seconds: 5 });
+      if (threads) {
+        probe = await runThreaded(rt, info.entry, { seconds: 5, file,
+          spawn: () => new Worker(new URL('./thread-worker.js', import.meta.url), { type: 'module' }) });
+      } else {
+        const frs = new FileReaderSync();
+        rt.hw.disc = openDiscSync((a, b) => new Uint8Array(frs.readAsArrayBuffer(file.slice(a, b))));
+        probe = runProbe(rt, info.entry, { seconds: 5 });
+      }
+      probe.threaded = threads;
     }
     const unimpl = [...s.unimplemented].sort((a, b) => b[1] - a[1]);
     post({ done: true, id, name, entry: info.entry, probe, stats: {
@@ -31,5 +67,6 @@ self.onmessage = async ({ data: { file } }) => {
       translateMs: s.translateMs, wasmCompileMs: s.wasmCompileMs, modules: s.modules,
       emptyEntries: (s.emptyEntries ?? []).slice(0, 8).map((a) => a.toString(16)), entryInText: rt.inText(info.entry), unimplementedTotal: unimpl.reduce((n, [, c]) => n + c, 0), unimplemented: unimpl.slice(0, 12),
     } });
-  } catch (e) { self.postMessage({ error: String(e.message ?? e) }); }
+    if (data.file && disc) await saveGame(data.file).catch((e) => post({ saveError: String(e.message ?? e) }));
+  } catch (e) { post({ error: String(e.message ?? e) }); }
 };
