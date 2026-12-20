@@ -1,6 +1,8 @@
 // Runtime: owns guest memory, compiles a DOL to wasm, resolves indirect calls.
 // Works in Node and in a browser Worker (sync compile of fragments needs a Worker in browsers).
-import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys } from './ppc.js';
+import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK } from './ppc.js';
+import { Hardware } from './hw.js';
+import { isRam } from './recomp.js';
 import { Recompiler } from './recomp.js';
 
 export class Runtime {
@@ -15,7 +17,13 @@ export class Runtime {
     this.mftb = opts.mftb ?? (() => 0);
     this.sc = opts.sc ?? (() => {});
     this.stats = null;
+    this.hw = opts.hw ?? new Hardware();
+    this.tickEvery = opts.tickEvery ?? 0x40000000;
+    this.onTick = opts.onTick ?? null;
+    this.ticks = 0; this.hot = new Map();
+    this.dv.setInt32(STATE + S_TICK, this.tickEvery, true);
   }
+  physOf(a) { return phys(a); }
   read32(a) { return this.dv.getUint32(phys(a)); }
   inText(a) { return this.textRanges.some(([lo, hi]) => a >= lo && a < hi); }
 
@@ -38,7 +46,17 @@ export class Runtime {
       unimpl: (pc, w) => this.onUnimpl(pc >>> 0, w >>> 0),
       mftb: (which) => this.mftb(which),
       sc: () => this.sc(this),
+      mmio_r: (a, size) => this.hw.read(a >>> 0, size) | 0,
+      mmio_w: (a, size, v) => this.hw.write(a >>> 0, size, v >>> 0),
+      tick: (pc) => this.tick(pc >>> 0),
+      rfi: () => { this.spr('MSR', this.dv.getUint32(STATE + S.SPR + 27 * 4, true)); },
     } };
+  }
+  // Called when the run budget runs out (on a backward branch at guest address pc).
+  tick(pc) {
+    this.ticks++; this.hot.set(pc, (this.hot.get(pc) ?? 0) + 1);
+    this.dv.setInt32(STATE + S_TICK, this.tickEvery, true);
+    this.onTick?.(pc);
   }
 
   // Recompile every reachable function, in chunks of about `chunkInsns` instructions.
@@ -88,8 +106,9 @@ export class Runtime {
   icall(addr) {
     let f = this.fns.get(addr);
     if (!f) {
-      if (!this.inText(addr)) return this.onUnimpl(addr, 0);
-      const rc = new Recompiler((a) => this.read32(a), (a) => this.inText(a));
+      if (!this.inText(addr) && !isRam(addr)) return this.onUnimpl(addr, 0);
+      // code outside the DOL (copied into RAM at run time, e.g. exception vectors) is compiled from RAM
+      const rc = new Recompiler((a) => this.read32(a), (a) => this.inText(a) || isRam(a));
       for (const e of this.recomp.entries) rc.entries.add(e);
       rc.entries.add(addr);
       const slot = this.table.grow(1);
@@ -97,7 +116,7 @@ export class Runtime {
       const bytes = rc.compileModule([addr], { slotOf: this.slotOf, size: this.table.length });
       const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), this.imports());
       f = inst.exports['f_' + addr.toString(16).padStart(8, '0')];
-      this.fns.set(addr, f);
+      this.fns.set(addr, f); this.fragments = (this.fragments ?? 0) + 1;
       this.log(`fragment compiled @${addr.toString(16)}`);
     }
     f();

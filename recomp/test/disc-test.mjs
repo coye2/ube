@@ -51,3 +51,20 @@ if (!ok) process.exit(1);
   console.log('errors:', msgs.join(' | '));
   if (!same || c.format !== 'CISO' || msgs.includes('no error')) process.exit(1);
 }
+
+// --- boot probe: low memory + a game that polls the VI line register forever ---
+{
+  const { setupLowMemory, runProbe } = await import('../src/boot.js');
+  const B = new Asm(0x80003100);
+  B.label('main').li32(9, 0xcc00202c).label('spin').lwz(4, 0, 9).lwz(5, 0x28, 0).cmpwi(0, 3, 0).beq(0, 'spin').blr();
+  const code2 = B.words(), dol2 = new Uint8Array(0x100 + code2.length * 4), d2 = new DataView(dol2.buffer);
+  d2.setUint32(0, 0x100); d2.setUint32(0x48, B.base); d2.setUint32(0x90, code2.length * 4); d2.setUint32(0xe0, B.addr('main'));
+  code2.forEach((w, k) => d2.setUint32(0x100 + 4 * k, w));
+  const rt2 = new Runtime(); const info2 = rt2.loadDolBytes(dol2); rt2.compileAll();
+  await setupLowMemory(rt2, { read: async (a, b) => disc.slice(a, b) }, disc.subarray(0, 0x440));
+  rt2.reg(3, 0);
+  const rep = runProbe(rt2, info2.entry, { seconds: 0.5, tickEvery: 1000 });
+  const ok2 = rep.reason === 'time limit' && rep.hot[0][0] === (B.addr('spin') >>> 0).toString(16) && rt2.reg(5) === 0x01800000 && rep.hwTop[0][1] === 'VI (video)';
+  console.log(`probe: ${rep.reason}, hot loop ${rep.hot[0][0]}, mem size ${rt2.reg(5).toString(16)}, top reg ${rep.hwTop[0].join(' ')} ${ok2 ? 'OK' : 'WRONG'}`);
+  if (!ok2) process.exit(1);
+}

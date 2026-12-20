@@ -65,5 +65,5 @@ export async function extractDol(readSlice, fileSize) {
   for (let k = 0; k < 18; k++) size = Math.max(size, ddv.getUint32(k * 4) + ddv.getUint32(0x90 + k * 4));
   const dol = await disc.read(dolOff, dolOff + size);
   if (!checkDol(dol)) throw new Error(`Found ${name} (${id}) but its main.dol looks damaged.`);
-  return { id, name, format: disc.format, dol };
+  return { id, name, format: disc.format, dol, disc, header: hdr };
 }

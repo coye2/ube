@@ -4,6 +4,7 @@ let log = console.log;
 import { Asm } from './asm.js';
 import { Runtime } from '../src/runtime.js';
 import { Interp, STATE, S, RAM_MASK, phys } from '../src/ppc.js';
+import { Hardware } from '../src/hw.js';
 
 const SENTINEL = 0x80fffff0, STACK = 0x80400000, DATA = 0x80200000;
 let pass = 0, fail = 0;
@@ -16,7 +17,8 @@ function makePair(words, base, entries, chunkInsns) {
   const imem = new Uint8Array(rt.memory.buffer.byteLength);
   const idv = new DataView(imem.buffer);
   words.forEach((w, k) => idv.setUint32(phys(base + 4 * k), w));
-  return { rt, interp: new Interp(imem), stats };
+  const ihw = new Hardware();
+  return { rt, interp: new Interp(imem, { mmioRead: (a, s) => ihw.read(a, s), mmioWrite: (a, s, v) => ihw.write(a, s, v) }), stats, ihw };
 }
 
 function runBoth(pair, entry, regs, data = null) {
@@ -86,12 +88,15 @@ function handPrograms() {
   // strlen + halfword sign handling
   A.label('strlen').addi(4, 3, -1).label('sl2').D(35, 5, 4, 1).cmpwi(0, 5, 0).bne(0, 'sl2').subf(3, 3, 4).lha(6, 0, 7).lhz(8, 0, 7).blr();
 
+  // hardware register + locked cache: write a DI register, read it back (also as halfword/byte), use 0xE0000000
+  A.label('hw').li32(9, 0xcc006008).stw(3, 0, 9).lwz(4, 0, 9).lhz(5, 2, 9).lbz(6, 3, 9).li32(10, 0xe0000100)
+    .stw(4, 0, 10).lwz(7, 0, 10).li32(11, 0xcc008000).stw(3, 0, 11).w((52 << 26) | (1 << 21) | (11 << 16)).blr();
   // cross-module direct call: r3 = sum(r3) + sum(r3)
   A.label('twice').mflr(0).stw(0, 4, 1).stwu(1, -16, 1).stw(31, 12, 1).mr(31, 3).bl('sum').mr(4, 3).stw(4, 8, 1)
     .mr(3, 31).bl('sum').lwz(4, 8, 1).add(3, 3, 4).lwz(31, 12, 1).addi(1, 1, 16).lwz(0, 4, 1).mtlr(0).blr();
   const words = A.words();
   const L = (n) => A.addr(n);
-  const pair = makePair(words, A.base, ['fact', 'sum', 'sort', 'add64', 'sw2', 'fp', 'strlen', 'twice'].map(L), 1);
+  const pair = makePair(words, A.base, ['fact', 'sum', 'sort', 'add64', 'sw2', 'fp', 'strlen', 'twice', 'hw'].map(L), 1);
   log('hand programs: ' + pair.stats.modules + ' modules');
   log('hand programs compiled:', JSON.stringify({ ...pair.stats, unimplemented: Object.fromEntries(pair.stats.unimplemented) }));
 
@@ -107,6 +112,8 @@ function handPrograms() {
   check('funcptr', runBoth(pair, L('fp'), reg({ 3: 6 })));
   check('cross-module call', runBoth(pair, L('twice'), reg({ 3: 10 })));
   pair.rt.reg(3) === 110 || check('twice value', ['wrong value ' + pair.rt.reg(3)]);
+  check('hardware regs + locked cache', runBoth(pair, L('hw'), reg({ 3: 0x12345678 })));
+  (pair.rt.reg(5) === 0x5678 && pair.rt.reg(6) === 0x78 && pair.rt.reg(7) === 0x12345678 && pair.rt.hw.fifoBytes === 8) || check('hw values', ['wrong: ' + [5, 6, 7].map((k) => pair.rt.reg(k).toString(16)) + ' fifo ' + pair.rt.hw.fifoBytes]);
   const s = new Uint8Array(32); s.set(new TextEncoder().encode('GameCube!'), 0); s[20] = 0xff; s[21] = 0x80;
   check('strlen', runBoth(pair, L('strlen'), reg({ 3: DATA, 7: DATA + 20 }), s));
 }

@@ -5,14 +5,17 @@ import { decodeFp, FP_X31, fpuStep, Fprs } from './fpu.js';
 export const RAM_MASK = 0x01ffffff;        // 32 MiB window; 0x80000000/0xC0000000 mirrors fold onto it
 export const STATE = 0;                    // CPU state block at the bottom of linear memory (short wasm offsets)
 export const RAM_BASE = 0x10000;           // guest RAM starts here
-export const phys = (a) => (a & RAM_MASK) + RAM_BASE;
+export const LOCKED = 0x01800000;          // 16 KiB locked cache (0xE0000000) lives past the 24 MiB of RAM
+export const phys = (a) => ((a >>> 24) === 0xe0 ? LOCKED + (a & 0x3fff) : a & RAM_MASK) + RAM_BASE;
+export const isMMIO = (a) => (a >>> 26) === 0x33;   // 0xCC000000-0xCFFFFFFF hardware registers
+export const S_SR = 0x1a00, S_TICK = 0x1800;        // segment registers, run-budget counter
 export const S = { LR: 128, CTR: 132, CR: 136, XER: 140, PC: 144, MSR: 148, FPSCR: 152, FPR: 0x200, SPR: 0x400 };
 export const MEM_PAGES = (RAM_BASE + RAM_MASK + 1) / 65536;
 
 const ARITH = new Set([8, 10, 11, 40, 75, 104, 136, 138, 200, 202, 232, 234, 235, 266, 459, 491]);
 
 const X31 = {
-  0: 'cmp', 32: 'cmpl', 8: 'subfc', 10: 'addc', 11: 'mulhwu', 19: 'mfcr', 23: 'lwzx', 24: 'slw', 26: 'cntlzw',
+  0: 'cmp', 32: 'cmpl', 4: 'tw', 20: 'lwarx', 150: 'stwcx.', 210: 'mtsr', 242: 'mtsrin', 306: 'tlbie', 566: 'tlbsync', 595: 'mfsr', 659: 'mfsrin', 8: 'subfc', 10: 'addc', 11: 'mulhwu', 19: 'mfcr', 23: 'lwzx', 24: 'slw', 26: 'cntlzw',
   28: 'and', 40: 'subf', 54: 'dcbst', 55: 'lwzux', 60: 'andc', 75: 'mulhw', 83: 'mfmsr', 86: 'dcbf', 87: 'lbzx',
   104: 'neg', 119: 'lbzux', 124: 'nor', 136: 'subfe', 138: 'adde', 144: 'mtcrf', 146: 'mtmsr', 151: 'stwx',
   183: 'stwux', 200: 'subfze', 202: 'addze', 215: 'stbx', 232: 'subfme', 234: 'addme', 235: 'mullw', 246: 'dcbtst',
@@ -21,14 +24,14 @@ const X31 = {
   467: 'mtspr', 470: 'dcbi', 476: 'nand', 491: 'divw', 536: 'srw', 598: 'sync', 792: 'sraw', 824: 'srawi',
   854: 'eieio', 922: 'extsh', 954: 'extsb', 982: 'icbi', 1014: 'dcbz',
 };
-const X19 = { 0: 'mcrf', 16: 'bclr', 33: 'crnor', 129: 'crandc', 150: 'isync', 193: 'crxor', 225: 'crnand',
+const X19 = { 0: 'mcrf', 16: 'bclr', 50: 'rfi', 33: 'crnor', 129: 'crandc', 150: 'isync', 193: 'crxor', 225: 'crnand',
   257: 'crand', 289: 'creqv', 417: 'crorc', 449: 'cror', 528: 'bcctr' };
-const PRIMARY = { 7: 'mulli', 8: 'subfic', 10: 'cmpli', 11: 'cmpi', 12: 'addic', 13: 'addic.', 14: 'addi', 15: 'addis',
+const PRIMARY = { 3: 'twi', 7: 'mulli', 8: 'subfic', 10: 'cmpli', 11: 'cmpi', 12: 'addic', 13: 'addic.', 14: 'addi', 15: 'addis',
   16: 'bc', 17: 'sc', 18: 'b', 20: 'rlwimi', 21: 'rlwinm', 23: 'rlwnm', 24: 'ori', 25: 'oris', 26: 'xori', 27: 'xoris',
   28: 'andi.', 29: 'andis.', 32: 'lwz', 33: 'lwzu', 34: 'lbz', 35: 'lbzu', 36: 'stw', 37: 'stwu', 38: 'stb',
   39: 'stbu', 40: 'lhz', 41: 'lhzu', 42: 'lha', 43: 'lhau', 44: 'sth', 45: 'sthu', 46: 'lmw', 47: 'stmw' };
 
-export const NOPS = new Set(['dcbst', 'dcbf', 'dcbtst', 'dcbt', 'dcbi', 'icbi', 'sync', 'eieio', 'isync']);
+export const NOPS = new Set(['dcbst', 'dcbf', 'dcbtst', 'dcbt', 'dcbi', 'icbi', 'sync', 'eieio', 'isync', 'tw', 'twi', 'tlbie', 'tlbsync']);
 
 export function decode(w, pc = 0) {
   w >>>= 0;
@@ -68,12 +71,12 @@ export class Interp {
     this.r = new Int32Array(32); this.f = new Fprs(); this.fpscr = 0; this.lr = 0; this.ctr = 0; this.cr = 0; this.xer = 0; this.pc = 0;
     this.host = host;
   }
-  ld32(a) { return this.dv.getUint32(phys(a)); }
-  ld16(a) { return this.dv.getUint16(phys(a)); }
-  ld8(a) { return this.dv.getUint8(phys(a)); }
-  st32(a, v) { this.dv.setUint32(phys(a), v >>> 0); }
-  st16(a, v) { this.dv.setUint16(phys(a), v & 0xffff); }
-  st8(a, v) { this.dv.setUint8(phys(a), v & 0xff); }
+  ld32(a) { return isMMIO(a) ? this.host.mmioRead(a >>> 0, 4) >>> 0 : this.dv.getUint32(phys(a)); }
+  ld16(a) { return isMMIO(a) ? this.host.mmioRead(a >>> 0, 2) & 0xffff : this.dv.getUint16(phys(a)); }
+  ld8(a) { return isMMIO(a) ? this.host.mmioRead(a >>> 0, 1) & 0xff : this.dv.getUint8(phys(a)); }
+  st32(a, v) { if (isMMIO(a)) this.host.mmioWrite(a >>> 0, 4, v >>> 0); else this.dv.setUint32(phys(a), v >>> 0); }
+  st16(a, v) { if (isMMIO(a)) this.host.mmioWrite(a >>> 0, 2, v & 0xffff); else this.dv.setUint16(phys(a), v & 0xffff); }
+  st8(a, v) { if (isMMIO(a)) this.host.mmioWrite(a >>> 0, 1, v & 0xff); else this.dv.setUint8(phys(a), v & 0xff); }
   get ca() { return (this.xer >>> 29) & 1; }
   set ca(c) { this.xer = ((this.xer & ~0x20000000) | ((c & 1) << 29)) >>> 0; }
   setcr(f, nib) { const s = 28 - 4 * f; this.cr = ((this.cr & ~(0xf << s)) | (nib << s)) >>> 0; }
@@ -196,6 +199,14 @@ export class Interp {
         const x = this.crbit(i.a), y = this.crbit(i.b);
         const v = { crand: x & y, crandc: x & ~y, creqv: ~(x ^ y), crnand: ~(x & y), crnor: ~(x | y), cror: x | y, crorc: x | ~y, crxor: x ^ y }[i.op];
         this.setcrbit(i.d, v & 1); break; }
+      case 'lwarx': res = this.ld32(eax); break;
+      case 'stwcx.': this.st32(eax, r[i.d]); this.setcr(0, 2 | (this.xer >>> 31)); break;
+      case 'mtsr': this.dv.setUint32(STATE + S_SR + (i.a & 15) * 4, r[i.d] >>> 0, true); break;
+      case 'mtsrin': this.dv.setUint32(STATE + S_SR + (r[i.b] >>> 28) * 4, r[i.d] >>> 0, true); break;
+      case 'mfsr': res = this.dv.getUint32(STATE + S_SR + (i.a & 15) * 4, true); break;
+      case 'mfsrin': res = this.dv.getUint32(STATE + S_SR + (r[i.b] >>> 28) * 4, true); break;
+      case 'rfi': this.dv.setUint32(STATE + S.MSR, this.dv.getUint32(STATE + S.SPR + 27 * 4, true), true);
+        next = this.dv.getUint32(STATE + S.SPR + 26 * 4, true) & ~3; break;
       case 'mfmsr': res = this.dv.getUint32(STATE + S.MSR, true); break;
       case 'mtmsr': this.dv.setUint32(STATE + S.MSR, r[i.d] >>> 0, true); break;
       case 'mftb': res = this.host.mftb ? this.host.mftb(i.spr) : 0; break;

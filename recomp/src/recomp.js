@@ -3,7 +3,7 @@
 // nothing to save/restore around calls and any number of modules interoperate. Memory and
 // compare operations go through small per-module helper functions to keep code compact.
 import { ModuleBuilder, OP, T, VOID, sleb, uleb } from './wasm.js';
-import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES } from './ppc.js';
+import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES, LOCKED, S_SR, S_TICK } from './ppc.js';
 import { emitFpu, isFpr, fpSlot, buildFpuHelpers } from './recomp-fpu.js';
 
 // Virtual register ids: 0-31 GPR, 32 LR, 33 CTR, 34 CR, 35 XER; FPRs via recomp-fpu (41..104).
@@ -85,9 +85,13 @@ export class Recompiler {
       unimpl: mb.importFunc('env', 'unimpl', [T.i32, T.i32], []),
       mftb: mb.importFunc('env', 'mftb', [T.i32], [T.i32]),
       sc: mb.importFunc('env', 'sc', [], []),
+      mmio_r: mb.importFunc('env', 'mmio_r', [T.i32, T.i32], [T.i32]),
+      mmio_w: mb.importFunc('env', 'mmio_w', [T.i32, T.i32, T.i32], []),
+      tick: mb.importFunc('env', 'tick', [T.i32], []),
+      rfi: mb.importFunc('env', 'rfi', [], []),
     };
-    this.h = buildHelpers(mb);
-    Object.assign(this.h, buildFpuHelpers(mb));
+    this.h = buildHelpers(mb, this.imp);
+    Object.assign(this.h, buildFpuHelpers(mb, this.h));
     this.voidType = mb.type([], []);
     this.table = table;
     this.index = new Map();
@@ -146,10 +150,12 @@ export class Recompiler {
   callTo(tgt) {
     if (this.index.has(tgt)) return [OP.call, ...uleb(this.index.get(tgt))];
     if (this.table && this.table.slotOf.has(tgt)) return [...c(this.table.slotOf.get(tgt)), OP.call_indirect, ...uleb(this.voidType), 0];
-    if (!this.inText(tgt)) return [...c(tgt), ...c(0), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
+    if (!this.inText(tgt) && !isRam(tgt)) return [...c(tgt), ...c(0), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
     return [...c(tgt), OP.call, ...uleb(this.imp.icall)];
   }
 
+  // Backward branch: count down the run budget so the host can stop/interrupt the game.
+  backedge(i) { return i.target <= i.pc ? [...c(i.target), OP.call, ...uleb(this.h.bump)] : []; }
   setCr(f, nibbleCode) { return [...nibbleCode, ...c(28 - 4 * f), OP.call, ...uleb(this.h.setcr)]; }
   cmpNib(x, y, uns) { return [...x, ...y, OP.call, ...uleb(uns ? this.h.cmpu : this.h.cmps)]; }
   record(reg) { return [...get(reg), OP.call, ...uleb(this.h.rec)]; }
@@ -285,6 +291,13 @@ export class Recompiler {
         const s = 31 - D;
         return un(CR, [...R(CR), ...c(~(1 << s)), OP.i32_and, ...v, ...c(s), OP.i32_shl, OP.i32_or], 0);
       }
+      case 'lwarx': return ld(eax, 32, D);
+      case 'stwcx.': return [...st(eax, 32), ...this.setCr(0, [...R(XER), ...c(31), OP.i32_shr_u, ...c(2), OP.i32_or])];
+      case 'mtsr': return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S_SR + (A & 15) * 4)];
+      case 'mtsrin': return [...R(B), ...c(28), OP.i32_shr_u, ...c(2), OP.i32_shl, ...R(D), ...mem(OP.i32_store, STATE + S_SR)];
+      case 'mfsr': return un(D, [...c(0), ...mem(OP.i32_load, STATE + S_SR + (A & 15) * 4)], 0);
+      case 'mfsrin': return un(D, [...R(B), ...c(28), OP.i32_shr_u, ...c(2), OP.i32_shl, ...mem(OP.i32_load, STATE + S_SR)], 0);
+      case 'rfi': return [...call(this.imp.rfi), OP.return]; // interrupts are delivered as nested calls
       case 'mfmsr': return un(D, [...c(0), ...mem(OP.i32_load, STATE + S.MSR)], 0);
       case 'mtmsr': return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S.MSR)];
       case 'mftb': return un(D, [...c(i.spr), ...call(this.imp.mftb)], 0);
@@ -295,11 +308,11 @@ export class Recompiler {
           if (i.target === next) return un(LR, c(next), 0);
           return [...un(LR, c(next), 0), ...this.callTo(i.target)];
         }
-        return this.jump(i.target, ctx);
+        return [...this.backedge(i), ...this.jump(i.target, ctx)];
       }
       case 'bc': {
         const next = i.pc + 4;
-        const body = i.lk ? [...un(LR, c(next), 0), ...this.callTo(i.target)] : this.jump(i.target, { ...ctx, loopDepth: ctx.loopDepth + 1 });
+        const body = i.lk ? [...un(LR, c(next), 0), ...this.callTo(i.target)] : [...this.backedge(i), ...this.jump(i.target, { ...ctx, loopDepth: ctx.loopDepth + 1 })];
         return [...this.cond(i), OP.if, VOID, ...body, OP.end];
       }
       case 'bclr': case 'bcctr': {
@@ -315,7 +328,7 @@ export class Recompiler {
         if (NOPS.has(i.op)) return [];
         const fp = i.op ? emitFpu(this, i) : null;
         if (fp) return fp;
-        const key = i.op ?? `op${i.w >>> 26}`;
+        const op6 = i.w >>> 26, key = i.op ?? (op6 === 31 || op6 === 19 || op6 === 63 || op6 === 4 ? `op${op6}:${(i.w >>> 1) & 0x3ff}` : `op${op6}`);
         this.stats.unimplemented.set(key, (this.stats.unimplemented.get(key) ?? 0) + 1);
         return [...c(i.pc), ...c(i.w), ...call(this.imp.unimpl), OP.unreachable];
       }
@@ -325,22 +338,31 @@ export class Recompiler {
 
 // ---- per-module helper functions (integer side) ----
 const L = (n) => [OP.local_get, n], LS = (n) => [OP.local_set, n], LT = (n) => [OP.local_tee, n];
-export const physL = (n) => [...L(n), ...c(RAM_MASK), OP.i32_and];
+// physical offset of a guest address (locked cache 0xE0xxxxxx -> LOCKED region); RAM_BASE goes in the memarg
+export const physL = (n) => [...L(n), ...c(0x3fff), OP.i32_and, ...c(LOCKED), OP.i32_or, ...L(n), ...c(RAM_MASK), OP.i32_and, ...L(n), ...c(24), OP.i32_shr_u, ...c(0xe0), OP.i32_eq, OP.select];
+export const isRam = (a) => (a >>> 0) >= 0x80000000 && (a >>> 0) < 0x81800000;
+const mmioCheck = (n) => [...L(n), ...c(26), OP.i32_shr_u, ...c(0x33), OP.i32_eq];
 export const bsw32 = (t) => [...LT(t), ...c(0xff00ff00), OP.i32_and, ...c(8), OP.i32_rotl, ...L(t), ...c(0x00ff00ff), OP.i32_and, ...c(8), OP.i32_rotr, OP.i32_or];
 export const bsw16 = (t) => [...LT(t), ...c(0xff), OP.i32_and, ...c(8), OP.i32_shl, ...L(t), ...c(8), OP.i32_shr_u, ...c(0xff), OP.i32_and, OP.i32_or];
 const XERM = [...c(0), ...mem(OP.i32_load, STATE + S.XER)];
 const CRM = [...c(0), ...mem(OP.i32_load, STATE + S.CR)];
 
-function buildHelpers(mb) {
+function buildHelpers(mb, imp) {
   const I = T.i32, h = {};
   const def = (name, params, results, locals, body) => { h[name] = mb.declare(params, results); mb.define(h[name], locals, body); };
-  def('ld32', [I], [I], [I], [...physL(0), ...mem(OP.i32_load, RAM_BASE), ...bsw32(1)]);
-  def('ld16', [I], [I], [I], [...physL(0), ...mem(OP.i32_load16_u, RAM_BASE), ...bsw16(1)]);
-  def('ld16s', [I], [I], [I], [...physL(0), ...mem(OP.i32_load16_u, RAM_BASE), ...bsw16(1), OP.i32_extend16_s]);
-  def('ld8', [I], [I], [], [...physL(0), ...mem(OP.i32_load8_u, RAM_BASE)]);
-  def('st32', [I, I], [], [], [...physL(0), ...L(1), ...bsw32(1), ...mem(OP.i32_store, RAM_BASE)]);
-  def('st16', [I, I], [], [], [...physL(0), ...L(1), ...bsw16(1), ...mem(OP.i32_store16, RAM_BASE)]);
-  def('st8', [I, I], [], [], [...physL(0), ...L(1), ...mem(OP.i32_store8, RAM_BASE)]);
+  // loads/stores: hardware registers go to the host, everything else to RAM (big-endian)
+  const ldR = (size, ram) => [...mmioCheck(0), OP.if, T.i32, ...L(0), ...c(size), OP.call, ...uleb(imp.mmio_r), OP.else, ...ram, OP.end];
+  const stR = (size, ram) => [...mmioCheck(0), OP.if, VOID, ...L(0), ...c(size), ...L(1), OP.call, ...uleb(imp.mmio_w), OP.else, ...ram, OP.end];
+  def('ld32', [I], [I], [I], ldR(4, [...physL(0), ...mem(OP.i32_load, RAM_BASE), ...bsw32(1)]));
+  def('ld16', [I], [I], [I], ldR(2, [...physL(0), ...mem(OP.i32_load16_u, RAM_BASE), ...bsw16(1)]));
+  def('ld16s', [I], [I], [], [...L(0), OP.call, ...uleb(h.ld16), OP.i32_extend16_s]);
+  def('ld8', [I], [I], [], ldR(1, [...physL(0), ...mem(OP.i32_load8_u, RAM_BASE)]));
+  def('st32', [I, I], [], [], stR(4, [...physL(0), ...L(1), ...bsw32(1), ...mem(OP.i32_store, RAM_BASE)]));
+  def('st16', [I, I], [], [], stR(2, [...physL(0), ...L(1), ...bsw16(1), ...mem(OP.i32_store16, RAM_BASE)]));
+  def('st8', [I, I], [], [], stR(1, [...physL(0), ...L(1), ...mem(OP.i32_store8, RAM_BASE)]));
+  // bump(pc): run budget; when it hits zero the host gets control (stop, interrupts, stats)
+  def('bump', [I], [], [I], [...c(0), ...c(0), ...mem(OP.i32_load, STATE + S_TICK), ...c(1), OP.i32_sub, OP.local_tee, 0x01, ...mem(OP.i32_store, STATE + S_TICK),
+    ...L(1), ...c(0), OP.i32_le_s, OP.if, VOID, ...L(0), OP.call, ...uleb(imp.tick), OP.end]);
   const nib = (lt, gt) => [...c(8), ...c(4), ...c(2), ...L(0), ...L(1), gt, OP.select, ...L(0), ...L(1), lt, OP.select, ...XERM, ...c(31), OP.i32_shr_u, OP.i32_or];
   def('cmps', [I, I], [I], [], nib(OP.i32_lt_s, OP.i32_gt_s));
   def('cmpu', [I, I], [I], [], nib(OP.i32_lt_u, OP.i32_gt_u));

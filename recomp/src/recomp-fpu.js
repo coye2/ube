@@ -2,7 +2,7 @@
 // FPR pairs live in the state block (ps0 at FPR + r*16, ps1 at +8).
 import { OP, T, VOID, sleb, uleb } from './wasm.js';
 import { STATE, S, RAM_MASK, RAM_BASE } from './ppc.js';
-import { c, get, wr, lget, lset, mem, physL, bsw32, T0, T1, T2, FT0, FT1, I64B } from './recomp.js';
+import { c, get, wr, lget, lset, mem, T0, T1, T2, FT0, FT1, I64B } from './recomp.js';
 
 export const F0 = 41, F1 = 73; // virtual register ids: ps0 of f0..f31, ps1 of f0..f31
 export const isFpr = (l) => l >= F0 && l < F1 + 32;
@@ -30,47 +30,46 @@ const fc = (x) => { const b = new Uint8Array(new Float64Array([x]).buffer); retu
 const single = () => [W.f32_demote, W.f64_promote];
 const QNAN_HI = 0xfff8000000000000n;
 const L = (n) => [OP.local_get, n], LS = (n) => [OP.local_set, n];
-const bsw16 = (t) => [OP.local_tee, t, ...c(0xff), OP.i32_and, ...c(8), OP.i32_shl, ...L(t), ...c(8), OP.i32_shr_u, ...c(0xff), OP.i32_and, OP.i32_or];
+const _bsw16 = (t) => [OP.local_tee, t, ...c(0xff), OP.i32_and, ...c(8), OP.i32_shl, ...L(t), ...c(8), OP.i32_shr_u, ...c(0xff), OP.i32_and, OP.i32_or];
 const pow2 = (sl, dir) => [...c(1023), ...L(sl), ...c(26), OP.i32_shl, ...c(26), OP.i32_shr_s, dir < 0 ? OP.i32_sub : OP.i32_add,
   W.i64_extend_s, ...k64(52), W.i64_shl, W.f64_reinterp];
 
-export function buildFpuHelpers(mb) {
+// FPU helpers go through the integer load/store helpers (ih), so hardware registers
+// (e.g. the GX write-gather pipe at 0xCC008000, written with stfs/psq_st) are routed too.
+export function buildFpuHelpers(mb, ih) {
   const I = T.i32, F = T.f64, h = {};
   const def = (name, params, results, locals, body) => { h[name] = mb.declare(params, results); mb.define(h[name], locals, body); };
-  const rd32 = (addrLocal, tmp, off = 0) => [...physL(addrLocal), ...(off ? [...c(off), OP.i32_add] : []), ...mem(OP.i32_load, RAM_BASE), ...bsw32(tmp)];
-  def('ldf32', [I], [F], [I], [...rd32(0, 1), W.f32_reinterp, W.f64_promote]);
-  def('ldf64', [I], [F], [I], [...rd32(0, 1), W.i64_extend_u, ...k64(32), W.i64_shl,
-    ...L(0), ...c(4), OP.i32_add, ...LS(0), ...rd32(0, 1), W.i64_extend_u, W.i64_or, W.f64_reinterp]);
-  def('stf32', [I, F], [], [I], [...physL(0), ...L(1), W.f32_demote, W.i32_reinterp, ...bsw32(2), ...mem(OP.i32_store, RAM_BASE)]);
-  def('stf64', [I, F], [], [I, T.i64], [...L(1), W.i64_reinterp, ...LS(3),
-    ...physL(0), ...L(3), ...k64(32), W.i64_shr_u, W.i32_wrap, ...bsw32(2), ...mem(OP.i32_store, RAM_BASE),
-    ...L(0), ...c(4), OP.i32_add, ...LS(0), ...physL(0), ...L(3), W.i32_wrap, ...bsw32(2), ...mem(OP.i32_store, RAM_BASE)]);
+  const cl = (f) => [OP.call, ...uleb(f)];
+  def('ldf32', [I], [F], [], [...L(0), ...cl(ih.ld32), W.f32_reinterp, W.f64_promote]);
+  def('ldf64', [I], [F], [], [...L(0), ...cl(ih.ld32), W.i64_extend_u, ...k64(32), W.i64_shl,
+    ...L(0), ...c(4), OP.i32_add, ...cl(ih.ld32), W.i64_extend_u, W.i64_or, W.f64_reinterp]);
+  def('stf32', [I, F], [], [], [...L(0), ...L(1), W.f32_demote, W.i32_reinterp, ...cl(ih.st32)]);
+  def('stf64', [I, F], [], [T.i64], [...L(1), W.i64_reinterp, ...LS(2),
+    ...L(0), ...L(2), ...k64(32), W.i64_shr_u, W.i32_wrap, ...cl(ih.st32),
+    ...L(0), ...c(4), OP.i32_add, ...L(2), W.i32_wrap, ...cl(ih.st32)]);
   def('fcmp', [F, F], [I], [], [...c(8), ...c(4), ...c(2), ...c(1), ...L(0), ...L(1), W.f64_eq, OP.select,
     ...L(0), ...L(1), W.f64_gt, OP.select, ...L(0), ...L(1), W.f64_lt, OP.select]);
   // dq(ea, type, scale) -> f64
-  const ld = (kind) => kind === 8 ? [...physL(0), ...mem(OP.i32_load8_u, RAM_BASE)] : [...physL(0), ...mem(OP.i32_load16_u, RAM_BASE), ...bsw16(3)];
-  def('dq', [I, I, I], [F], [I], [
-    ...L(1), ...c(4), OP.i32_lt_u, OP.if, T.f64, ...rd32(0, 3), W.f32_reinterp, W.f64_promote,
+  def('dq', [I, I, I], [F], [], [
+    ...L(1), ...c(4), OP.i32_lt_u, OP.if, T.f64, ...L(0), ...cl(h.ldf32),
     OP.else,
-      ...L(1), ...c(4), OP.i32_eq, OP.if, T.i32, ...ld(8),
-      OP.else, ...L(1), ...c(5), OP.i32_eq, OP.if, T.i32, ...ld(16),
-      OP.else, ...L(1), ...c(6), OP.i32_eq, OP.if, T.i32, ...ld(8), OP.i32_extend8_s,
-      OP.else, ...ld(16), OP.i32_extend16_s, OP.end, OP.end, OP.end,
+      ...L(1), ...c(4), OP.i32_eq, OP.if, T.i32, ...L(0), ...cl(ih.ld8),
+      OP.else, ...L(1), ...c(5), OP.i32_eq, OP.if, T.i32, ...L(0), ...cl(ih.ld16),
+      OP.else, ...L(1), ...c(6), OP.i32_eq, OP.if, T.i32, ...L(0), ...cl(ih.ld8), OP.i32_extend8_s,
+      OP.else, ...L(0), ...cl(ih.ld16s), OP.end, OP.end, OP.end,
       W.f64_convert_i32_s, ...pow2(2, -1), W.f64_mul,
     OP.end]);
   // q(ea, type, scale, value)
   const sel = (a, b, cond) => [...a, ...b, ...cond, OP.select];
   const is = (n) => [...L(1), ...c(n), OP.i32_eq];
-  def('q', [I, I, I, F], [], [F, I], [
-    ...L(1), ...c(4), OP.i32_lt_u, OP.if, VOID,
-      ...physL(0), ...L(3), W.f32_demote, W.i32_reinterp, ...bsw32(5), ...mem(OP.i32_store, RAM_BASE),
+  def('q', [I, I, I, F], [], [I], [
+    ...L(1), ...c(4), OP.i32_lt_u, OP.if, VOID, ...L(0), ...L(3), ...cl(h.stf32),
     OP.else,
       ...sel(fc(255), sel(fc(65535), sel(fc(127), fc(32767), is(6)), is(5)), is(4)),
       ...sel(fc(0), sel(fc(0), sel(fc(-128), fc(-32768), is(6)), is(5)), is(4)),
-      ...L(3), ...pow2(2, +1), W.f64_mul, W.f64_max, W.f64_min, ...TRUNC_SAT_S, ...LS(5),
-      ...L(1), ...c(1), OP.i32_and, OP.if, VOID,
-        ...physL(0), ...L(5), ...bsw16(5), ...mem(OP.i32_store16, RAM_BASE),
-      OP.else, ...physL(0), ...L(5), ...mem(OP.i32_store8, RAM_BASE), OP.end,
+      ...L(3), ...pow2(2, +1), W.f64_mul, W.f64_max, W.f64_min, ...TRUNC_SAT_S, ...LS(4),
+      ...L(1), ...c(1), OP.i32_and, OP.if, VOID, ...L(0), ...L(4), ...cl(ih.st16),
+      OP.else, ...L(0), ...L(4), ...cl(ih.st8), OP.end,
     OP.end]);
   return h;
 }

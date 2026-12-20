@@ -1,0 +1,42 @@
+// Boot probe: sets up low memory the way the GameCube boot ROM leaves it, runs the game from its
+// entry point for a few seconds against the hardware model, and reports what happened.
+import { STATE, S } from './ppc.js';
+import { blockName } from './hw.js';
+
+class Stop extends Error {}
+
+// disc: { read(a, b) -> Promise<Uint8Array> }, header: first 0x440 bytes of the disc
+export async function setupLowMemory(rt, disc, header) {
+  const w32 = (a, v) => rt.dv.setUint32(rt.physOf(a), v >>> 0);
+  rt.u8.set(header.subarray(0, 0x20), rt.physOf(0x80000000));          // game ID, maker, disc, version
+  w32(0x80000020, 0x0d15ea5e); w32(0x80000024, 1); w32(0x80000028, 0x01800000); w32(0x8000002c, 3);
+  w32(0x800000f8, 162000000); w32(0x800000fc, 486000000);                 // bus / CPU clock
+  w32(0x800000cc, 0); w32(0x800000d0, 0x01000000);                        // NTSC, 16 MiB ARAM
+  const hv = new DataView(header.buffer, header.byteOffset, header.byteLength);
+  const fstOff = hv.getUint32(0x424), fstSize = hv.getUint32(0x428), fstMax = hv.getUint32(0x42c);
+  let arenaHi = 0x81800000;
+  if (fstSize && fstSize < 0x400000) {
+    const fstAddr = (0x81800000 - Math.max(fstSize, fstMax) - 0x20) & ~31;
+    rt.u8.set(await disc.read(fstOff, fstOff + fstSize), rt.physOf(fstAddr));
+    w32(0x80000038, fstAddr); w32(0x8000003c, Math.max(fstSize, fstMax)); arenaHi = fstAddr;
+  }
+  w32(0x80000034, arenaHi);
+  rt.spr('MSR', 0x00002032); // FP available, MMU on, recoverable
+}
+
+export function runProbe(rt, entry, { seconds = 5, tickEvery = 200000 } = {}) {
+  const t0 = Date.now(), unimpl = [];
+  rt.tickEvery = tickEvery; rt.dv.setInt32(STATE + 0x1800, tickEvery, true);
+  rt.onTick = () => { if (Date.now() - t0 > seconds * 1000) throw new Stop('time limit'); };
+  rt.onUnimpl = (pc, w) => { unimpl.push([pc, w]); throw new Stop(w ? `unsupported instruction ${w.toString(16).padStart(8, '0')} at ${pc.toString(16)}` : `jump to non-code address ${pc.toString(16)}`); };
+  let reason;
+  try { rt.call(entry); reason = 'entry function returned'; }
+  catch (e) { reason = e instanceof Stop ? e.message : `${e.name}: ${e.message}`; }
+  const ms = Date.now() - t0, hw = rt.hw.summary(12);
+  return {
+    reason, ms, ticks: rt.ticks,
+    hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
+    hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes,
+    fragments: rt.fragments ?? 0, pc: { lr: rt.spr('LR').toString(16), msr: rt.spr('MSR').toString(16), r1: (rt.reg(1) >>> 0).toString(16) },
+  };
+}

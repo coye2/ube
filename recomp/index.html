@@ -62,6 +62,14 @@
     w.postMessage({ n: 500 });
   }
   if (location.search.includes('selftest')) fetch('test/fixture.iso').then((r) => r.blob()).then((b) => run(new File([b], 'fixture.iso')));
+  const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]);
+  const rows = (list) => `<table>${list.map((r) => `<tr>${r.map((x) => `<td>${esc(typeof x === 'number' ? x.toLocaleString() : x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  function probeCard(p) {
+    return `<div class="card"><b>Boot probe</b><br><small>Stopped: ${esc(p.reason)} · ran ${(p.ms / 1000).toFixed(1)} s · ${p.ticks.toLocaleString()} ticks · ${p.fragments} on-demand fragments · GX FIFO ${p.fifoBytes.toLocaleString()} bytes · LR ${p.pc.lr} · MSR ${p.pc.msr}</small>
+      <br><br><b>Hardware touched</b>${rows(p.hwBlocks)}
+      <br><b>Busiest registers</b>${rows(p.hwTop)}
+      <br><b>Hot loops</b>${rows(p.hot)}</div>`;
+  }
   function run(file) {
     if (!file) return;
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
@@ -83,6 +91,7 @@
             <div class="stat"><b>${(s.translateMs / 1000).toFixed(1)} s</b><small>translate</small></div>
             <div class="stat"><b>${(s.wasmCompileMs / 1000).toFixed(1)} s</b><small>Safari compile</small></div>
           </div>
+          ${m.probe ? probeCard(m.probe) : ''}
           ${s.emptyEntries.length ? `<div class="card"><b>Addresses with no code</b><br><small>${s.emptyEntries.join(', ')} · entry in text: ${s.entryInText}</small></div>` : ''}
           <div class="card"><b>Still to implement</b>
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
