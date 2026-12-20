@@ -65,9 +65,33 @@
     } catch (e) { note('Report not saved: ' + e.message); }
   }
   // ---- reload automatically when a new build is deployed ----
-  setInterval(async () => {
+  const checkBuild = async () => {
     try { const b = await (await fetch('__recomp/build', { cache: 'no-store' })).text(); if (b && BUILD && !BUILD.includes(b)) location.reload(); } catch {}
-  }, 15000);
+  };
+  setInterval(checkBuild, 15000);
+  // keep the phone awake while the page is open, so runs never stall half way
+  let lock = null;
+  const awake = async () => { try { if (!lock || lock.released) lock = await navigator.wakeLock?.request('screen'); } catch {} };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { awake(); checkBuild(); } });
+  // the lab suite (incl. threads) on this device, reported once per build
+  function quietLab() {
+    return new Promise((done) => {
+      try { if (localStorage.getItem('labDone') === BUILD) return done(); } catch {}
+      const w = new Worker('lab-worker.js', { type: 'module' }), log = [];
+      w.onmessage = ({ data: m }) => {
+        if (m.line) log.push(m.line);
+        if (m.done || m.error) {
+          w.terminate();
+          const head = m.error ? 'Lab error: ' + m.error : `${m.fail} failed, ${m.pass} passed in ${(m.ms / 1000).toFixed(1)} s`;
+          note('Lab on this device: ' + head);
+          sendReport('lab', `Lab · ${BUILD} · ${navigator.userAgent}\n${head}\n${log.join('\n')}`, { pass: m.pass, fail: m.fail });
+          try { localStorage.setItem('labDone', BUILD); } catch {}
+          done();
+        }
+      };
+      w.postMessage({ n: 300 });
+    });
+  }
 
   function probeCard(p) {
     return `<div class="card"><b>Boot probe</b><br><small>Stopped: ${esc(p.reason)} · ran ${(p.ms / 1000).toFixed(1)} s · ${p.ticks.toLocaleString()} ticks · ${p.fragments} on-demand fragments · GX FIFO ${p.fifoBytes.toLocaleString()} bytes · LR ${p.pc.lr} · MSR ${p.pc.msr}</small>
@@ -173,7 +197,12 @@
     const w = new Worker('worker.js', { type: 'module' });
     w.onmessage = ({ data: m }) => {
       w.terminate();
-      if (m.stored) { $('#auto').hidden = false; $('#autoinfo').textContent = `Saved game on this device (${(m.stored / 1048576).toFixed(0)} MB) runs automatically on open and after each deploy.`; run({ stored: true }); }
+      if (m.stored) {
+        $('#auto').hidden = false; awake();
+        $('#autoinfo').textContent = `Hands-free: the saved game (${(m.stored / 1048576).toFixed(0)} MB) runs on open and after every deploy, and reports go to Claude. Keep this page open; the screen stays on.`;
+        $('#status').textContent = 'Running the lab tests on this device…';
+        quietLab().then(() => run({ stored: true }));
+      }
     };
     w.postMessage({ check: true });
   }
