@@ -5,7 +5,7 @@
 // Coordinator: runThreaded() in the compile worker. Thread workers: threadMain() (thread-worker.js
 // in the browser, test/thread-node.mjs in Node). spawn() creates a worker object with
 // postMessage / onmessage / terminate.
-import { S_RUN, S_THR, HWS_BASE } from './ppc.js';
+import { S_RUN, S_THR, HWS_BASE, STATE, S_TICK } from './ppc.js';
 import { Runtime } from './runtime.js';
 import { makeReport } from './boot.js';
 
@@ -36,6 +36,7 @@ export function runThreaded(rt, entry, { seconds = 5, tickEvery = 200000, spawn,
     };
     for (let k = 0; k < 120; k++) ctrl[S_THR / 4 + k] = 0;
     rt.dv.setUint32(HWS_BASE, 0, true);
+    rt.dv.setInt32(STATE + S_TICK, tickEvery, true); // first tick after tickEvery loop iterations (interrupts, time limit)
     rt.saveShared();
     Atomics.store(ctrl, S_RUN / 4, 0);
     add(0, entry);
