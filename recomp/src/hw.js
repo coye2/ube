@@ -38,6 +38,7 @@ export class Hardware {
     if (r === 0xcc00202c) { this.viLine = (this.viLine + 1) % 525; w = ((this.viLine & 0x7ff) << 16) | (this.viLine & 0x7ff); }
     else if (r === 0xcc00302c) w = 0x245010b1;                      // PI console revision (retail)
     else if (r === 0xcc003000) w = this.cause();
+    else if (r === 0xcc005014) w |= 1;                               // AR_MODE (0x5016) bit 0: ARAM controller ready
     else if (r === 0xcc005004) w = this.dspMailFull ? this.dspMail : 0; // DSP->CPU mailbox (hi|lo)
     else if (r === 0xcc005000) w = 0;                                // CPU->DSP mailbox: DSP always ready
     const v = extract(w, a, size);

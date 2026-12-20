@@ -36,4 +36,5 @@ hw.read(0xcc005006, 2); hw.write(0xcc00500a, 2, 4); hw.write(0xcc00500a, 2, 0); 
 // VI retrace interrupt
 hw.write(0xcc002030, 4, 0x10000000 | 200); hw.update(0); hw.update(20);
 ok('vi int', (hw.read(0xcc003000, 4) & 0x100) !== 0); hw.write(0xcc002030, 4, 0x10000000 | 200); ok('vi ack', (hw.read(0xcc003000, 4) & 0x100) === 0);
+ok('aram ready', (hw.read(0xcc005016, 2) & 1) === 1);
 console.log(fail ? `${fail} hardware tests failed` : 'hardware tests OK'); process.exit(fail ? 1 : 0);
