@@ -77,7 +77,8 @@ export function makeReport(rt, reason, ms) {
       const st = rt.dv.getUint16(rt.physOf(t + 0x2c8)), pri = rt.read32(t + 0x2d0) | 0, q = rt.read32(t + 0x2dc) >>> 0;
       const chain = [(rt.read32(t + 0x198) >>> 0).toString(16), (rt.read32(t + 0x84) >>> 0).toString(16)];
       for (let sp = rt.read32(t + 4) >>> 0, k = 0; k < 10 && ok(sp); k++) { const nx = rt.read32(sp) >>> 0; if (!ok(nx) || nx <= sp) break; chain.push((rt.read32(nx + 4) >>> 0).toString(16)); sp = nx; }
-      threads.push({ thread: t.toString(16), state: ST[st] ?? st, priority: pri, waitQueue: q ? q.toString(16) : '-', chain: chain.filter((h, i) => h !== '0' && (i < 2 || true)).map(describe) });
+      const lk = (o) => (rt.read32(t + o) >>> 0).toString(16);
+      threads.push({ thread: t.toString(16), state: ST[st] ?? st, priority: pri, waitQueue: q ? q.toString(16) : '-', links: `queue next ${lk(0x2e0)} prev ${lk(0x2e4)} · suspend ${rt.read32(t + 0x2cc) | 0} · base pri ${rt.read32(t + 0x2d4) | 0}`, chain: chain.filter((h, i) => h !== '0' && (i < 2 || true)).map(describe) });
     }
   } catch {}
   // disc reads, named with the game's own file table (FST, pointed to by 0x80000038)
@@ -96,7 +97,10 @@ export function makeReport(rt, reason, ms) {
   const discReads = { total: di.length, files: [...diByFile].map(([f, b]) => `${f} ${b} bytes`), last: di.slice(-24).map(([off, len, mar, head]) => off < 0 ? `command ${len.toString(16)}` : `${fileOf(off)} len ${len.toString(16)} -> ${(mar >>> 0).toString(16)} [${head}]`), fstFiles: files.length };
   const halted = loop.some((r) => r[0].endsWith('◀')) && loop.findIndex((r) => r[1] === 'sync') >= 0 && loop.filter((r) => r[1] === 'ori').length >= 2;
   return {
-    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, calls, discReads, threads, dspMail: (rt.hw.dspLog ?? []).map((m) => m.toString(16)), console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
+    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, calls, discReads, threads,
+    switchLog: rt.switchLog ?? [],
+    scheduler: (() => { const r13 = rt.reg(13) >>> 0, h = (v) => (v >>> 0).toString(16), w = (a) => h(rt.read32(a));
+      return `r13 ${h(r13)} · word@r13-26288 ${w(r13 - 26288)} (neighbours ${[-16, -12, -8, -4, 4, 8, 12, 16].map((d) => w(r13 - 26288 + d)).join(' ')}) · current thread ${w(0x800000e4)} · current ctx ${w(0x800000d4)} · active list ${w(0x800000dc)}..${w(0x800000e0)}`; })(), dspMail: (rt.hw.dspLog ?? []).map((m) => m.toString(16)), console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
     exceptions: [...(rt.excByVec ?? [])].map(([v, n]) => [v.toString(16), n]), timeline: rt.timeline ?? [], rfiJumps: rt.rfiJumps ?? 0, rfiLog: rt.rfiLog ?? [], lastCalls: (rt.callLog ?? []).map((a) => (a >>> 0).toString(16)), lossySwitches: rt.lossySwitches ?? 0, retraces: rt.hw.retraces ?? 0,
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
     hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
@@ -108,9 +112,11 @@ export function makeReport(rt, reason, ms) {
 export function probeWaitText(p) {
   const L = [];
   if (Array.isArray(p.threads) && p.threads.length) {
-    L.push('Threads:\n' + p.threads.map((t) => `  ${t.thread} ${t.state} pri ${t.priority} queue ${t.waitQueue}\n` + t.chain.map((c) => '      ' + c).join('\n')).join('\n'));
+    L.push('Threads:\n' + p.threads.map((t) => `  ${t.thread} ${t.state} pri ${t.priority} queue ${t.waitQueue} · ${t.links ?? ''}\n` + t.chain.map((c) => '      ' + c).join('\n')).join('\n'));
   }
   const mail = Array.isArray(p.dspMail) ? p.dspMail : [];
   L.push('CPU→DSP mail: ' + (mail.length ? mail.join(' ') : '(none)'));
+  if (p.scheduler) L.push('Scheduler: ' + p.scheduler);
+  if (p.switchLog?.length) L.push('Thread switch log:\n' + p.switchLog.map((x) => '  ' + x).join('\n'));
   return L.join('\n');
 }

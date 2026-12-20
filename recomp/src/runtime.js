@@ -138,11 +138,17 @@ export class Runtime {
   }
   waitTurn() { const c = this.ctrl, me = this.threads.id; let v; while ((v = Atomics.load(c, S_RUN / 4)) !== me) Atomics.wait(c, S_RUN / 4, v, 1000); }
   runWorker(id) { Atomics.store(this.ctrl, S_RUN / 4, id); Atomics.notify(this.ctrl, S_RUN / 4); }
+  swlog(kind, ctx, target) {
+    const h = (v) => (v >>> 0).toString(16);
+    (this.switchLog ??= []).push(`w${this.threads?.id ?? 0} ${kind} ctx ${h(ctx)} → ${h(target)} (mine ${h(this.myCtx ?? 0)}, cur thread ${h(this.read32(0x800000e4))})`);
+    if (this.switchLog.length > 40) this.switchLog.shift();
+  }
   threadSwitch(target, ctx) {
-    if (!this.myCtx) { this.myCtx = ctx; this.registerCtx(ctx); return false; }  // first context this worker loads: it's ours
-    if (ctx === this.myCtx) { if (this.isEntry(target)) return false; this.setResume(target); return true; }
+    if (!this.myCtx) { this.myCtx = ctx; this.registerCtx(ctx); this.swlog('claim', ctx, target); return false; }  // first context this worker loads: it's ours
+    if (ctx === this.myCtx) { const e = this.isEntry(target); this.swlog(e ? 'self-jump' : 'self-resume', ctx, target); if (e) return false; this.setResume(target); return true; }
     this.switches = (this.switches ?? 0) + 1;
     const owner = this.ownerOf(ctx);
+    this.swlog(owner >= 0 ? 'handoff to w' + owner : 'spawn', ctx, target);
     if (owner >= 0) { this.setResume(target); this.saveShared(); this.runWorker(owner); }
     else { this.setResume(0); this.saveShared(); Atomics.store(this.ctrl, S_RUN / 4, -2); this.threads.spawn(ctx, target); }
     this.waitTurn();
@@ -154,7 +160,7 @@ export class Runtime {
     const st = { hw: this.hw.serialize(), rt: {
       ticks: this.ticks, hot: [...this.hot], exc: [...(this.excByVec ?? [])], rfiJumps: this.rfiJumps ?? 0, rfiLog: this.rfiLog ?? [],
       callLog: this.callLog ?? [], lossy: this.lossySwitches ?? 0, dec: [this.decShadow ?? null, this.decDeadline ?? null],
-      switches: this.switches ?? 0, fragments: this.fragments ?? 0, timeline: this.timeline ?? [], lastSnap: this.lastSnap ?? -1 } };
+      switches: this.switches ?? 0, switchLog: this.switchLog ?? [], fragments: this.fragments ?? 0, timeline: this.timeline ?? [], lastSnap: this.lastSnap ?? -1 } };
     const b = new TextEncoder().encode(JSON.stringify(st, (k, v) => v === Infinity ? 'Inf' : v));
     this.dv.setUint32(HWS_BASE, b.length, true); this.u8.set(b, HWS_BASE + 4);
   }
@@ -163,7 +169,7 @@ export class Runtime {
     const st = JSON.parse(new TextDecoder().decode(this.u8.slice(HWS_BASE + 4, HWS_BASE + 4 + n)), (k, v) => v === 'Inf' ? Infinity : v);
     this.hw.deserialize(st.hw); const r = st.rt;
     this.ticks = r.ticks; this.hot = new Map(r.hot); this.excByVec = new Map(r.exc); this.rfiJumps = r.rfiJumps; this.rfiLog = r.rfiLog;
-    this.callLog = r.callLog; this.lossySwitches = r.lossy; [this.decShadow, this.decDeadline] = r.dec; this.switches = r.switches; this.fragments = r.fragments; this.timeline = r.timeline; this.lastSnap = r.lastSnap;
+    this.callLog = r.callLog; this.lossySwitches = r.lossy; [this.decShadow, this.decDeadline] = r.dec; this.switches = r.switches; this.switchLog = r.switchLog ?? []; this.fragments = r.fragments; this.timeline = r.timeline; this.lastSnap = r.lastSnap;
     if (this.decShadow === null) { this.decShadow = undefined; this.decDeadline = undefined; }
   }
   // Thread workers instantiate the modules compiled by the coordinator, with their own table.
