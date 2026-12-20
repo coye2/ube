@@ -7,6 +7,7 @@ import { setupLowMemory, runProbe } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
 
 const post = (m) => self.postMessage(m);
+const SECONDS = 20;
 
 async function storedGame() {
   const dir = await navigator.storage.getDirectory();
@@ -49,10 +50,10 @@ self.onmessage = async ({ data }) => {
     } });
     let probe = null;
     if (disc) {
-      post({ status: `Booting ${name} for 5 seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
+      post({ status: `Booting ${name} for ${SECONDS} seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
       await setupLowMemory(rt, disc, header);
       if (threads) {
-        probe = await runThreaded(rt, info.entry, { seconds: 5, file,
+        probe = await runThreaded(rt, info.entry, { seconds: SECONDS, file,
           spawn: () => new Worker(new URL('./thread-worker.js', import.meta.url), { type: 'module' }) });
       } else {
         const frs = new FileReaderSync();
