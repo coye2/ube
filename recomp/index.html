@@ -29,6 +29,9 @@
   table { width:100%; border-collapse: collapse; font-size:14px; }
   td { padding:4px 0; border-bottom:1px solid #2c2843; } td:last-child { text-align:right; font-variant-numeric: tabular-nums; color:var(--dim); }
   .err { color: var(--bad); } .ok { color: var(--ok); }
+  #copy { display:none; width:100%; margin-top:14px; padding:14px; border:0; border-radius:14px; background:var(--acc); color:#fff; font:600 17px -apple-system, system-ui, sans-serif; }
+  #copy.show { display:block; }
+  #copybox { width:100%; height:160px; margin-top:10px; display:none; background:var(--card); color:var(--ink); border-radius:12px; border:0; padding:10px; font:12px ui-monospace, Menlo, monospace; }
 </style>
 </head>
 <body>
@@ -37,6 +40,8 @@
   <p class="lead"><small style="opacity:.6">build __BUILD__</small><br>Pick your own GameCube disc image (.iso / .gcm) or a .dol. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
   <label class="drop"><input id="file" type="file"><strong>Choose a game file</strong><span>.iso, .gcm, .ciso or .dol</span></label>
   <div id="status"></div>
+  <button id="copy">Copy report</button>
+  <textarea id="copybox" readonly></textarea>
   <div id="out"></div>
 </main>
 <script type="module">
@@ -73,12 +78,38 @@
       ${p.loop?.length ? `<br><b>Hottest loop code</b>${rows(p.loop)}` : ''}
       ${p.events?.length ? `<br><b>Device events</b>${rows(p.events.map((e) => [e]))}` : ''}<small>PI interrupt cause: ${p.piCause}</small></div>`;
   }
+  // plain-text report of everything on screen, for pasting into chat
+  let lastReport = '';
+  function reportText(m) {
+    const s = m.stats, p = m.probe, L = [];
+    L.push(`GC Recomp report · ${document.querySelector('.lead small')?.textContent ?? ''}`);
+    L.push(`Game: ${m.name ?? 'DOL'} (${m.id ?? '-'}) · entry ${(m.entry >>> 0).toString(16)}`);
+    L.push(`Recompile: ${s.functions} functions, ${s.instructions} instructions, ${s.wasmMB} MB in ${s.modules} modules, translate ${s.translateMs} ms, compile ${s.wasmCompileMs} ms`);
+    if (s.unimplemented.length) L.push('Unimplemented: ' + s.unimplemented.map(([o, n]) => `${o}×${n}`).join(', '));
+    if (s.emptyEntries.length) L.push('No-code addresses: ' + s.emptyEntries.join(', ') + ` (entry in text: ${s.entryInText})`);
+    if (p) {
+      L.push(`Probe: stopped "${p.reason}" after ${p.ms} ms, ${p.ticks} ticks, ${p.fragments} fragments, FIFO ${p.fifoBytes} bytes, LR ${p.pc.lr}, MSR ${p.pc.msr}, r1 ${p.pc.r1}`);
+      L.push(`Interrupts: ${p.exceptions?.map(([v, n]) => v + '×' + n).join(', ') || 'none'}, rfi jumps ${p.rfiJumps}, thread switches ${p.lossySwitches}, retraces ${p.retraces}, PI cause ${p.piCause}`);
+      L.push('Hardware: ' + p.hwBlocks.map(([b, n]) => `${b} ${n}`).join(' | '));
+      L.push('Registers: ' + p.hwTop.map(([k, , n]) => `${k}×${n}`).join(', '));
+      L.push('Hot loops: ' + p.hot.map(([a, n]) => `${a}×${n}`).join(', '));
+      if (p.loop?.length) L.push('Loop code:\n' + p.loop.map((r) => '  ' + r.join('  ')).join('\n'));
+      if (p.events?.length) L.push('Events: ' + p.events.join(' | '));
+    }
+    return L.join('\n');
+  }
+  $('#copy').addEventListener('click', async () => {
+    const b = $('#copy');
+    try { await navigator.clipboard.writeText(lastReport); b.textContent = 'Copied ✓'; }
+    catch { const t = $('#copybox'); t.style.display = 'block'; t.value = lastReport; t.focus(); t.select(); b.textContent = 'Select all and copy below'; }
+    setTimeout(() => (b.textContent = 'Copy report'), 2500);
+  });
   function run(file) {
     if (!file) return;
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
     w.onmessage = ({ data: m }) => {
-      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; w.terminate(); return; }
+      if (m.error) { $('#status').className = 'err'; $('#status').textContent = m.error; lastReport = 'GC Recomp error: ' + m.error; $('#copy').classList.add('show'); w.terminate(); return; }
       if (m.status) $('#status').textContent = m.status;
       if (m.done) {
         const s = m.stats;
@@ -99,6 +130,7 @@
           <div class="card"><b>Still to implement</b>
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
           </div>`;
+        lastReport = reportText(m); $('#copy').classList.add('show');
         w.terminate();
       }
     };
