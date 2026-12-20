@@ -1,58 +1,37 @@
-// Static recompiler: Gekko PowerPC machine code -> one WebAssembly module.
-// Guest registers live in wasm locals inside a function and are flushed to the
-// shared STATE block around calls, so separately compiled modules interoperate.
+// Static recompiler: Gekko PowerPC machine code -> WebAssembly.
+// Guest registers live in the CPU state block at address 0 of linear memory, so there is
+// nothing to save/restore around calls and any number of modules interoperate. Memory and
+// compare operations go through small per-module helper functions to keep code compact.
 import { ModuleBuilder, OP, T, VOID, sleb, uleb } from './wasm.js';
-import { decode, mask, isBranch, NOPS, RAM_MASK, STATE, S, MEM_PAGES } from './ppc.js';
-import { emitFpu, F0, F1, isFpr, fpSlot, buildQuantHelpers } from './recomp-fpu.js';
+import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES } from './ppc.js';
+import { emitFpu, isFpr, fpSlot, buildFpuHelpers } from './recomp-fpu.js';
 
-// local indices
-export const LR = 32, CTR = 33, CR = 34, XER = 35, BLK = 36, T0 = 37, T1 = 38, T2 = 39, T64 = 40;
-// 0-39 i32, 40 i64, 41-104 f64 (ps0 f0-31, ps1 f0-31), 105-107 f64 temps, 108 i64 temp
-const LOCALS = [...Array(40).fill(T.i32), T.i64, ...Array(67).fill(T.f64), T.i64];
+// Virtual register ids: 0-31 GPR, 32 LR, 33 CTR, 34 CR, 35 XER; FPRs via recomp-fpu (41..104).
+export const LR = 32, CTR = 33, CR = 34, XER = 35;
+// wasm locals (temps only)
+export const BLK = 0, T0 = 1, T1 = 2, T2 = 3, T64 = 4, FT0 = 5, FT1 = 6, I64B = 7;
+const LOCALS = [T.i32, T.i32, T.i32, T.i32, T.i64, T.f64, T.f64, T.i64];
 const CA_BIT = 0x20000000;
 const I64_ADD = 0x7c;
 
 export const c = (v) => [OP.i32_const, ...sleb(v | 0)];
-// Register-usage tracking: which guest registers (locals 0..35) a function touches.
-let USE = new Set(), DEF = new Set();
-const isReg = (l) => l < 36 || isFpr(l);
-export const get = (l) => { if (isReg(l)) USE.add(l); return [OP.local_get, ...uleb(l)]; };
-export const set = (l) => { if (isReg(l)) DEF.add(l); return [OP.local_set, ...uleb(l)]; };
-export const tee = (l) => { if (isReg(l)) DEF.add(l); return [OP.local_tee, ...uleb(l)]; };
-const FLUSH = { m: 'flush' }, RELOAD = { m: 'reload' };
-export const mem = (op, off = 0) => [op, 0, ...uleb(off)]; // align=0 (unaligned safe)
-
-// big-endian helpers (expression on stack -> swapped value on stack)
-export const bswap32 = () => [...tee(T2), ...c(0xff00ff00), OP.i32_and, ...c(8), OP.i32_rotl,
-  ...get(T2), ...c(0x00ff00ff), OP.i32_and, ...c(8), OP.i32_rotr, OP.i32_or];
-export const bswap16 = () => [...tee(T2), ...c(0xff), OP.i32_and, ...c(8), OP.i32_shl,
-  ...get(T2), ...c(8), OP.i32_shr_u, ...c(0xff), OP.i32_and, OP.i32_or];
-export const phys = () => [...c(RAM_MASK), OP.i32_and];
-
-const slot = (r) => isFpr(r) ? fpSlot(r) : STATE + (r < 32 ? r * 4 : [S.LR, S.CTR, S.CR, S.XER][r - 32]);
-// Markers, expanded per function once register usage is known.
-const flush = () => [FLUSH];
-const reload = () => [RELOAD];
-function expand(body, used, written) {
-  const fl = [], rl = [];
-  for (const r of written) fl.push(OP.i32_const, ...sleb(slot(r)), OP.local_get, ...uleb(r), isFpr(r) ? 0x39 : OP.i32_store, 0, 0);
-  for (const r of used) rl.push(OP.i32_const, ...sleb(slot(r)), isFpr(r) ? 0x2b : OP.i32_load, 0, 0, OP.local_set, ...uleb(r));
-  const out = [];
-  for (const x of body) {
-    if (x === FLUSH) for (const b of fl) out.push(b);
-    else if (x === RELOAD) for (const b of rl) out.push(b);
-    else out.push(x);
-  }
-  return out;
-}
+const slot = (r) => STATE + (r < 32 ? r * 4 : [S.LR, S.CTR, S.CR, S.XER][r - 32]);
+// guest register read / write (write: code leaves the value on the stack)
+export const get = (r) => isFpr(r) ? [OP.i32_const, 0, 0x2b, 3, ...uleb(fpSlot(r))] : [OP.i32_const, 0, OP.i32_load, 2, ...uleb(slot(r))];
+export const wr = (r, code) => isFpr(r) ? [OP.i32_const, 0, ...code, 0x39, 3, ...uleb(fpSlot(r))] : [OP.i32_const, 0, ...code, OP.i32_store, 2, ...uleb(slot(r))];
+// wasm locals
+export const lget = (l) => [OP.local_get, l];
+export const lset = (l) => [OP.local_set, l];
+export const ltee = (l) => [OP.local_tee, l];
+export const mem = (op, off = 0) => [op, 0, ...uleb(off)];
 
 export class Recompiler {
   constructor(readWord /* (addr)=>u32 */, inText /* (addr)=>bool */) {
     this.read = readWord; this.inText = inText;
     this.entries = new Set(); this.stats = { functions: 0, instructions: 0, unimplemented: new Map() };
+    this.slots = null; // Map addr -> table slot for functions in other modules
   }
 
-  // Seed function entries by scanning text for `bl` targets.
   scanCalls(ranges) {
     for (const [lo, hi] of ranges) for (let pc = lo; pc < hi; pc += 4) {
       const w = this.read(pc);
@@ -60,13 +39,12 @@ export class Recompiler {
     }
   }
 
-  // Collect the instructions belonging to the function at `entry`.
   discover(entry) {
     const seen = new Map(), leaders = new Set([entry]), work = [entry];
     while (work.length) {
       let pc = work.pop();
       while (!seen.has(pc) && this.inText(pc)) {
-        if (pc !== entry && this.entries.has(pc)) break; // fell into another function: tail call later
+        if (pc !== entry && this.entries.has(pc)) break;
         const i = decode(this.read(pc), pc);
         seen.set(pc, i);
         if (i.op === 'b' && !i.lk) {
@@ -79,16 +57,14 @@ export class Recompiler {
         }
         if ((i.op === 'bclr' || i.op === 'bcctr') && !i.lk) {
           leaders.add(pc + 4);
-          if ((i.d & 0x14) === 0x14) break; // unconditional
+          if ((i.d & 0x14) === 0x14) break;
           pc += 4; continue;
         }
         if (i.op === null || i.op === 'rfi') break;
         pc += 4;
       }
     }
-    // build blocks
-    const addrs = [...seen.keys()].sort((x, y) => x - y);
-    const blocks = [];
+    const addrs = [...seen.keys()].sort((x, y) => x - y), blocks = [];
     let cur = null;
     for (const a of addrs) {
       if (!cur || leaders.has(a) || a !== cur.end) { cur = { start: a, end: a, insns: [] }; blocks.push(cur); }
@@ -97,100 +73,97 @@ export class Recompiler {
     return blocks;
   }
 
-  compileModule(entryList, fnName = (a) => 'f_' + a.toString(16).padStart(8, '0')) {
+  // Build one module. `table` (optional): { slotOf: Map addr->slot, size } to share a funcref
+  // table between modules: this module's functions are placed at their slots and calls to
+  // functions compiled elsewhere go through call_indirect.
+  compileModule(entryList, table = null, fnName = (a) => 'f_' + a.toString(16).padStart(8, '0')) {
     const mb = new ModuleBuilder();
     mb.importMemory('env', 'mem', MEM_PAGES);
+    if (table) mb.importTable('env', 'tbl', table.size);
     this.imp = {
       icall: mb.importFunc('env', 'icall', [T.i32], []),
       unimpl: mb.importFunc('env', 'unimpl', [T.i32, T.i32], []),
       mftb: mb.importFunc('env', 'mftb', [T.i32], [T.i32]),
       sc: mb.importFunc('env', 'sc', [], []),
     };
-    Object.assign(this.imp, buildQuantHelpers(mb));
+    this.h = buildHelpers(mb);
+    Object.assign(this.h, buildFpuHelpers(mb));
+    this.voidType = mb.type([], []);
+    this.table = table;
     this.index = new Map();
     for (const e of entryList) this.index.set(e, mb.declare([], []));
     for (const e of entryList) {
-      const body = this.compileFunction(e);
-      mb.define(this.index.get(e), LOCALS, body);
+      mb.define(this.index.get(e), LOCALS, this.compileFunction(e));
       mb.exportFunc(fnName(e), this.index.get(e));
       this.stats.functions++;
     }
+    if (table) for (const e of entryList) mb.elem(table.slotOf.get(e), this.index.get(e));
     return mb.build();
   }
 
   compileFunction(entry) {
-    USE = new Set(); DEF = new Set();
-    const body = this.emitFunction(entry);
-    const used = [...new Set([...USE, ...DEF])].sort((a, b) => a - b), written = [...DEF].sort((a, b) => a - b);
-    return expand(body, used, written);
-  }
-
-  emitFunction(entry) {
     const blocks = this.discover(entry);
-    if (!blocks.length) { // no decodable code at this address (outside text, or data): stub that reports it
+    if (!blocks.length) {
       (this.stats.emptyEntries ??= []).push(entry >>> 0);
       return [...c(entry), ...c(0), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
     }
     const bidx = new Map(blocks.map((b, k) => [b.start, k]));
-    const N = blocks.length;
-    const o = [...reload(), ...c(bidx.get(entry)), ...set(BLK), OP.loop, VOID];
+    const N = blocks.length, o = [];
+    const push = (arr) => { for (let k = 0; k < arr.length; k++) o.push(arr[k]); };
+    if (N === 1) { // straight-line function: no dispatcher
+      push([OP.loop, VOID]); // keep label depth 0 = restart (only reached by a self-branch)
+      const ctx = { loopDepth: 0, bidx };
+      for (const i of blocks[0].insns) { this.stats.instructions++; push(this.insn(i, ctx)); }
+      const last = blocks[0].insns[blocks[0].insns.length - 1];
+      if (!this.ends(last)) push(this.jump(blocks[0].end, ctx));
+      push([OP.end]);
+      return o;
+    }
+    push([...c(bidx.get(entry)), ...lset(BLK), OP.loop, VOID]);
     for (let k = 0; k < N; k++) o.push(OP.block, VOID);
-    o.push(...get(BLK), OP.br_table, ...uleb(N), ...Array.from({ length: N }, (_, k) => uleb(k)).flat(), ...uleb(N - 1));
+    push([...lget(BLK), OP.br_table, ...uleb(N)]);
+    for (let k = 0; k < N; k++) push(uleb(k));
+    push(uleb(N - 1));
     blocks.forEach((blk, k) => {
-      o.push(OP.end); // close block k -> its code follows
+      o.push(OP.end);
       const ctx = { loopDepth: N - 1 - k, bidx };
-      for (const i of blk.insns) { this.stats.instructions++; o.push(...this.insn(i, ctx)); }
-      // fallthrough past block end
+      for (const i of blk.insns) { this.stats.instructions++; push(this.insn(i, ctx)); }
       const last = blk.insns[blk.insns.length - 1];
-      const nextPc = blk.end;
-      if (!(last.op === 'b' && !last.lk) && !((last.op === 'bclr' || last.op === 'bcctr') && !last.lk && (last.d & 0x14) === 0x14)) {
-        if (k + 1 < N && blocks[k + 1].start === nextPc) { /* falls into next block's code */ }
-        else o.push(...this.jump(nextPc, ctx));
-      }
+      if (!this.ends(last) && !(k + 1 < N && blocks[k + 1].start === blk.end)) push(this.jump(blk.end, ctx));
     });
-    o.push(OP.end); // loop
+    o.push(OP.end);
     return o;
   }
+  ends(last) { return (last.op === 'b' && !last.lk) || ((last.op === 'bclr' || last.op === 'bcctr') && !last.lk && (last.d & 0x14) === 0x14); }
 
-  // Transfer control to guest address `tgt` (inside function: dispatch; else tail call).
   jump(tgt, ctx) {
-    if (ctx.bidx.has(tgt)) return [...c(ctx.bidx.get(tgt)), ...set(BLK), OP.br, ...uleb(ctx.loopDepth)];
-    return this.tailcall(tgt);
+    if (ctx.bidx.has(tgt)) {
+      if (ctx.bidx.size === 1) return [OP.br, ...uleb(ctx.loopDepth)];
+      return [...c(ctx.bidx.get(tgt)), ...lset(BLK), OP.br, ...uleb(ctx.loopDepth)];
+    }
+    return [...this.callTo(tgt), OP.return];
   }
-  tailcall(tgt) {
-    if (this.index.has(tgt)) return [...flush(), OP.call, ...uleb(this.index.get(tgt)), OP.return];
-    if (!this.inText(tgt)) return [...flush(), ...c(tgt), ...c(0), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
-    return [...flush(), ...c(tgt), OP.call, ...uleb(this.imp.icall), OP.return];
-  }
-  call(tgt) {
-    if (this.index.has(tgt)) return [...flush(), OP.call, ...uleb(this.index.get(tgt)), ...reload()];
-    return [...flush(), ...c(tgt), OP.call, ...uleb(this.imp.icall), ...reload()];
+  callTo(tgt) {
+    if (this.index.has(tgt)) return [OP.call, ...uleb(this.index.get(tgt))];
+    if (this.table && this.table.slotOf.has(tgt)) return [...c(this.table.slotOf.get(tgt)), OP.call_indirect, ...uleb(this.voidType), 0];
+    if (!this.inText(tgt)) return [...c(tgt), ...c(0), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
+    return [...c(tgt), OP.call, ...uleb(this.imp.icall)];
   }
 
-  setCr(f, nibbleCode) { // nibbleCode leaves a 4-bit value on the stack
-    const s = 28 - 4 * f;
-    return [...get(CR), ...c(~(0xf << s)), OP.i32_and, ...nibbleCode, ...c(s), OP.i32_shl, OP.i32_or, ...set(CR)];
-  }
-  cmpNib(x, y, uns) {
-    const lt = uns ? OP.i32_lt_u : OP.i32_lt_s, gt = uns ? OP.i32_gt_u : OP.i32_gt_s;
-    return [...c(8), ...c(4), ...c(2), ...x, ...y, gt, OP.select, ...x, ...y, lt, OP.select,
-      ...get(XER), ...c(31), OP.i32_shr_u, OP.i32_or];
-  }
-  record(reg) { return this.setCr(0, this.cmpNib(get(reg), c(0), false)); }
-  setCa(bitCode) { return [...get(XER), ...c(~CA_BIT), OP.i32_and, ...bitCode, ...c(29), OP.i32_shl, OP.i32_or, ...set(XER)]; }
+  setCr(f, nibbleCode) { return [...nibbleCode, ...c(28 - 4 * f), OP.call, ...uleb(this.h.setcr)]; }
+  cmpNib(x, y, uns) { return [...x, ...y, OP.call, ...uleb(uns ? this.h.cmpu : this.h.cmps)]; }
+  record(reg) { return [...get(reg), OP.call, ...uleb(this.h.rec)]; }
+  setCa(bitCode) { return [...bitCode, OP.call, ...uleb(this.h.setca)]; }
   getCa() { return [...get(XER), ...c(29), OP.i32_shr_u, ...c(1), OP.i32_and]; }
-  // dst = x + y + cin with carry-out into XER[CA]
-  add3(dst, x, y, cin) {
+  add3(dst, x, y, cin) { // dst = x + y + cin, carry -> XER[CA]
     const u64 = (e) => [...e, OP.i64_extend_i32_u];
-    return [...u64(x), ...u64(y), I64_ADD, ...u64(cin), I64_ADD, ...tee(T64),
-      OP.i32_wrap_i64, ...set(dst), ...this.setCa([...get(T64), OP.i64_const, 32, OP.i64_shr_u, OP.i32_wrap_i64])];
+    return [...u64(x), ...u64(y), I64_ADD, ...u64(cin), I64_ADD, ...lset(T64),
+      ...wr(dst, [...lget(T64), OP.i32_wrap_i64]), ...this.setCa([...lget(T64), OP.i64_const, 32, OP.i64_shr_u, OP.i32_wrap_i64])];
   }
-
-  cond(i) { // leaves branch-taken condition (i32) on stack; handles CTR decrement for bc/bclr
-    const BO = i.d, o = [];
-    const parts = [];
+  cond(i) {
+    const BO = i.d, o = [], parts = [];
     if (i.op !== 'bcctr' && !(BO & 4)) {
-      o.push(...get(CTR), ...c(1), OP.i32_sub, ...set(CTR));
+      o.push(...wr(CTR, [...get(CTR), ...c(1), OP.i32_sub]));
       parts.push([...get(CTR), ...(BO & 2 ? [OP.i32_eqz] : [...c(0), OP.i32_ne])]);
     }
     if (!(BO & 16)) {
@@ -203,30 +176,21 @@ export class Recompiler {
   }
 
   insn(i, ctx) {
-    const R = (n) => get(n), rA0 = i.a ? R(i.a) : c(0);
-    const ea = [...rA0, ...c(i.simm), OP.i32_add];
-    const eax = [...rA0, ...R(i.b), OP.i32_add];
-    const ld = (addr, kind, d, upd) => {
-      const o = [...addr, ...tee(T0), ...phys()];
-      if (kind === 32) o.push(...mem(OP.i32_load), ...bswap32());
-      else if (kind === 8) o.push(...mem(OP.i32_load8_u));
-      else { o.push(...mem(OP.i32_load16_u), ...bswap16()); if (kind === -16) o.push(OP.i32_extend16_s); }
-      o.push(...set(d)); if (upd) o.push(...get(T0), ...set(i.a));
-      return o;
-    };
-    const st = (addr, kind, upd) => {
-      const o = [...addr, ...tee(T0), ...phys(), ...R(i.d)];
-      if (kind === 32) o.push(...bswap32(), ...mem(OP.i32_store));
-      else if (kind === 8) o.push(...mem(OP.i32_store8));
-      else o.push(...bswap16(), ...mem(OP.i32_store16));
-      if (upd) o.push(...get(T0), ...set(i.a));
-      return o;
-    };
-    const bin = (dst, x, y, op, rc = i.rc) => [...x, ...y, op, ...set(dst), ...(rc ? this.record(dst) : [])];
-    const un = (dst, code, rc = i.rc) => [...code, ...set(dst), ...(rc ? this.record(dst) : [])];
+    const R = get, rA0 = i.a ? R(i.a) : c(0), D = i.d, A = i.a, B = i.b, h = this.h;
+    const ea = [...rA0, ...c(i.simm), OP.i32_add], eax = [...rA0, ...R(B), OP.i32_add];
+    const call = (f) => [OP.call, ...uleb(f)];
+    const ldFn = { 32: h.ld32, 8: h.ld8, 16: h.ld16, [-16]: h.ld16s };
+    const stFn = { 32: h.st32, 8: h.st8, 16: h.st16 };
+    const ld = (addr, kind, d, upd) => upd
+      ? [...addr, ...lset(T0), ...wr(d, [...lget(T0), ...call(ldFn[kind])]), ...wr(A, lget(T0))]
+      : wr(d, [...addr, ...call(ldFn[kind])]);
+    const st = (addr, kind, upd) => upd
+      ? [...addr, ...lset(T0), ...lget(T0), ...R(D), ...call(stFn[kind]), ...wr(A, lget(T0))]
+      : [...addr, ...R(D), ...call(stFn[kind])];
+    const un = (dst, code, rc = i.rc) => [...wr(dst, code), ...(rc ? this.record(dst) : [])];
+    const bin = (dst, x, y, op) => un(dst, [...x, ...y, op]);
     const not = (e) => [...e, ...c(-1), OP.i32_xor];
     const rot = (x, sh) => [...x, ...sh, OP.i32_rotl];
-    const D = i.d, A = i.a, B = i.b;
     const rc = (dst) => (i.rc ? this.record(dst) : []);
 
     switch (i.op) {
@@ -252,12 +216,8 @@ export class Recompiler {
         const ext = i.op === 'mulhw' ? OP.i64_extend_i32_s : OP.i64_extend_i32_u;
         return un(D, [...R(A), ext, ...R(B), ext, OP.i64_mul, OP.i64_const, 32, OP.i64_shr_u, OP.i32_wrap_i64]);
       }
-      case 'divw': // overflow/zero -> (a<0 ? -1 : 0), matching Gekko/Dolphin
-        return un(D, [...R(B), OP.i32_eqz, ...R(A), ...c(0x80000000), OP.i32_eq, ...R(B), ...c(-1), OP.i32_eq, OP.i32_and, OP.i32_or,
-          OP.if, T.i32, ...R(A), ...c(31), OP.i32_shr_s, OP.else, ...R(A), ...R(B), OP.i32_div_s, OP.end]);
-      case 'divwu':
-        return un(D, [...R(B), OP.i32_eqz, OP.if, T.i32, ...c(0), OP.else, ...R(A), ...R(B), OP.i32_div_u, OP.end]);
-      // logical (rS = i.d, rA = dst)
+      case 'divw': return un(D, [...R(A), ...R(B), ...call(h.divw)]);
+      case 'divwu': return un(D, [...R(A), ...R(B), ...call(h.divwu)]);
       case 'ori': return un(A, [...R(D), ...c(i.uimm), OP.i32_or], 0);
       case 'oris': return un(A, [...R(D), ...c(i.uimm << 16), OP.i32_or], 0);
       case 'xori': return un(A, [...R(D), ...c(i.uimm), OP.i32_xor], 0);
@@ -275,27 +235,11 @@ export class Recompiler {
       case 'extsb': return un(A, [...R(D), OP.i32_extend8_s]);
       case 'extsh': return un(A, [...R(D), OP.i32_extend16_s]);
       case 'cntlzw': return un(A, [...R(D), OP.i32_clz]);
-      case 'slw': case 'srw': // shift amounts 32..63 give 0
+      case 'slw': case 'srw':
         return un(A, [...R(D), ...R(B), i.op === 'slw' ? OP.i32_shl : OP.i32_shr_u, ...c(0),
           ...R(B), ...c(32), OP.i32_and, OP.i32_eqz, OP.select]);
-      case 'srawi': {
-        const n = B;
-        if (n === 0) return [...un(A, R(D)), ...this.setCa(c(0))];
-        return [...R(D), ...set(T1),
-          ...this.setCa([...get(T1), ...c(0), OP.i32_lt_s, ...get(T1), ...c((1 << n) - 1), OP.i32_and, ...c(0), OP.i32_ne, OP.i32_and]),
-          ...un(A, [...get(T1), ...c(n), OP.i32_shr_s])];
-      }
-      case 'sraw': // n = rB & 63; n>31 -> sign fill
-        return [...R(D), ...set(T1), ...R(B), ...c(63), OP.i32_and, ...set(T0),
-          ...get(T0), ...c(31), OP.i32_gt_u,
-          OP.if, VOID,
-            ...this.setCa([...get(T1), ...c(0), OP.i32_lt_s]),
-            ...get(T1), ...c(31), OP.i32_shr_s, ...set(A),
-          OP.else,
-            ...this.setCa([...get(T1), ...c(0), OP.i32_lt_s,
-              ...get(T1), ...c(1), ...get(T0), OP.i32_shl, ...c(1), OP.i32_sub, OP.i32_and, ...c(0), OP.i32_ne, OP.i32_and]),
-            ...get(T1), ...get(T0), OP.i32_shr_s, ...set(A),
-          OP.end, ...rc(A)];
+      case 'srawi': case 'sraw': // helper writes rA and CA
+        return [...R(D), ...(i.op === 'srawi' ? c(B) : [...R(B), ...c(63), OP.i32_and]), ...c(slot(A)), ...call(h.sraw), ...rc(A)];
       case 'rlwinm': return un(A, [...rot(R(D), c(B)), ...c(mask(i.mb, i.me)), OP.i32_and]);
       case 'rlwnm': return un(A, [...rot(R(D), R(B)), ...c(mask(i.mb, i.me)), OP.i32_and]);
       case 'rlwimi': { const m = mask(i.mb, i.me);
@@ -304,7 +248,6 @@ export class Recompiler {
       case 'cmpli': return this.setCr(i.crf, this.cmpNib(R(A), c(i.uimm), true));
       case 'cmp': return this.setCr(i.crf, this.cmpNib(R(A), R(B), false));
       case 'cmpl': return this.setCr(i.crf, this.cmpNib(R(A), R(B), true));
-      // memory
       case 'lwz': return ld(ea, 32, D); case 'lwzu': return ld(ea, 32, D, 1);
       case 'lwzx': return ld(eax, 32, D); case 'lwzux': return ld(eax, 32, D, 1);
       case 'lbz': return ld(ea, 8, D); case 'lbzu': return ld(ea, 8, D, 1);
@@ -319,69 +262,52 @@ export class Recompiler {
       case 'stbx': return st(eax, 8); case 'stbux': return st(eax, 8, 1);
       case 'sth': return st(ea, 16); case 'sthu': return st(ea, 16, 1);
       case 'sthx': return st(eax, 16); case 'sthux': return st(eax, 16, 1);
-      case 'lmw': case 'stmw': {
-        const o = [...ea, ...set(T1)];
-        for (let k = D, off = 0; k < 32; k++, off += 4) {
-          if (i.op === 'lmw') o.push(...get(T1), ...c(off), OP.i32_add, ...phys(), ...mem(OP.i32_load), ...bswap32(), ...set(k));
-          else o.push(...get(T1), ...c(off), OP.i32_add, ...phys(), ...R(k), ...bswap32(), ...mem(OP.i32_store));
-        }
-        return o;
-      }
-      case 'dcbz': {
-        const o = [...eax, ...c(~31), OP.i32_and, ...phys(), ...set(T1)];
-        for (let k = 0; k < 32; k += 4) o.push(...get(T1), ...c(0), ...mem(OP.i32_store, k));
-        return o;
-      }
-      // SPR / CR
+      case 'lmw': case 'stmw': return [...ea, ...c(D), ...call(i.op === 'lmw' ? h.lmw : h.stmw)];
+      case 'dcbz': return [...eax, ...call(h.dcbz)];
       case 'mfspr':
-        if (i.spr === 8) return un(D, get(LR), 0); if (i.spr === 9) return un(D, get(CTR), 0);
-        if (i.spr === 1) return un(D, get(XER), 0);
-        return un(D, [...c(STATE + S.SPR + i.spr * 4), ...mem(OP.i32_load)], 0);
+        if (i.spr === 8) return un(D, R(LR), 0); if (i.spr === 9) return un(D, R(CTR), 0);
+        if (i.spr === 1) return un(D, R(XER), 0);
+        return un(D, [...c(0), ...mem(OP.i32_load, STATE + S.SPR + i.spr * 4)], 0);
       case 'mtspr':
         if (i.spr === 8) return un(LR, R(D), 0); if (i.spr === 9) return un(CTR, R(D), 0);
         if (i.spr === 1) return un(XER, R(D), 0);
-        return [...c(STATE + S.SPR + i.spr * 4), ...R(D), ...mem(OP.i32_store)];
-      case 'mfcr': return un(D, get(CR), 0);
+        return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S.SPR + i.spr * 4)];
+      case 'mfcr': return un(D, R(CR), 0);
       case 'mtcrf': { let m = 0; for (let f = 0; f < 8; f++) if (i.crm & (0x80 >> f)) m |= 0xf << (28 - 4 * f);
-        return un(CR, [...R(D), ...c(m), OP.i32_and, ...get(CR), ...c(~m), OP.i32_and, OP.i32_or], 0); }
-      case 'mcrf': return this.setCr(i.crf, [...get(CR), ...c(28 - 4 * i.crfS), OP.i32_shr_u, ...c(0xf), OP.i32_and]);
+        return un(CR, [...R(D), ...c(m), OP.i32_and, ...R(CR), ...c(~m), OP.i32_and, OP.i32_or], 0); }
+      case 'mcrf': return this.setCr(i.crf, [...R(CR), ...c(28 - 4 * i.crfS), OP.i32_shr_u, ...c(0xf), OP.i32_and]);
       case 'crand': case 'crandc': case 'creqv': case 'crnand': case 'crnor': case 'cror': case 'crorc': case 'crxor': {
-        const bit = (b) => [...get(CR), ...c(31 - b), OP.i32_shr_u, ...c(1), OP.i32_and];
+        const bit = (b) => [...R(CR), ...c(31 - b), OP.i32_shr_u, ...c(1), OP.i32_and];
         const x = bit(A), y = bit(B), ny = [...y, ...c(1), OP.i32_xor];
         const v = { crand: [...x, ...y, OP.i32_and], crandc: [...x, ...ny, OP.i32_and], cror: [...x, ...y, OP.i32_or],
           crorc: [...x, ...ny, OP.i32_or], crxor: [...x, ...y, OP.i32_xor], creqv: [...x, ...y, OP.i32_xor, ...c(1), OP.i32_xor],
           crnand: [...x, ...y, OP.i32_and, ...c(1), OP.i32_xor], crnor: [...x, ...y, OP.i32_or, ...c(1), OP.i32_xor] }[i.op];
         const s = 31 - D;
-        return un(CR, [...get(CR), ...c(~(1 << s)), OP.i32_and, ...v, ...c(s), OP.i32_shl, OP.i32_or], 0);
+        return un(CR, [...R(CR), ...c(~(1 << s)), OP.i32_and, ...v, ...c(s), OP.i32_shl, OP.i32_or], 0);
       }
-      case 'mfmsr': return un(D, [...c(STATE + S.MSR), ...mem(OP.i32_load)], 0);
-      case 'mtmsr': return [...c(STATE + S.MSR), ...R(D), ...mem(OP.i32_store)];
-      case 'mftb': return un(D, [...c(i.spr), OP.call, ...uleb(this.imp.mftb)], 0);
-      case 'sc': return [...flush(), ...c(STATE + S.PC), ...c(i.pc + 4), ...mem(OP.i32_store), OP.call, ...uleb(this.imp.sc), ...reload()];
-      // branches
+      case 'mfmsr': return un(D, [...c(0), ...mem(OP.i32_load, STATE + S.MSR)], 0);
+      case 'mtmsr': return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S.MSR)];
+      case 'mftb': return un(D, [...c(i.spr), ...call(this.imp.mftb)], 0);
+      case 'sc': return [...c(0), ...c(i.pc + 4), ...mem(OP.i32_store, STATE + S.PC), ...call(this.imp.sc)];
       case 'b': {
         const next = i.pc + 4;
         if (i.lk) {
-          if (i.target === next) return un(LR, c(next), 0); // "bl $+4" = get PC idiom
-          return [...un(LR, c(next), 0), ...this.call(i.target)];
+          if (i.target === next) return un(LR, c(next), 0);
+          return [...un(LR, c(next), 0), ...this.callTo(i.target)];
         }
         return this.jump(i.target, ctx);
       }
       case 'bc': {
         const next = i.pc + 4;
-        const body = i.lk ? [...un(LR, c(next), 0), ...this.call(i.target)] : this.jump(i.target, ctx);
-        // if adds one label level for any `br` inside
-        const fixed = i.lk ? body : this.jumpIn(i.target, ctx, 1);
-        return [...this.cond(i), OP.if, VOID, ...fixed, OP.end];
+        const body = i.lk ? [...un(LR, c(next), 0), ...this.callTo(i.target)] : this.jump(i.target, { ...ctx, loopDepth: ctx.loopDepth + 1 });
+        return [...this.cond(i), OP.if, VOID, ...body, OP.end];
       }
       case 'bclr': case 'bcctr': {
-        const next = i.pc + 4;
-        const tgtReg = i.op === 'bclr' ? LR : CTR;
+        const next = i.pc + 4, tgtReg = i.op === 'bclr' ? LR : CTR;
         let body;
-        if (i.lk) body = [...get(tgtReg), ...c(~3), OP.i32_and, ...set(T1), ...un(LR, c(next), 0),
-          ...flush(), ...get(T1), OP.call, ...uleb(this.imp.icall), ...reload()];
-        else if (i.op === 'bclr') body = [...flush(), OP.return];
-        else body = [...flush(), ...get(CTR), ...c(~3), OP.i32_and, OP.call, ...uleb(this.imp.icall), OP.return];
+        if (i.lk) body = [...R(tgtReg), ...c(~3), OP.i32_and, ...lset(T1), ...un(LR, c(next), 0), ...lget(T1), ...call(this.imp.icall)];
+        else if (i.op === 'bclr') body = [OP.return];
+        else body = [...R(CTR), ...c(~3), OP.i32_and, ...call(this.imp.icall), OP.return];
         if ((i.d & 0x14) === 0x14) return body;
         return [...this.cond(i), OP.if, VOID, ...body, OP.end];
       }
@@ -389,10 +315,58 @@ export class Recompiler {
         if (NOPS.has(i.op)) return [];
         const fp = i.op ? emitFpu(this, i) : null;
         if (fp) return fp;
+        const key = i.op ?? `op${i.w >>> 26}`;
+        this.stats.unimplemented.set(key, (this.stats.unimplemented.get(key) ?? 0) + 1);
+        return [...c(i.pc), ...c(i.w), ...call(this.imp.unimpl), OP.unreachable];
       }
-        this.stats.unimplemented.set(i.op ?? `op${i.w >>> 26}`, (this.stats.unimplemented.get(i.op ?? `op${i.w >>> 26}`) ?? 0) + 1);
-        return [...flush(), ...c(i.pc), ...c(i.w), OP.call, ...uleb(this.imp.unimpl), OP.unreachable];
     }
   }
-  jumpIn(tgt, ctx, extra) { return this.jump(tgt, { ...ctx, loopDepth: ctx.loopDepth + extra }); }
+}
+
+// ---- per-module helper functions (integer side) ----
+const L = (n) => [OP.local_get, n], LS = (n) => [OP.local_set, n], LT = (n) => [OP.local_tee, n];
+export const physL = (n) => [...L(n), ...c(RAM_MASK), OP.i32_and];
+export const bsw32 = (t) => [...LT(t), ...c(0xff00ff00), OP.i32_and, ...c(8), OP.i32_rotl, ...L(t), ...c(0x00ff00ff), OP.i32_and, ...c(8), OP.i32_rotr, OP.i32_or];
+export const bsw16 = (t) => [...LT(t), ...c(0xff), OP.i32_and, ...c(8), OP.i32_shl, ...L(t), ...c(8), OP.i32_shr_u, ...c(0xff), OP.i32_and, OP.i32_or];
+const XERM = [...c(0), ...mem(OP.i32_load, STATE + S.XER)];
+const CRM = [...c(0), ...mem(OP.i32_load, STATE + S.CR)];
+
+function buildHelpers(mb) {
+  const I = T.i32, h = {};
+  const def = (name, params, results, locals, body) => { h[name] = mb.declare(params, results); mb.define(h[name], locals, body); };
+  def('ld32', [I], [I], [I], [...physL(0), ...mem(OP.i32_load, RAM_BASE), ...bsw32(1)]);
+  def('ld16', [I], [I], [I], [...physL(0), ...mem(OP.i32_load16_u, RAM_BASE), ...bsw16(1)]);
+  def('ld16s', [I], [I], [I], [...physL(0), ...mem(OP.i32_load16_u, RAM_BASE), ...bsw16(1), OP.i32_extend16_s]);
+  def('ld8', [I], [I], [], [...physL(0), ...mem(OP.i32_load8_u, RAM_BASE)]);
+  def('st32', [I, I], [], [], [...physL(0), ...L(1), ...bsw32(1), ...mem(OP.i32_store, RAM_BASE)]);
+  def('st16', [I, I], [], [], [...physL(0), ...L(1), ...bsw16(1), ...mem(OP.i32_store16, RAM_BASE)]);
+  def('st8', [I, I], [], [], [...physL(0), ...L(1), ...mem(OP.i32_store8, RAM_BASE)]);
+  const nib = (lt, gt) => [...c(8), ...c(4), ...c(2), ...L(0), ...L(1), gt, OP.select, ...L(0), ...L(1), lt, OP.select, ...XERM, ...c(31), OP.i32_shr_u, OP.i32_or];
+  def('cmps', [I, I], [I], [], nib(OP.i32_lt_s, OP.i32_gt_s));
+  def('cmpu', [I, I], [I], [], nib(OP.i32_lt_u, OP.i32_gt_u));
+  // setcr(nibble, shift)
+  def('setcr', [I, I], [], [], [...c(0), ...CRM, ...c(0xf), ...L(1), OP.i32_shl, ...c(-1), OP.i32_xor, OP.i32_and, ...L(0), ...L(1), OP.i32_shl, OP.i32_or, ...mem(OP.i32_store, STATE + S.CR)]);
+  def('rec', [I], [], [], [...L(0), ...c(0), OP.call, ...uleb(h.cmps), ...c(28), OP.call, ...uleb(h.setcr)]);
+  // setca(bit)
+  def('setca', [I], [], [], [...c(0), ...XERM, ...c(~CA_BIT), OP.i32_and, ...L(0), ...c(29), OP.i32_shl, OP.i32_or, ...mem(OP.i32_store, STATE + S.XER)]);
+  // sraw(x, n (0..63), slotA): writes rA and CA
+  def('sraw', [I, I, I], [], [], [
+    ...L(1), ...c(31), OP.i32_gt_u, OP.if, VOID,
+      ...L(0), ...c(0), OP.i32_lt_s, OP.call, ...uleb(h.setca),
+      ...L(2), ...L(0), ...c(31), OP.i32_shr_s, ...mem(OP.i32_store),
+    OP.else,
+      ...L(0), ...c(0), OP.i32_lt_s, ...L(0), ...c(1), ...L(1), OP.i32_shl, ...c(1), OP.i32_sub, OP.i32_and, ...c(0), OP.i32_ne, OP.i32_and, OP.call, ...uleb(h.setca),
+      ...L(2), ...L(0), ...L(1), OP.i32_shr_s, ...mem(OP.i32_store),
+    OP.end]);
+  def('divw', [I, I], [I], [], [...L(1), OP.i32_eqz, ...L(0), ...c(0x80000000), OP.i32_eq, ...L(1), ...c(-1), OP.i32_eq, OP.i32_and, OP.i32_or,
+    OP.if, T.i32, ...L(0), ...c(31), OP.i32_shr_s, OP.else, ...L(0), ...L(1), OP.i32_div_s, OP.end]);
+  def('divwu', [I, I], [I], [], [...L(1), OP.i32_eqz, OP.if, T.i32, ...c(0), OP.else, ...L(0), ...L(1), OP.i32_div_u, OP.end]);
+  // lmw/stmw(ea, firstReg)
+  const loopRegs = (body) => [OP.block, VOID, OP.loop, VOID, ...L(1), ...c(32), OP.i32_ge_u, OP.br_if, 1, ...body,
+    ...L(0), ...c(4), OP.i32_add, ...LS(0), ...L(1), ...c(1), OP.i32_add, ...LS(1), OP.br, 0, OP.end, OP.end];
+  def('lmw', [I, I], [], [], loopRegs([...L(1), ...c(2), OP.i32_shl, ...L(0), OP.call, ...uleb(h.ld32), ...mem(OP.i32_store, STATE)]));
+  def('stmw', [I, I], [], [], loopRegs([...L(0), ...L(1), ...c(2), OP.i32_shl, ...mem(OP.i32_load, STATE), OP.call, ...uleb(h.st32)]));
+  def('dcbz', [I], [], [], (() => { const o = [...L(0), ...c(~31), OP.i32_and, ...LS(0)];
+    for (let k = 0; k < 32; k += 4) o.push(...L(0), ...c(k), OP.i32_add, ...c(0), OP.call, ...uleb(h.st32)); return o; })());
+  return h;
 }

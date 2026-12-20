@@ -79,7 +79,7 @@
             <div class="stat"><b>${s.functions.toLocaleString()}</b><small>functions</small></div>
             <div class="stat"><b>${s.instructions.toLocaleString()}</b><small>instructions</small></div>
             <div class="stat"><b>${pct}%</b><small>instructions supported</small></div>
-            <div class="stat"><b>${s.wasmMB} MB</b><small>WebAssembly output</small></div>
+            <div class="stat"><b>${s.wasmMB} MB</b><small>WebAssembly in ${s.modules} modules</small></div>
             <div class="stat"><b>${(s.translateMs / 1000).toFixed(1)} s</b><small>translate</small></div>
             <div class="stat"><b>${(s.wasmCompileMs / 1000).toFixed(1)} s</b><small>Safari compile</small></div>
           </div>

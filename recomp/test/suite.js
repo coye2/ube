@@ -3,25 +3,25 @@
 let log = console.log;
 import { Asm } from './asm.js';
 import { Runtime } from '../src/runtime.js';
-import { Interp, STATE, S, RAM_MASK } from '../src/ppc.js';
+import { Interp, STATE, S, RAM_MASK, phys } from '../src/ppc.js';
 
 const SENTINEL = 0x80fffff0, STACK = 0x80400000, DATA = 0x80200000;
 let pass = 0, fail = 0;
 const hex = (v) => '0x' + (v >>> 0).toString(16);
 
-function makePair(words, base, entries) {
+function makePair(words, base, entries, chunkInsns) {
   const rt = new Runtime({ onUnimpl: (pc, w) => { throw new Error(`unimpl ${hex(w)} @${hex(pc)}`); } });
   rt.loadRaw(base, words);
-  const stats = rt.compileAll(entries);
+  const stats = rt.compileAll(entries, chunkInsns);
   const imem = new Uint8Array(rt.memory.buffer.byteLength);
   const idv = new DataView(imem.buffer);
-  words.forEach((w, k) => idv.setUint32((base + 4 * k) & RAM_MASK, w));
+  words.forEach((w, k) => idv.setUint32(phys(base + 4 * k), w));
   return { rt, interp: new Interp(imem), stats };
 }
 
 function runBoth(pair, entry, regs, data = null) {
   const { rt, interp } = pair;
-  if (data) { rt.u8.set(data, DATA & RAM_MASK); interp.m.set(data, DATA & RAM_MASK); }
+  if (data) { rt.u8.set(data, phys(DATA)); interp.m.set(data, phys(DATA)); }
   for (let k = 0; k < 32; k++) { rt.reg(k, regs[k] ?? 0); interp.r[k] = regs[k] ?? 0; }
   for (const [n, v] of [['LR', SENTINEL], ['CTR', regs.ctr ?? 0], ['CR', regs.cr ?? 0], ['XER', regs.xer ?? 0]]) rt.spr(n, v);
   interp.lr = SENTINEL; interp.ctr = (regs.ctr ?? 0) >>> 0; interp.cr = (regs.cr ?? 0) >>> 0; interp.xer = (regs.xer ?? 0) >>> 0;
@@ -44,7 +44,7 @@ function runBoth(pair, entry, regs, data = null) {
   }
   if (rt.spr('FPSCR') !== interp.fpscr >>> 0) diffs.push(`FPSCR: wasm ${hex(rt.spr('FPSCR'))} interp ${hex(interp.fpscr)}`);
   if (data) for (let k = 0; k < data.length; k++) {
-    const a = (DATA & RAM_MASK) + k;
+    const a = phys(DATA) + k;
     if (rt.u8[a] !== interp.m[a]) { diffs.push(`mem+${k}: wasm ${rt.u8[a]} interp ${interp.m[a]}`); break; }
   }
   return diffs;
@@ -86,9 +86,13 @@ function handPrograms() {
   // strlen + halfword sign handling
   A.label('strlen').addi(4, 3, -1).label('sl2').D(35, 5, 4, 1).cmpwi(0, 5, 0).bne(0, 'sl2').subf(3, 3, 4).lha(6, 0, 7).lhz(8, 0, 7).blr();
 
+  // cross-module direct call: r3 = sum(r3) + sum(r3)
+  A.label('twice').mflr(0).stw(0, 4, 1).stwu(1, -16, 1).stw(31, 12, 1).mr(31, 3).bl('sum').mr(4, 3).stw(4, 8, 1)
+    .mr(3, 31).bl('sum').lwz(4, 8, 1).add(3, 3, 4).lwz(31, 12, 1).addi(1, 1, 16).lwz(0, 4, 1).mtlr(0).blr();
   const words = A.words();
   const L = (n) => A.addr(n);
-  const pair = makePair(words, A.base, ['fact', 'sum', 'sort', 'add64', 'sw2', 'fp', 'strlen'].map(L));
+  const pair = makePair(words, A.base, ['fact', 'sum', 'sort', 'add64', 'sw2', 'fp', 'strlen', 'twice'].map(L), 1);
+  log('hand programs: ' + pair.stats.modules + ' modules');
   log('hand programs compiled:', JSON.stringify({ ...pair.stats, unimplemented: Object.fromEntries(pair.stats.unimplemented) }));
 
   const reg = (o) => { const r = []; r[1] = STACK; Object.assign(r, o); return r; };
@@ -101,6 +105,8 @@ function handPrograms() {
   check('add64', runBoth(pair, L('add64'), reg({ 3: 1, 4: 0xffffffff, 5: 2, 6: 5 })));
   for (const n of [0, 1, 2]) check(`switch(${n})`, runBoth(pair, L('sw2'), reg({ 3: n })));
   check('funcptr', runBoth(pair, L('fp'), reg({ 3: 6 })));
+  check('cross-module call', runBoth(pair, L('twice'), reg({ 3: 10 })));
+  pair.rt.reg(3) === 110 || check('twice value', ['wrong value ' + pair.rt.reg(3)]);
   const s = new Uint8Array(32); s.set(new TextEncoder().encode('GameCube!'), 0); s[20] = 0xff; s[21] = 0x80;
   check('strlen', runBoth(pair, L('strlen'), reg({ 3: DATA, 7: DATA + 20 }), s));
 }
@@ -139,7 +145,7 @@ function fuzz(count, seed) {
     }
     A.label(`p${p}_${len}`).blr();
   }
-  const pair = makePair(A.words(), base, entries);
+  const pair = makePair(A.words(), base, entries, 2000);
   log(`fuzz: ${count} programs, ${pair.stats.instructions} insns, wasm ${pair.stats.wasmBytes} bytes, translate ${pair.stats.translateMs}ms, compile ${pair.stats.wasmCompileMs}ms`);
   const data = new Uint8Array(128);
   for (let p = 0; p < count; p++) {

@@ -3,9 +3,11 @@ import { decodeFp, FP_X31, fpuStep, Fprs } from './fpu.js';
 // The interpreter is the ground truth the recompiler is tested against.
 
 export const RAM_MASK = 0x01ffffff;        // 32 MiB window; 0x80000000/0xC0000000 mirrors fold onto it
-export const STATE = 0x02000000;           // CPU state block inside the same linear memory
+export const STATE = 0;                    // CPU state block at the bottom of linear memory (short wasm offsets)
+export const RAM_BASE = 0x10000;           // guest RAM starts here
+export const phys = (a) => (a & RAM_MASK) + RAM_BASE;
 export const S = { LR: 128, CTR: 132, CR: 136, XER: 140, PC: 144, MSR: 148, FPSCR: 152, FPR: 0x200, SPR: 0x400 };
-export const MEM_PAGES = (STATE + 0x2000) / 65536 + 1;
+export const MEM_PAGES = (RAM_BASE + RAM_MASK + 1) / 65536;
 
 const ARITH = new Set([8, 10, 11, 40, 75, 104, 136, 138, 200, 202, 232, 234, 235, 266, 459, 491]);
 
@@ -66,12 +68,12 @@ export class Interp {
     this.r = new Int32Array(32); this.f = new Fprs(); this.fpscr = 0; this.lr = 0; this.ctr = 0; this.cr = 0; this.xer = 0; this.pc = 0;
     this.host = host;
   }
-  ld32(a) { return this.dv.getUint32(a & RAM_MASK); }
-  ld16(a) { return this.dv.getUint16(a & RAM_MASK); }
-  ld8(a) { return this.dv.getUint8(a & RAM_MASK); }
-  st32(a, v) { this.dv.setUint32(a & RAM_MASK, v >>> 0); }
-  st16(a, v) { this.dv.setUint16(a & RAM_MASK, v & 0xffff); }
-  st8(a, v) { this.dv.setUint8(a & RAM_MASK, v & 0xff); }
+  ld32(a) { return this.dv.getUint32(phys(a)); }
+  ld16(a) { return this.dv.getUint16(phys(a)); }
+  ld8(a) { return this.dv.getUint8(phys(a)); }
+  st32(a, v) { this.dv.setUint32(phys(a), v >>> 0); }
+  st16(a, v) { this.dv.setUint16(phys(a), v & 0xffff); }
+  st8(a, v) { this.dv.setUint8(phys(a), v & 0xff); }
   get ca() { return (this.xer >>> 29) & 1; }
   set ca(c) { this.xer = ((this.xer & ~0x20000000) | ((c & 1) << 29)) >>> 0; }
   setcr(f, nib) { const s = 28 - 4 * f; this.cr = ((this.cr & ~(0xf << s)) | (nib << s)) >>> 0; }
@@ -233,5 +235,5 @@ export function parseDol(bytes) {
   return { sections, bssAddr: dv.getUint32(0xd8), bssSize: dv.getUint32(0xdc), entry: dv.getUint32(0xe0) };
 }
 export function loadDol(dol, bytes, mem) {
-  for (const s of dol.sections) mem.set(bytes.subarray(s.off, s.off + s.size), s.addr & RAM_MASK);
+  for (const s of dol.sections) mem.set(bytes.subarray(s.off, s.off + s.size), phys(s.addr));
 }

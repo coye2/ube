@@ -39,7 +39,7 @@ export const OP = {
 export const VOID = 0x40;
 
 export class ModuleBuilder {
-  constructor() { this.types = []; this.imports = []; this.funcs = []; this.exports = []; this.memImport = null; }
+  constructor() { this.types = []; this.imports = []; this.funcs = []; this.exports = []; this.memImport = null; this.tableImport = null; this.elems = []; }
   type(params, results) {
     const key = params.join(',') + '>' + results.join(',');
     let i = this.types.findIndex((t) => t.key === key);
@@ -52,6 +52,8 @@ export class ModuleBuilder {
     return this.imports.filter((x) => x.kind === 0).length - 1;
   }
   importMemory(mod, name, minPages) { this.memImport = { mod, name, minPages }; }
+  importTable(mod, name, minSize) { this.tableImport = { mod, name, minSize }; }
+  elem(slot, funcIdx) { this.elems.push([slot, funcIdx]); }
   numImportedFuncs() { return this.imports.filter((x) => x.kind === 0).length; }
   // Reserve a function index; body filled later.
   declare(params, results) {
@@ -61,26 +63,37 @@ export class ModuleBuilder {
   }
   define(idx, locals, body) {
     const f = this.funcs[idx - this.numImportedFuncs()];
-    f.locals = locals; f.body = body;
+    // compress locals into runs and store the finished body as bytes (keeps memory small)
+    const runs = [];
+    for (const t of locals) { const r = runs[runs.length - 1]; if (r && r[1] === t) r[0]++; else runs.push([1, t]); }
+    const head = vec(runs.map(([n, t]) => [...uleb(n), t]));
+    const len = head.length + body.length + 1, pre = uleb(len);
+    const b = new Uint8Array(pre.length + len);
+    b.set(pre, 0); b.set(head, pre.length); b.set(body, pre.length + head.length); b[b.length - 1] = OP.end;
+    f.bytes = b;
   }
   exportFunc(name, idx) { this.exports.push({ name, kind: 0, idx }); }
 
   build() {
-    const out = [0x00, 0x61, 0x73, 0x6d, 0x01, 0, 0, 0];
-    app(out, section(1, vec(this.types.map((t) => [0x60, ...vec(t.params.map((x) => [x])), ...vec(t.results.map((x) => [x]))]))));
+    const parts = [new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0, 0, 0])];
+    const sec = (id, bytes) => { parts.push(new Uint8Array([id, ...uleb(bytes.length)])); parts.push(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)); };
+    sec(1, vec(this.types.map((t) => [0x60, ...vec(t.params.map((x) => [x])), ...vec(t.results.map((x) => [x]))])));
     const imps = this.imports.map((im) => [...str(im.mod), ...str(im.name), 0x00, ...uleb(im.type)]);
     if (this.memImport) imps.push([...str(this.memImport.mod), ...str(this.memImport.name), 0x02, 0x00, ...uleb(this.memImport.minPages)]);
-    app(out, section(2, vec(imps)));
-    app(out, section(3, vec(this.funcs.map((f) => uleb(f.type)))));
-    app(out, section(7, vec(this.exports.map((e) => [...str(e.name), e.kind, ...uleb(e.idx)]))));
-    const bodies = this.funcs.map((f) => {
-      // compress locals into runs
-      const runs = [];
-      for (const t of f.locals) { const r = runs[runs.length - 1]; if (r && r[1] === t) r[0]++; else runs.push([1, t]); }
-      const b = [...vec(runs.map(([n, t]) => [...uleb(n), t])), ...f.body, OP.end];
-      return [...uleb(b.length), ...b];
-    });
-    app(out, section(10, vec(bodies)));
-    return new Uint8Array(out);
+    if (this.tableImport) imps.push([...str(this.tableImport.mod), ...str(this.tableImport.name), 0x01, 0x70, 0x00, ...uleb(this.tableImport.minSize)]);
+    sec(2, vec(imps));
+    sec(3, vec(this.funcs.map((f) => uleb(f.type))));
+    sec(7, vec(this.exports.map((e) => [...str(e.name), e.kind, ...uleb(e.idx)])));
+    if (this.elems.length) sec(9, vec(this.elems.map(([slot, fi]) => [0x00, OP.i32_const, ...sleb(slot), OP.end, ...uleb(1), ...uleb(fi)])));
+    // code section, assembled from per-function byte arrays
+    let total = 0; for (const f of this.funcs) total += f.bytes.length;
+    const cnt = uleb(this.funcs.length), code = new Uint8Array(cnt.length + total);
+    code.set(cnt, 0); let off = cnt.length;
+    for (const f of this.funcs) { code.set(f.bytes, off); off += f.bytes.length; f.bytes = null; }
+    sec(10, code);
+    let n = 0; for (const p of parts) n += p.length;
+    const out = new Uint8Array(n); off = 0;
+    for (const p of parts) { out.set(p, off); off += p.length; }
+    return out;
   }
 }

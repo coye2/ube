@@ -1,3 +1,4 @@
+import { phys, STATE, S } from './ppc.js';
 // Gekko floating point + paired singles: decode tables and reference-interpreter semantics.
 // Registers are pairs (ps0, ps1) of doubles. Double ops (opcode 63) write ps0 only;
 // single ops (59) and frsp/lfs write the rounded result to both slots, as on hardware (Dolphin).
@@ -49,28 +50,28 @@ export function fpuStep(m, i) {
   const SIGN = 0x8000000000000000n;
   const cmpNib = (x, y) => (x < y ? 8 : x > y ? 4 : x === y ? 2 : 1);
   const a0 = () => F.p0(A), a1 = () => F.p1(A), b0 = () => F.p0(B), b1 = () => F.p1(B), c0 = () => F.p0(C), c1 = () => F.p1(C);
-  const ldD = (a) => m.dv.getFloat64(a & 0x01ffffff), stD = (a, x) => m.dv.setFloat64(a & 0x01ffffff, x);
-  const gqr = (n) => m.dv.getUint32(0x02000000 + 0x400 + (912 + n) * 4, true);
+  const ldD = (a) => m.dv.getFloat64(phys(a)), stD = (a, x) => m.dv.setFloat64(phys(a), x);
+  const gqr = (n) => m.dv.getUint32(STATE + S.SPR + (912 + n) * 4, true);
   const dq = (a, t, s) => {
-    if (t < 4) return m.dv.getFloat32(a & 0x01ffffff);
+    if (t < 4) return m.dv.getFloat32(phys(a));
     const v = t === 4 ? m.ld8(a) : t === 5 ? m.ld16(a) : t === 6 ? (m.ld8(a) << 24) >> 24 : (m.ld16(a) << 16) >> 16;
     return v * 2 ** -sx6(s);
   };
   const q = (a, t, s, x) => {
-    if (t < 4) { m.dv.setFloat32(a & 0x01ffffff, x); return; }
+    if (t < 4) { m.dv.setFloat32(phys(a), x); return; }
     let y = x * 2 ** sx6(s); const [lo, hi] = QRANGE[t];
     y = Number.isNaN(y) ? 0 : Math.trunc(Math.min(hi, Math.max(lo, y)));
     if (t & 1) m.st16(a, y); else m.st8(a, y);
   };
   switch (op) {
     case 'lfs': case 'lfsu': case 'lfsx': case 'lfsux': {
-      const a = op.endsWith('x') ? eax : ea; F.fill(D, m.dv.getFloat32(a & 0x01ffffff)); if (op.includes('u')) r[A] = a; return true; }
+      const a = op.endsWith('x') ? eax : ea; F.fill(D, m.dv.getFloat32(phys(a))); if (op.includes('u')) r[A] = a; return true; }
     case 'lfd': case 'lfdu': case 'lfdx': case 'lfdux': {
-      const a = op.endsWith('x') ? eax : ea; F.sb0(D, m.dv.getBigUint64(a & 0x01ffffff)); if (op.includes('u')) r[A] = a; return true; }
+      const a = op.endsWith('x') ? eax : ea; F.sb0(D, m.dv.getBigUint64(phys(a))); if (op.includes('u')) r[A] = a; return true; }
     case 'stfs': case 'stfsu': case 'stfsx': case 'stfsux': {
-      const a = op.endsWith('x') ? eax : ea; m.dv.setFloat32(a & 0x01ffffff, F.p0(D)); if (op.includes('u')) r[A] = a; return true; }
+      const a = op.endsWith('x') ? eax : ea; m.dv.setFloat32(phys(a), F.p0(D)); if (op.includes('u')) r[A] = a; return true; }
     case 'stfd': case 'stfdu': case 'stfdx': case 'stfdux': {
-      const a = op.endsWith('x') ? eax : ea; m.dv.setBigUint64(a & 0x01ffffff, F.b0(D)); if (op.includes('u')) r[A] = a; return true; }
+      const a = op.endsWith('x') ? eax : ea; m.dv.setBigUint64(phys(a), F.b0(D)); if (op.includes('u')) r[A] = a; return true; }
     case 'stfiwx': m.st32(eax, Number(F.b0(D) & 0xffffffffn)); return true;
     // double arithmetic -> ps0
     case 'fadd': F.s0(D, a0() + b0()); return true;
