@@ -44,8 +44,15 @@ export function makeReport(rt, reason, ms) {
     const arg = i.target !== undefined ? i.target.toString(16) : i.op?.startsWith('m') && i.op.endsWith('spr') ? 'spr ' + i.spr : `r${i.d} r${i.a} ${i.simm}`;
     loop.push([(a >>> 0).toString(16) + (a === hotPc ? ' ◀' : ''), i.op ?? '?', arg]);
   }
+  // stack trace of the thread that was running: LR, then the saved LRs along the r1 back chain
+  const stack = [(rt.spr('LR') >>> 0).toString(16)];
+  for (let sp = rt.reg(1) >>> 0, n = 0; n < 16 && sp >= 0x80000000 && sp < 0x81800000; n++) {
+    const next = rt.read32(sp) >>> 0; if (!next || next <= sp || next >= 0x81800000) break;
+    stack.push((rt.read32(next + 4) >>> 0).toString(16)); sp = next;
+  }
+  const halted = loop.some((r) => r[0].endsWith('◀')) && loop.findIndex((r) => r[1] === 'sync') >= 0 && loop.filter((r) => r[1] === 'ori').length >= 2;
   return {
-    reason, ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
+    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
     exceptions: [...(rt.excByVec ?? [])].map(([v, n]) => [v.toString(16), n]), timeline: rt.timeline ?? [], rfiJumps: rt.rfiJumps ?? 0, rfiLog: rt.rfiLog ?? [], lastCalls: (rt.callLog ?? []).map((a) => (a >>> 0).toString(16)), lossySwitches: rt.lossySwitches ?? 0, retraces: rt.hw.retraces ?? 0,
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
     hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),

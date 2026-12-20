@@ -37,4 +37,7 @@ hw.read(0xcc005006, 2); hw.write(0xcc00500a, 2, 4); hw.write(0xcc00500a, 2, 0); 
 hw.write(0xcc002030, 4, 0x10000000 | 200); hw.update(0); hw.update(20);
 ok('vi int', (hw.read(0xcc003000, 4) & 0x100) !== 0); hw.write(0xcc002030, 4, 0x10000000 | 200); ok('vi ack', (hw.read(0xcc003000, 4) & 0x100) === 0);
 ok('aram ready', (hw.read(0xcc005016, 2) & 1) === 1);
+// UART debug text: IPL device, write command 0xa0010000, then bytes
+hw.write(0xcc006800, 4, 0); hw.write(0xcc006800, 4, 0x100); exiImm(0xa0010000, 1, 4); exiImm(0x48690a00, 1, 4);
+ok('uart console', hw.console === 'Hi\n', JSON.stringify(hw.console));
 console.log(fail ? `${fail} hardware tests failed` : 'hardware tests OK'); process.exit(fail ? 1 : 0);
