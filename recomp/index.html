@@ -123,6 +123,7 @@
       if (p.console) L.push('Game console (OSReport):\n' + p.console);
       if (p.stack?.length) L.push('Stack (LR, then callers): ' + p.stack.join(' ← '));
       if (p.calls?.length) L.push('Calls and strings:\n' + p.calls.map((c) => '  ' + c).join('\n'));
+      if (p.discReads) L.push(`Disc reads: ${p.discReads.total} (FST ${p.discReads.fstFiles} files)\n  by file: ${p.discReads.files.join(', ')}\n  last:\n` + p.discReads.last.map((x) => '    ' + x).join('\n'));
       if (p.timeline?.length) L.push('Timeline (s: fifo bytes, disc cmds, switches, interrupts, retraces):\n' + p.timeline.map((r) => '  ' + r[0] + ': ' + r.slice(1).join(' ')).join('\n'));
     }
     return L.join('\n');

@@ -22,7 +22,7 @@ export class Hardware {
     this.sram = defaultSram();
     this.aram = aram; // 16 MiB, normally a view into guest linear memory (shared between thread workers)
     this.dspMail = 0; this.dspMailFull = false;
-    this.console = '';
+    this.console = ''; this.diLog = [];
   }
   event(msg) { if (this.events.length < 40) this.events.push(msg); }
   note(kind, a) { const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
@@ -125,7 +125,9 @@ export class Hardware {
     const cmd = this.word(0xcc006008), op = cmd >>> 24;
     if (op === 0xa8) { // read: offset = BUF1 << 2, length = BUF2, DMA to MAR
       const off = this.word(0xcc00600c) * 4, len = this.word(0xcc006010), mar = this.word(0xcc006014) & 0x03ffffe0;
-      if (this.disc && this.ram) this.ram.write(0x80000000 | mar, this.disc.readSync(off, len));
+      const data = this.disc ? this.disc.readSync(off, len) : new Uint8Array(len);
+      if (this.ram) this.ram.write(0x80000000 | mar, data);
+      if (this.diLog.length < 400) this.diLog.push([off, len, mar, [...data.subarray(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')]);
       this.event(`DI read ${len.toString(16)} bytes from disc ${off.toString(16)} -> ${mar.toString(16)}`);
       this.setWord(0xcc006018, 0);
     } else if (op === 0x12) { // inquiry: 32 bytes of drive info
@@ -133,7 +135,7 @@ export class Hardware {
       if (this.ram) this.ram.write(0x80000000 | mar, new Uint8Array(32));
       this.setWord(0xcc006018, 0);
     } else if (op === 0xe0) this.setWord(0xcc006020, 0); // request error: none
-    else this.event(`DI command ${cmd.toString(16)}`);
+    else { this.event(`DI command ${cmd.toString(16)}`); if (this.diLog.length < 400) this.diLog.push([-1, cmd >>> 0, 0, '']); }
     this.setWord(0xcc00601c, cr & ~1);
     this.setWord(0xcc006000, this.word(0xcc006000) | 0x10); // TCINT
     this.raise(INT.DI);
@@ -187,12 +189,12 @@ export class Hardware {
   pending() { return this.cause() & this.word(0xcc003004); }
   serialize() {
     return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
-      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console };
+      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog };
   }
   deserialize(o) {
     this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
     this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull;
-    this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? '';
+    this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? [];
   }
   summary(limit = 12) {
     const byBlock = new Map();

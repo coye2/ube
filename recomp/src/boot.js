@@ -67,9 +67,23 @@ export function makeReport(rt, reason, ms) {
     }
     return `${h}: ${call.op === 'b' && call.lk ? 'bl ' + call.target.toString(16) : call.op ?? '?'}${found.length ? ' · "' + found.join('" "') + '"' : ''}`;
   });
+  // disc reads, named with the game's own file table (FST, pointed to by 0x80000038)
+  const files = [];
+  try {
+    const fst = rt.read32(0x80000038) >>> 0, n = rt.read32(fst + 8) >>> 0, strs = fst + n * 12;
+    const name = (o) => { let t = ''; for (let k = 0; k < 64; k++) { const c = rt.u8[rt.physOf(strs + o + k)]; if (!c) break; t += String.fromCharCode(c); } return t; };
+    const walk = (first, end, dir) => { for (let i = first; i < end && i < n;) {
+      const w0 = rt.read32(fst + i * 12) >>> 0, a = rt.read32(fst + i * 12 + 4) >>> 0, b = rt.read32(fst + i * 12 + 8) >>> 0, nm = dir + name(w0 & 0xffffff);
+      if (w0 >>> 24) { walk(i + 1, b, nm + '/'); i = b; } else { files.push([a, b, nm]); i++; } } };
+    if (fst >= 0x80000000 && fst < 0x81800000 && n > 1 && n < 100000) walk(1, n, '');
+  } catch {}
+  const fileOf = (off) => { const f = files.find(([o, len]) => off >= o && off < o + len); return f ? `${f[2]}+${(off - f[0]).toString(16)}` : `(no file) ${off.toString(16)}`; };
+  const di = rt.hw.diLog ?? [];
+  const diByFile = new Map(); for (const [off, len] of di) if (off >= 0) { const k = fileOf(off).split('+')[0]; diByFile.set(k, (diByFile.get(k) ?? 0) + len); }
+  const discReads = { total: di.length, files: [...diByFile].map(([f, b]) => `${f} ${b} bytes`), last: di.slice(-24).map(([off, len, mar, head]) => off < 0 ? `command ${len.toString(16)}` : `${fileOf(off)} len ${len.toString(16)} -> ${(mar >>> 0).toString(16)} [${head}]`), fstFiles: files.length };
   const halted = loop.some((r) => r[0].endsWith('◀')) && loop.findIndex((r) => r[1] === 'sync') >= 0 && loop.filter((r) => r[1] === 'ori').length >= 2;
   return {
-    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, calls, console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
+    reason: halted && reason === 'time limit' ? 'game halted itself (OSPanic / PPCHalt)' : reason, stack, calls, discReads, console: (rt.hw.console ?? '').slice(-3000), ms, ticks: rt.ticks, loop, timeBase: Math.round(rt.timeBase()),
     exceptions: [...(rt.excByVec ?? [])].map(([v, n]) => [v.toString(16), n]), timeline: rt.timeline ?? [], rfiJumps: rt.rfiJumps ?? 0, rfiLog: rt.rfiLog ?? [], lastCalls: (rt.callLog ?? []).map((a) => (a >>> 0).toString(16)), lossySwitches: rt.lossySwitches ?? 0, retraces: rt.hw.retraces ?? 0,
     hot: [...rt.hot].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([pc, n]) => [pc.toString(16), n]),
     hwBlocks: hw.blocks, hwTop: hw.top.map(([k, n]) => [k, blockName(parseInt(k.slice(2), 16)), n]), fifoBytes: hw.fifoBytes, events: hw.events, piCause: (rt.hw.word(0xcc003000) >>> 0).toString(16),
