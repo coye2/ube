@@ -115,7 +115,9 @@ export class Runtime {
     }
     // MMU on: a context load. Same thread -> continue at a resume site in our own stack; another
     // thread -> hand the CPU to that thread's worker (or start one) and sleep until we're loaded again.
-    if (this.threads && (this.sprw(27) & 0x30) === 0x30 && this.threadSwitch(target, cur)) return;
+    // (not while entering an interrupt handler: the vector's rfi into the handler is a jump, whatever context is current)
+    const enteringHandler = st.length && st[st.length - 1].kind === 'exc';
+    if (this.threads && !enteringHandler && (this.sprw(27) & 0x30) === 0x30 && this.threadSwitch(target, cur)) return;
     this.rfiJumps = (this.rfiJumps ?? 0) + 1;
     const frame = { pc: this.norm(this.spr('LR') & ~3), kind: 'jump' };
     st.push(frame);
