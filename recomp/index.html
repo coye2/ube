@@ -95,6 +95,8 @@
       L.push('Hot loops: ' + p.hot.map(([a, n]) => `${a}×${n}`).join(', '));
       if (p.loop?.length) L.push('Loop code:\n' + p.loop.map((r) => '  ' + r.join('  ')).join('\n'));
       if (p.events?.length) L.push('Events: ' + p.events.join(' | '));
+      if (p.rfiLog?.length) L.push('rfi log:\n' + p.rfiLog.map((x) => '  ' + x).join('\n'));
+      if (p.lastCalls?.length) L.push('Last indirect calls: ' + p.lastCalls.join(', '));
     }
     return L.join('\n');
   }
