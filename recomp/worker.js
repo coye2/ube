@@ -5,6 +5,7 @@ import { extractDol, openDiscSync } from './src/disc.js';
 import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
+import { exportCode } from './src/export.js';
 
 const post = (m) => self.postMessage(m);
 const SECONDS = 20;
@@ -35,7 +36,6 @@ self.onmessage = async ({ data }) => {
     if (data.forget) { const dir = await navigator.storage.getDirectory(); await dir.removeEntry('game.bin').catch(() => {}); post({ forgotten: true }); return; }
     if (data.exportCode) {
       const f = await storedGame(); if (!f) { post({ exportError: 'No saved game' }); return; }
-      const { exportCode } = await import('./src/export.js');
       const r = await exportCode(f, { post: (s) => post({ exportStatus: s }) });
       post({ exported: r }); return;
     }
