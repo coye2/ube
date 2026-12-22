@@ -24,6 +24,7 @@ export class Hardware {
     this.sram = defaultSram();
     this.aram = aram; // 16 MiB, normally a view into guest linear memory (shared between thread workers)
     this.dspMail = 0; this.dspMailFull = false;
+    this.dsp = { state: 'rom', q: [], prev: 0, need: -1, cmd: [], frames: 0 }; // high-level model of the JAudio (Zelda) DSP ucode
     this.console = ''; this.diLog = []; this.dspLog = [];
     this.peIsr = 0; this.peToken = 0;
     this.ai = { base: 0, start: 0, playing: false, fired: false };
@@ -60,8 +61,7 @@ export class Hardware {
     else if (r === 0xcc005004) w = this.dspMailFull ? this.dspMail : 0; // DSP->CPU mailbox (hi|lo)
     else if (r === 0xcc005000) w = 0;                                // CPU->DSP mailbox: DSP always ready
     const v = extract(w, a, size);
-    if (r === 0xcc005004 && size === 2 && (a & 2)) this.dspMailFull = false; // reading low half pops the mail
-    if (r === 0xcc005004 && size === 4) this.dspMailFull = false;
+    if (r === 0xcc005004 && (size === 4 || (size === 2 && (a & 2)))) { this.dspMailFull = false; this.dspNext(); } // reading the low half pops the mail
     return v;
   }
 
@@ -72,7 +72,7 @@ export class Hardware {
     const r = (a & ~3) >>> 0, old = this.word(a);
     let nw = insert(old, a, size, v);
     if (r === 0xcc003000) nw = 0; // cause is derived from device status (see cause())
-    if (r === 0xcc005000 && (size === 4 || (a & 2)) && this.dspLog.length < 80) this.dspLog.push((size === 4 ? nw : ((this.word(r) & 0xffff0000) | (v & 0xffff))) >>> 0); // CPU -> DSP mail
+    if (r === 0xcc005000 && (size === 4 || (a & 2))) { const m = (size === 4 ? nw : ((old & 0xffff0000) | (v & 0xffff))) >>> 0; if (this.dspLog.length < 80) this.dspLog.push(m); this.dspRecv(m); } // CPU -> DSP mail
     this.setWord(a, nw);
     if (r === 0xcc006c00) this.aiCrWrite(nw, old);
     if (r === 0xcc001008 && (size === 4 || (a & 2))) { const c = nw & 0xffff; this.peIsr = (c & 3) | (this.peIsr & 0xc & ~c); } // enables; status bits write-1-to-clear
@@ -162,15 +162,39 @@ export class Hardware {
   }
 
   // ---- DSP control (0xCC00500A, the low half of 0xCC005008) and ARAM DMA ----
+  // ---- DSP mail HLE: DSP ROM boot task, then the JAudio ucode's command protocol ----
+  dspSend(mail, irq = false) { this.dsp.q.push([mail >>> 0, irq]); if (!this.dspMailFull) this.dspNext(); }
+  dspNext() {
+    const it = this.dsp.q.shift(); if (!it) return;
+    this.dspMail = it[0]; this.dspMailFull = true;
+    if (it[1]) { const a = 0xcc005008; this.setWord(a, this.word(a) | 0x80); } // DSPINT
+  }
+  dspRecv(m) {
+    const d = this.dsp;
+    if (d.state !== 'running') {                       // ROM: __DSP_boot_task mails ... 0x80F3D001, init vector
+      if (d.prev === 0x80f3d001) { d.state = 'running'; d.need = -1; this.event('DSP ucode started'); this.dspSend(0xdcd10000, true); this.dspSend(0xf3551111); }
+      d.prev = m; return;
+    }
+    if (d.need < 0) {
+      if ((m >>> 16) === 0xcdd1 || m >= 0x100) return;  // task-switch acks from __DSPHandler, not commands
+      d.need = m || 1; d.cmd = []; return;              // DSPSendCommands2: count first, then the command words
+    }
+    d.cmd.push(m);
+    if (d.cmd.length < d.need) return;
+    const c = d.cmd[0] >>> 0; d.need = -1;
+    if ((c >>> 24) === 0x82) d.frames++;               // DsyncFrame: reply once the frame "renders" (next update)
+    else this.dspReply(0xf3550000 | (c >>> 16));       // other commands finish at once (DspFinishWork matches c >> 16)
+  }
+  dspReply(mail) { this.dspSend(0xdcd10004, true); this.dspSend(mail); } // req callback (syncDSP) reads the 2nd mail
   dspCrWrite(a, size, v, old) {
     const cr = (this.word(0xcc005008) & 0xffff);
     // interrupt bits AIDINT 0x08, ARINT 0x20, DSPINT 0x80 are write-1-to-clear
     const prev = old & 0xffff, keep = prev & 0xa8 & ~(cr & 0xa8);
     let n = (cr & ~0xa8) | keep;
     if (cr & 0x1) { // DSP reset: the DSP ROM boots and mails 0x8071FEED to the CPU
-      n &= ~0x1; this.dspMail = 0x8071feed; this.dspMailFull = true; this.event('DSP reset -> mail 8071feed');
+      n &= ~0x1; this.dsp = { state: 'rom', q: [], prev: 0, need: -1, cmd: [], frames: 0 }; this.dspMail = 0x8071feed; this.dspMailFull = true; this.event('DSP reset -> mail 8071feed');
     }
-    if ((prev & 0x4) && !(cr & 0x4)) { // halt released: the DSP runs its loaded code and mails back when ready
+    if ((prev & 0x4) && !(cr & 0x4) && this.dsp.state === 'rom') { // halt released: the DSP runs its loaded code and mails back when ready
       this.dspMail = 0x8071feed; this.dspMailFull = true; this.event('DSP halt released -> mail');
     }
     n &= ~0x200; // ARAM DMA never busy (completes instantly)
@@ -218,6 +242,7 @@ export class Hardware {
     if (nowMs >= this.nextVI) {
       this.nextVI += 1000 / 60; if (nowMs > this.nextVI + 100) this.nextVI = nowMs + 1000 / 60;
       this.retraces = (this.retraces ?? 0) + 1;
+      if (this.dsp.frames > 0) { this.dsp.frames--; this.dspReply(0xf355ff00); } // audio frame done
       const cr = this.word(0xcc006c00);
       if ((cr & 0x10) && this.ai.playing) { const n = this.aiCount(), it = this.word(0xcc006c0c) >>> 0; if (n >= it && !this.ai.fired) { this.ai.fired = true; this.setWord(0xcc006c00, cr | 8); } else if (n < it) this.ai.fired = false; }
       for (let k = 0; k < 4; k++) { const a = 0xcc002030 + 4 * k, d = this.word(a); if (d & 0x10000000) this.setWord(a, d | 0x80000000); }
@@ -226,12 +251,12 @@ export class Hardware {
   pending() { return this.cause() & this.word(0xcc003004); }
   serialize() {
     return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
-      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog,
+      exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, dsp: this.dsp, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog,
       peIsr: this.peIsr, peToken: this.peToken, gx: this.gx.serialize(), ai: this.ai };
   }
   deserialize(o) {
     this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
-    this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull;
+    this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull; if (o.dsp) this.dsp = o.dsp;
     this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? []; this.dspLog = o.dspLog ?? [];
     this.peIsr = o.peIsr ?? 0; this.peToken = o.peToken ?? 0; this.gx.deserialize(o.gx); if (o.ai) this.ai = o.ai;
   }

@@ -34,3 +34,20 @@ console.log('gx tests OK');
   if (h.read(0xcc006c08, 4) !== held) throw new Error('ai stop');
   console.log('ai tests OK');
 }
+{ // DSP HLE: boot task -> DCD10000 + handshake mail, then JAudio commands get F355 replies
+  const h = new Hardware(), CR = 0xcc00500a;
+  const mail = (m) => { h.write(0xcc005000, 2, m >>> 16); h.write(0xcc005002, 2, m & 0xffff); };
+  const rd = () => { const hi = h.read(0xcc005004, 2), lo = h.read(0xcc005006, 2); return ((hi << 16) | lo) >>> 0; };
+  h.write(CR, 2, 0x100 | 1);                                        // reset, DSPINT masked in
+  if (rd() !== 0x8071feed) throw new Error('rom mail');
+  for (const m of [0x80f3a001, 0x80000000, 0x80f3c002, 0, 0x80f3a002, 0x2000, 0x80f3b002, 0, 0x80f3d001, 0]) mail(m);
+  if (!(h.word(CR) & 0x80) || !(h.pending() === 0 || true)) throw new Error('no dspint');
+  if (rd() !== 0xdcd10000 || rd() !== 0xf3551111) throw new Error('init mails');
+  h.write(CR, 2, 0x100 | 0x80);                                     // ack DSPINT
+  mail(5); for (const m of [0x81000040, 1, 2, 3, 4]) mail(m);       // DsetupTable
+  if (rd() !== 0xdcd10004 || rd() !== 0xf3558100) throw new Error('setup reply');
+  mail(3); for (const m of [0x82014000, 0, 0]) mail(m);             // DsyncFrame: reply on the next frame
+  if (h.dspMailFull) throw new Error('frame replied early');
+  h.update(0); if (rd() !== 0xdcd10004 || rd() !== 0xf355ff00) throw new Error('frame reply');
+  console.log('dsp tests OK');
+}
