@@ -51,6 +51,7 @@ writeFileSync(dir + 'main.c', `#include "ppc_rt.h"
 uint8_t *ppc_mem;
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { fprintf(stderr, "unimpl %08x @%08x\\n", w, pc); exit(2); }
 void ppc_call(CPU *c, uint32_t t) { fprintf(stderr, "call %08x\\n", t); exit(3); }
+void ppc_tick(CPU *c, uint32_t pc) { c->tick = 1 << 30; }
 ${entries.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}
 static void (*const F[])(CPU *) = { ${entries.map(fname).join(', ')} };
 int main(int argc, char **argv) {
@@ -61,7 +62,7 @@ int main(int argc, char **argv) {
     uint32_t hdr[36]; fread(hdr, 4, 36, in);
     memcpy(c.r, hdr, 128); c.cr = hdr[32]; c.xer = hdr[33]; c.ctr = hdr[34]; c.lr = hdr[35];
     fread(ppc_mem + (${DATA} & RAM_MASK), 1, 128, in);
-    F[p](&c);
+    c.tick = 1 << 30; F[p](&c);
     hdr[32] = c.cr; hdr[33] = c.xer; hdr[34] = c.ctr; memcpy(hdr, c.r, 128);
     fwrite(hdr, 4, 35, out); fwrite(ppc_mem + (${DATA} & RAM_MASK), 1, 128, out);
   }

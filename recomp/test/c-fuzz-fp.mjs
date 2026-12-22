@@ -56,6 +56,7 @@ writeFileSync(dir + 'mainfp.c', `#include "ppc_rt.h"
 uint8_t *ppc_mem;
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { fprintf(stderr, "unimpl %08x @%08x\\n", w, pc); exit(2); }
 void ppc_call(CPU *c, uint32_t t) { fprintf(stderr, "call %08x\\n", t); exit(3); }
+void ppc_tick(CPU *c, uint32_t pc) { c->tick = 1 << 30; }
 ${entries.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}
 static void (*const F[])(CPU *) = { ${entries.map(fname).join(', ')} };
 int main(int argc, char **argv) {
@@ -65,7 +66,7 @@ int main(int argc, char **argv) {
     static CPU c; memset(&c, 0, sizeof c);
     uint32_t h[42]; fread(h, 4, 42, in); fread(c.f, 8, 64, in); fread(ppc_mem + (${DATA} & RAM_MASK), 1, ${DLEN}, in);
     memcpy(c.r, h, 128); c.cr = h[32]; c.fpscr = h[33]; for (int k = 0; k < 8; k++) c.spr[912 + k] = h[34 + k]; c.lr = ${SENTINEL}u;
-    F[p](&c);
+    c.tick = 1 << 30; F[p](&c);
     memcpy(h, c.r, 128); h[32] = c.cr; h[33] = c.fpscr;
     fwrite(h, 4, 42, out); fwrite(c.f, 8, 64, out); fwrite(ppc_mem + (${DATA} & RAM_MASK), 1, ${DLEN}, out);
   }

@@ -77,3 +77,38 @@ mail back (SDK DSP task mails 0xDCD10000…). The latest report adds a thread du
 ## User preferences
 Keep usage lean (small steps, no big exploratory runs without asking). Automate testing and result collection; never ask
 them to run manual A/B rounds or copy-paste. PowerShell on their PC goes through their app Takumi. Phone: iPhone 14, Safari.
+
+## PC port (native Windows build) — status Dec 22
+Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` header every generated file includes).
+- Verified by differential fuzzing against the interpreter, compiled with gcc: `test/c-fuzz.mjs` (integer),
+  `test/c-fuzz-fp.mjs` (FPU/paired singles; build with `-ffp-contract=off`). Both run in `npm test`.
+- `tools/ww-c.mjs`: all of main.dol (13,758 functions from the decomp's `config/GZLE01/symbols.txt`, 821k insns) → C, 0 unsupported.
+- `tools/rel-c.mjs <rels dir> <config/GZLE01> <symbols.txt> <out>`: all 415 RELs (1.04M insns, 25.5k functions).
+  RELs are linked at run time, so relocated operands become `ppc_relbase(module, section) + addend`; REL code gets
+  virtual addresses `0xA0000000 + (id << 20) + offset`; `rels_table.c` maps (module, offset) → function.
+  Extract RELs: `dtk rarc extract orig/GZLE01/files/RELS.arc -o rels/` + `files/rels/*.rel` (Yaz0, decoded by the tool).
+- Generated code calls the runtime through: `ppc_call` (indirect), `ppc_tick` (backward branches; interrupts),
+  `ppc_rfi`, `ppc_sc`, `ppc_mftb`, `ppc_relbase`, `ppc_unimpl`. After any call / sc / mtmsr / tick it checks
+  `c->resume` and jumps to the matching resume site (`RESUME_:` switch) or returns upward — same model as the wasm
+  build (a context load can resume a thread at a call-return site).
+- Game files for building: the phone uploaded main.dol, RELS.arc, rels/*.rel to D1 table `gamefiles` (private,
+  write-only endpoint `/__recomp/file`); a decomp build (zeldaret/tww) from them matches byte-for-byte.
+
+### Next: native runtime (`recomp/native/`, C)
+1. Guest threads = one fiber per OS context (ucontext on Linux for tests, Windows Fibers); single host thread, so no
+   shared-state serialization. Port `threadSwitch` / `rfi` frames from runtime.js: 'exc' frames via setjmp/longjmp,
+   'jump' frames = nested `ppc_call(target)`, context load to another ctx = switch fiber, same ctx at a non-entry pc =
+   set `c->resume` and return.
+2. RAM code with no precompiled function (exception vectors copied by OSInit to 0x80000x00): small C interpreter
+   fallback, or precompile `__OSExceptionVector` as a template.
+3. Port `hw.js` (EXI SRAM/RTC/UART, DI, ARAM DMA 16 MiB no wrap, DSP mail HLE, AI counter, VI 60 Hz, PI cause) and
+   the GX FIFO parse (draw-done/token interrupts) to C; port `setupLowMemory` from boot.js; disc = ISO/CISO, then RVZ
+   (user has a .rvz; Dolphin's DiscIO is the reference).
+4. Graphics: feed the FIFO to Dolphin's VideoCommon (or extend `src/gx-raster.js` concepts) → window via SDL.
+5. GitHub Actions: build with MSVC/clang-cl or mingw, split the ~120 MB of generated C into many files for parallel
+   compiles; the generated C must be built from the user's files at build time (never commit game code).
+
+## Browser renderer
+`src/gx-raster.js`: software GX renderer used offline against frames the phone captures (`/__recomp/file` names
+`capture/fifo.bin`, `capture/gxstate.bin`, `capture/ram.gz`; GX register state lives in shared memory at `GXS_BASE`).
+Capture is armed by bumping `CAPTURE_V` in index.html (frame N = N-th EFB→XFB copy).

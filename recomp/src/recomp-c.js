@@ -8,7 +8,7 @@ export const RT_H = String.raw`#pragma once
 #include <string.h>
 #include <math.h>
 typedef struct CPU {
-  uint32_t r[32]; uint32_t lr, ctr, cr, xer, msr, pc, fpscr, pad;
+  uint32_t r[32]; uint32_t lr, ctr, cr, xer, msr, pc, fpscr, resume; int32_t tick, pad;
   double f[32][2];                              /* paired-single register file: ps0, ps1 */
   uint32_t spr[1024]; uint32_t sr[16];
 } CPU;
@@ -20,6 +20,7 @@ uint32_t ppc_mftb(CPU *c, uint32_t spr);       /* time base (268 lower, 269 uppe
 void ppc_sc(CPU *c);                           /* system call */
 void ppc_rfi(CPU *c);                          /* return from interrupt: runtime switches context */
 uint32_t ppc_relbase(uint32_t module, uint32_t section); /* load address of a REL module's section */
+void ppc_tick(CPU *c, uint32_t pc);            /* periodic: interrupts, timers (called on backward branches) */
 static inline uint32_t PHYS(uint32_t a) { return a & RAM_MASK; }
 static inline uint32_t LD32(uint32_t a) { uint32_t v; memcpy(&v, ppc_mem + PHYS(a), 4); return __builtin_bswap32(v); }
 static inline uint32_t LD16(uint32_t a) { uint16_t v; memcpy(&v, ppc_mem + PHYS(a), 2); return __builtin_bswap16(v); }
@@ -317,9 +318,13 @@ export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (p
   for (const entry of entries) {
     protos.push(`void ${fname(entry)}(CPU *c);`);
     const { insns, leaders, falls } = discover(entry, read, isEntry, inText, decodeAt);
-    const body = [], have = new Set(insns);
+    const body = [], have = new Set(insns), sites = new Set();
     let prev = null;
-    const jump = (t) => have.has(t) ? `goto L_${t.toString(16)};` : isEntry(t) ? `{ ${callName(t)}(c); return; }` : `{ ppc_call(c, ${hex(t)}); return; }`;
+    // backward branches poll ppc_tick (interrupts); after anything that can switch threads, a pending resume pc
+    // (set by a context load) is dispatched to the matching resume site in this function or returned upward
+    const CHK = ' if (c->resume) goto RESUME_;';
+    const back = (pc, t) => { sites.add(t); return `if (--c->tick <= 0) { ppc_tick(c, ${hex(t)});${CHK} } goto L_${t.toString(16)};`; };
+    const jump = (t, pc) => have.has(t) ? (t <= pc ? `{ ${back(pc, t)} }` : `goto L_${t.toString(16)};`) : isEntry(t) ? `{ ${callName(t)}(c); return; }` : `{ ppc_call(c, ${hex(t)}); return; }`;
     for (const pc of insns) {
       if (leaders.has(pc)) body.push(`L_${pc.toString(16)}:;`);
       const i = decodeAt(pc); count++;
@@ -327,28 +332,32 @@ export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (p
       let s;
       if (i.dynTarget && (i.op === 'b' || i.op === 'bc')) {     // branch into another REL module: resolved at run time
         const { pre, test } = i.op === 'bc' ? cond(i) : { pre: '', test: '1' };
-        s = i.lk ? `${pre}c->lr = ${hex(next)}; if (${test}) ppc_call(c, ${i.dynTarget});` : `${pre}if (${test}) { ppc_call(c, ${i.dynTarget}); return; }`;
+        s = i.lk ? `${pre}c->lr = ${hex(next)}; if (${test}) ppc_call(c, ${i.dynTarget});${CHK}` : `${pre}if (${test}) { ppc_call(c, ${i.dynTarget}); return; }`;
       } else if (i.op === 'b') {
-        if (i.lk) s = `c->lr = ${hex(next)}; ${isEntry(i.target) ? `${callName(i.target)}(c)` : `ppc_call(c, ${hex(i.target)})`};`;
-        else s = jump(i.target);
+        if (i.lk) s = `c->lr = ${hex(next)}; ${isEntry(i.target) ? `${callName(i.target)}(c)` : `ppc_call(c, ${hex(i.target)})`};${CHK}`;
+        else s = jump(i.target, pc);
       } else if (i.op === 'bc') {
         const { pre, test } = cond(i);
-        s = i.lk ? `${pre}c->lr = ${hex(next)}; if (${test}) ppc_call(c, ${hex(i.target)});` : `${pre}if (${test}) ${jump(i.target)}`;
+        s = i.lk ? `${pre}c->lr = ${hex(next)}; if (${test}) ppc_call(c, ${hex(i.target)});${CHK}` : `${pre}if (${test}) ${jump(i.target, pc)}`;
       } else if (i.op === 'bclr' || i.op === 'bcctr') {
         const { pre, test } = cond(i), tgt = i.op === 'bclr' ? 'c->lr' : 'c->ctr';
-        if (i.lk) s = `${pre}if (${test}) { uint32_t t = ${tgt} & ~3u; c->lr = ${hex(next)}; ppc_call(c, t); }`;
+        if (i.lk) s = `${pre}if (${test}) { uint32_t t = ${tgt} & ~3u; c->lr = ${hex(next)}; ppc_call(c, t); }${CHK}`;
         else if (i.op === 'bclr') s = `${pre}if (${test}) return;`;
         else s = `${pre}if (${test}) { ppc_call(c, c->ctr & ~3u); return; }`;
       } else {
         s = insn(i, {});
+        if (i.op === 'sc' || i.op === 'mtmsr') s += CHK;
         if (s === null) { unimpl.set(i.op ?? '?', (unimpl.get(i.op ?? '?') ?? 0) + 1); s = `ppc_unimpl(c, ${hex(pc)}, ${hex(i.w)});`; }
       }
+      if (i.lk && (i.op === 'b' || i.op === 'bc' || i.op === 'bclr' || i.op === 'bcctr') || i.op === 'sc' || i.op === 'mtmsr') { sites.add(next); leaders.add(next); }
       body.push('  ' + s);
       if (falls.has(next)) body.push(`  ${callName(next)}(c); return;`);
       prev = pc;
     }
     const last = insns[insns.length - 1];
-    out.push(`void ${fname(entry)}(CPU *c) {\n${body.join('\n')}\n  (void)0; /* end ${(last ?? entry).toString(16)} */\n}\n`);
+    const disp = [...sites].filter((t) => have.has(t)).map((t) => `case ${hex(t)}: c->resume = 0; goto L_${t.toString(16)};`).join(' ');
+    const tail = body.some((l) => l.includes('RESUME_')) ? `\n  return;\nRESUME_:\n  switch (c->resume) { ${disp} default: return; }` : '';
+    out.push(`void ${fname(entry)}(CPU *c) {\n${body.join('\n')}\n  (void)0; /* end ${(last ?? entry).toString(16)} */${tail}\n}\n`);
   }
   for (const e of usedExt) protos.push(`void ${fname(e)}(CPU *c);`);
   return { code: `${header}\n${protos.join('\n')}\n\n${out.join('\n')}`, count, unimpl };
