@@ -72,7 +72,9 @@ const t0 = Date.now();
 execFileSync('gcc', ['-O2', '-w', '-o', dir + 'prog', dir + 'main.c', dir + 'prog.c']);
 const buildMs = Date.now() - t0;
 
-// inputs + interpreter results
+// inputs + interpreter results (one full-size guest memory, like the C side)
+const mem = new Uint8Array(phys(0) + 0x02000000 + 0x10000), mdv = new DataView(mem.buffer);
+words.forEach((w, k) => mdv.setUint32(phys(base + 4 * k), w));
 const inBuf = [], expect = [];
 for (let p = 0; p < COUNT; p++) {
   const regs = []; for (let k = 0; k < 31; k++) regs[k] = rnd(4) ? R() : [0, 1, -1, 0x80000000, 31, 32, 33, 63][rnd(8)];
@@ -80,8 +82,6 @@ for (let p = 0; p < COUNT; p++) {
   const data = new Uint8Array(128); for (let k = 0; k < 128; k++) data[k] = R();
   const hdr = new Uint32Array(36); for (let k = 0; k < 32; k++) hdr[k] = regs[k]; hdr[32] = cr; hdr[33] = xer; hdr[34] = ctr; hdr[35] = SENTINEL;
   inBuf.push(Buffer.from(hdr.buffer), Buffer.from(data));
-  const mem = new Uint8Array(phys(0x81800000) + 0x10000), dv = new DataView(mem.buffer);
-  words.forEach((w, k) => dv.setUint32(phys(base + 4 * k), w));
   mem.set(data, phys(DATA));
   const it = new Interp(mem, {});
   for (let k = 0; k < 32; k++) it.r[k] = regs[k]; it.cr = cr >>> 0; it.xer = xer >>> 0; it.ctr = ctr >>> 0; it.lr = SENTINEL; it.pc = entries[p];
