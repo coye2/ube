@@ -6,14 +6,19 @@ import { decode, mask, NOPS } from './ppc.js';
 export const RT_H = String.raw`#pragma once
 #include <stdint.h>
 #include <string.h>
+#include <math.h>
 typedef struct CPU {
-  uint32_t r[32]; uint32_t lr, ctr, cr, xer, msr, pc;
+  uint32_t r[32]; uint32_t lr, ctr, cr, xer, msr, pc, fpscr, pad;
+  double f[32][2];                              /* paired-single register file: ps0, ps1 */
   uint32_t spr[1024]; uint32_t sr[16];
 } CPU;
 extern uint8_t *ppc_mem;                       /* guest physical memory (RAM_MASK + 1 bytes) */
 #define RAM_MASK 0x01ffffffu
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w);
 void ppc_call(CPU *c, uint32_t target);        /* indirect call through the function table */
+uint32_t ppc_mftb(CPU *c, uint32_t spr);       /* time base (268 lower, 269 upper) */
+void ppc_sc(CPU *c);                           /* system call */
+void ppc_rfi(CPU *c);                          /* return from interrupt: runtime switches context */
 static inline uint32_t PHYS(uint32_t a) { return a & RAM_MASK; }
 static inline uint32_t LD32(uint32_t a) { uint32_t v; memcpy(&v, ppc_mem + PHYS(a), 4); return __builtin_bswap32(v); }
 static inline uint32_t LD16(uint32_t a) { uint16_t v; memcpy(&v, ppc_mem + PHYS(a), 2); return __builtin_bswap16(v); }
@@ -37,6 +42,35 @@ static inline uint32_t SRAW(CPU *c, uint32_t xu, uint32_t n) {
   int32_t x = (int32_t)xu; uint32_t ca, r;
   if (n > 31) { r = (uint32_t)(x >> 31); ca = x < 0; } else { r = (uint32_t)(x >> n); ca = (x < 0 && n && (xu & ((1u << n) - 1))) ? 1 : 0; }
   c->xer = (c->xer & ~0x20000000u) | (ca << 29); return r; }
+/* ---- floating point / paired singles (build with -ffp-contract=off so a*c+b rounds like the Gekko model) ---- */
+static inline uint64_t DB(double x) { uint64_t b; memcpy(&b, &x, 8); return b; }
+static inline double BD(uint64_t b) { double x; memcpy(&x, &b, 8); return x; }
+static inline double FR(double x) { return (double)(float)x; }
+static inline uint32_t F32BITS(double x) { uint64_t b = DB(x);
+  if (((b >> 52) & 0x7ff) == 0x7ff && (b & 0xfffffffffffffull)) return ((uint32_t)(b >> 63) << 31) | 0x7fc00000u | (uint32_t)((b >> 29) & 0x3fffff);
+  float f = (float)x; uint32_t u; memcpy(&u, &f, 4); return u; }
+static inline double LDF32(uint32_t a) { uint32_t u = LD32(a); float f; memcpy(&f, &u, 4); return f; }
+static inline double LDF64(uint32_t a) { uint64_t u; memcpy(&u, ppc_mem + PHYS(a), 8); return BD(__builtin_bswap64(u)); }
+static inline void STF64(uint32_t a, double x) { uint64_t u = __builtin_bswap64(DB(x)); memcpy(ppc_mem + PHYS(a), &u, 8); }
+static inline void CMPF(CPU *c, int f, double x, double y) { SETCR(c, f, x < y ? 8 : x > y ? 4 : x == y ? 2 : 1); }
+static inline double FCTIW(double x, int z) { int32_t v;
+  if (x != x) v = INT32_MIN; else { double t = z ? trunc(x) : nearbyint(x); v = t >= 2147483647.0 ? INT32_MAX : t <= -2147483648.0 ? INT32_MIN : (int32_t)t; }
+  return BD(0xfff8000000000000ull | (uint32_t)v); }
+static inline int SX6(uint32_t s) { return (int)((int32_t)(s << 26) >> 26); }
+static inline uint32_t QSIZE(uint32_t t) { return t & 4 ? (t & 1 ? 2 : 1) : 4; }
+static inline double DQ(uint32_t a, uint32_t t, uint32_t s) {
+  if (t < 4) return LDF32(a);
+  int32_t v = t == 4 ? (int32_t)LD8(a) : t == 5 ? (int32_t)LD16(a) : t == 6 ? (int32_t)(int8_t)LD8(a) : (int32_t)(int16_t)LD16(a);
+  return ldexp((double)v, -SX6(s)); }
+static inline void Q(uint32_t a, uint32_t t, uint32_t s, double x) {
+  if (t < 4) { ST32(a, F32BITS(x)); return; }
+  double y = ldexp(x, SX6(s)), lo = t == 4 ? 0 : t == 5 ? 0 : t == 6 ? -128 : -32768, hi = t == 4 ? 255 : t == 5 ? 65535 : t == 6 ? 127 : 32767;
+  y = y != y ? 0 : trunc(fmin(hi, fmax(lo, y)));
+  if (t & 1) ST16(a, (uint32_t)(int32_t)y); else ST8(a, (uint32_t)(int32_t)y); }
+static inline void PSQ_L(CPU *c, int d, uint32_t a, int w, uint32_t g) { uint32_t t = (g >> 16) & 7, s = (g >> 24) & 63;
+  double x = DQ(a, t, s), y = w ? 1.0 : DQ(a + QSIZE(t), t, s); c->f[d][0] = x; c->f[d][1] = y; }
+static inline void PSQ_ST(CPU *c, int d, uint32_t a, int w, uint32_t g) { uint32_t t = g & 7, s = (g >> 8) & 63;
+  Q(a, t, s, c->f[d][0]); if (!w) Q(a + QSIZE(t), t, s, c->f[d][1]); }
 `;
 
 const hex = (v) => '0x' + (v >>> 0).toString(16) + 'u';
@@ -133,6 +167,9 @@ function insn(i, ctx) {
       const e = { crand: `${x} & ${y}`, crandc: `${x} & ~${y}`, creqv: `~(${x} ^ ${y})`, crnand: `~(${x} & ${y})`, crnor: `~(${x} | ${y})`, cror: `${x} | ${y}`, crorc: `${x} | ~${y}`, crxor: `${x} ^ ${y}` }[i.op];
       return `SETCRBIT(c, ${i.d}, ${e});`; }
     case 'mfmsr': return `${r(D)} = c->msr;`;
+    case 'mftb': return `${r(D)} = ppc_mftb(c, ${i.spr});`;
+    case 'sc': return `ppc_sc(c);`;
+    case 'rfi': return `ppc_rfi(c); return;`;
     case 'mtmsr': return `c->msr = ${r(D)};`;
     case 'mtsr': return `c->sr[${i.a & 15}] = ${r(D)};`;
     case 'mtsrin': return `c->sr[${r(B)} >> 28] = ${r(D)};`;
@@ -140,6 +177,92 @@ function insn(i, ctx) {
     case 'mfsrin': return `${r(D)} = c->sr[${r(B)} >> 28];`;
   }
   if (NOPS.has(i.op)) return `/* ${i.op} */`;
+  return fp(i, r, A0, ea, eax);
+}
+
+const SIGN = '0x8000000000000000ull';
+function fp(i, r, A0, ea, eax) {
+  const op = i.op, D = i.d, A = i.a, B = i.b, C = (i.w >>> 6) & 31;
+  const f0 = (n) => `c->f[${n}][0]`, f1 = (n) => `c->f[${n}][1]`;
+  const a0 = f0(A), a1 = f1(A), b0 = f0(B), b1 = f1(B), c0 = f0(C), c1 = f1(C);
+  const fill = (e) => `{ double t = ${e}; ${f0(D)} = t; ${f1(D)} = t; }`;
+  const ps = (e0, e1) => `{ double x = ${e0}, y = ${e1}; ${f0(D)} = x; ${f1(D)} = y; }`;
+  const bits = (n, sl, e) => `c->f[${n}][${sl}] = BD(${e});`;
+  const mem = () => { const a = op.endsWith('x') ? eax : ea, u = /u/.test(op.slice(2)); return [a, u]; };
+  const withEa = (body) => { const [a, u] = mem(); return `{ uint32_t e = ${a}; ${body}${u ? ` ${r(A)} = e;` : ''} }`; };
+  switch (op) {
+    case 'lfs': case 'lfsu': case 'lfsx': case 'lfsux': return withEa(fill('LDF32(e)'));
+    case 'lfd': case 'lfdu': case 'lfdx': case 'lfdux': return withEa(`${f0(D)} = LDF64(e);`);
+    case 'stfs': case 'stfsu': case 'stfsx': case 'stfsux': return withEa(`ST32(e, F32BITS(${f0(D)}));`);
+    case 'stfd': case 'stfdu': case 'stfdx': case 'stfdux': return withEa(`STF64(e, ${f0(D)});`);
+    case 'stfiwx': return `ST32(${eax}, (uint32_t)DB(${f0(D)}));`;
+    case 'fadd': return `${f0(D)} = ${a0} + ${b0};`;
+    case 'fsub': return `${f0(D)} = ${a0} - ${b0};`;
+    case 'fmul': return `${f0(D)} = ${a0} * ${c0};`;
+    case 'fdiv': return `${f0(D)} = ${a0} / ${b0};`;
+    case 'fmadd': return `${f0(D)} = ${a0} * ${c0} + ${b0};`;
+    case 'fmsub': return `${f0(D)} = ${a0} * ${c0} - ${b0};`;
+    case 'fnmadd': return `${f0(D)} = -(${a0} * ${c0} + ${b0});`;
+    case 'fnmsub': return `${f0(D)} = -(${a0} * ${c0} - ${b0});`;
+    case 'fsel': return `${f0(D)} = ${a0} >= 0 ? ${c0} : ${b0};`;
+    case 'frsqrte': return `${f0(D)} = 1.0 / sqrt(${b0});`;
+    case 'fadds': return fill(`FR(${a0} + ${b0})`);
+    case 'fsubs': return fill(`FR(${a0} - ${b0})`);
+    case 'fmuls': return fill(`FR(${a0} * ${c0})`);
+    case 'fdivs': return fill(`FR(${a0} / ${b0})`);
+    case 'fmadds': return fill(`FR(${a0} * ${c0} + ${b0})`);
+    case 'fmsubs': return fill(`FR(${a0} * ${c0} - ${b0})`);
+    case 'fnmadds': return fill(`FR(-(${a0} * ${c0} + ${b0}))`);
+    case 'fnmsubs': return fill(`FR(-(${a0} * ${c0} - ${b0}))`);
+    case 'fres': return fill(`FR(1.0 / ${b0})`);
+    case 'frsp': return fill(`FR(${b0})`);
+    case 'fmr': return bits(D, 0, `DB(${b0})`);
+    case 'fneg': return bits(D, 0, `DB(${b0}) ^ ${SIGN}`);
+    case 'fabs': return bits(D, 0, `DB(${b0}) & ~${SIGN}`);
+    case 'fnabs': return bits(D, 0, `DB(${b0}) | ${SIGN}`);
+    case 'fctiw': return `${f0(D)} = FCTIW(${b0}, 0);`;
+    case 'fctiwz': return `${f0(D)} = FCTIW(${b0}, 1);`;
+    case 'fcmpu': case 'fcmpo': return `CMPF(c, ${i.crf}, ${a0}, ${b0});`;
+    case 'mffs': return bits(D, 0, `0xfff8000000000000ull | c->fpscr`);
+    case 'mtfsf': { const fm = (i.w >>> 17) & 0xff; let k = 0; for (let f = 0; f < 8; f++) if (fm & (0x80 >> f)) k |= 0xf << (28 - 4 * f);
+      return `c->fpscr = (c->fpscr & ${'0x' + (~k >>> 0).toString(16)}u) | ((uint32_t)DB(${b0}) & ${'0x' + (k >>> 0).toString(16)}u);`; }
+    case 'mtfsb0': return `c->fpscr &= ~${'0x' + (0x80000000 >>> D).toString(16)}u;`;
+    case 'mtfsb1': return `c->fpscr |= ${'0x' + (0x80000000 >>> D).toString(16)}u;`;
+    case 'mtfsfi': { const s = 28 - 4 * i.crf; return `c->fpscr = (c->fpscr & ~(0xfu << ${s})) | (${(i.w >>> 12) & 0xf}u << ${s});`; }
+    case 'ps_add': return ps(`FR(${a0} + ${b0})`, `FR(${a1} + ${b1})`);
+    case 'ps_sub': return ps(`FR(${a0} - ${b0})`, `FR(${a1} - ${b1})`);
+    case 'ps_mul': return ps(`FR(${a0} * ${c0})`, `FR(${a1} * ${c1})`);
+    case 'ps_div': return ps(`FR(${a0} / ${b0})`, `FR(${a1} / ${b1})`);
+    case 'ps_madd': return ps(`FR(${a0} * ${c0} + ${b0})`, `FR(${a1} * ${c1} + ${b1})`);
+    case 'ps_msub': return ps(`FR(${a0} * ${c0} - ${b0})`, `FR(${a1} * ${c1} - ${b1})`);
+    case 'ps_nmadd': return ps(`FR(-(${a0} * ${c0} + ${b0}))`, `FR(-(${a1} * ${c1} + ${b1}))`);
+    case 'ps_nmsub': return ps(`FR(-(${a0} * ${c0} - ${b0}))`, `FR(-(${a1} * ${c1} - ${b1}))`);
+    case 'ps_sum0': return ps(`FR(${a0} + ${b1})`, c1);
+    case 'ps_sum1': return ps(c0, `FR(${a0} + ${b1})`);
+    case 'ps_muls0': return `{ double k = ${c0}; ${ps(`FR(${a0} * k)`, `FR(${a1} * k)`)} }`;
+    case 'ps_muls1': return `{ double k = ${c1}; ${ps(`FR(${a0} * k)`, `FR(${a1} * k)`)} }`;
+    case 'ps_madds0': return `{ double k = ${c0}; ${ps(`FR(${a0} * k + ${b0})`, `FR(${a1} * k + ${b1})`)} }`;
+    case 'ps_madds1': return `{ double k = ${c1}; ${ps(`FR(${a0} * k + ${b0})`, `FR(${a1} * k + ${b1})`)} }`;
+    case 'ps_sel': return ps(`${a0} >= 0 ? ${c0} : ${b0}`, `${a1} >= 0 ? ${c1} : ${b1}`);
+    case 'ps_res': return ps(`FR(1.0 / ${b0})`, `FR(1.0 / ${b1})`);
+    case 'ps_rsqrte': return ps(`FR(1.0 / sqrt(${b0}))`, `FR(1.0 / sqrt(${b1}))`);
+    case 'ps_mr': return ps(b0, b1);
+    case 'ps_neg': return `{ uint64_t x = DB(${b0}) ^ ${SIGN}, y = DB(${b1}) ^ ${SIGN}; ${f0(D)} = BD(x); ${f1(D)} = BD(y); }`;
+    case 'ps_abs': return `{ uint64_t x = DB(${b0}) & ~${SIGN}, y = DB(${b1}) & ~${SIGN}; ${f0(D)} = BD(x); ${f1(D)} = BD(y); }`;
+    case 'ps_nabs': return `{ uint64_t x = DB(${b0}) | ${SIGN}, y = DB(${b1}) | ${SIGN}; ${f0(D)} = BD(x); ${f1(D)} = BD(y); }`;
+    case 'ps_merge00': case 'ps_merge01': case 'ps_merge10': case 'ps_merge11':
+      return ps(op[8] === '0' ? a0 : a1, op[9] === '0' ? b0 : b1);
+    case 'ps_cmpu0': case 'ps_cmpo0': return `CMPF(c, ${i.crf}, ${a0}, ${b0});`;
+    case 'ps_cmpu1': case 'ps_cmpo1': return `CMPF(c, ${i.crf}, ${a1}, ${b1});`;
+    case 'dcbz_l': return '/* dcbz_l */';
+    case 'psq_l': case 'psq_lu': case 'psq_lx': case 'psq_lux': case 'psq_st': case 'psq_stu': case 'psq_stx': case 'psq_stux': {
+      const idx = op.endsWith('x');
+      const W = idx ? (i.w >>> 10) & 1 : (i.w >>> 15) & 1, I = idx ? (i.w >>> 7) & 7 : (i.w >>> 12) & 7;
+      const a = idx ? eax : `(${A0} + ${'0x' + (((i.w << 20) >> 20) >>> 0).toString(16)}u)`;
+      const fn = op.startsWith('psq_l') ? 'PSQ_L' : 'PSQ_ST';
+      return `{ uint32_t e = ${a}; ${fn}(c, ${D}, e, ${W}, c->spr[${912 + I}]);${op.includes('u') ? ` ${r(A)} = e;` : ''} }`;
+    }
+  }
   return null;
 }
 
