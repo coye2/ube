@@ -37,7 +37,7 @@ export default {
         const j = JSON.parse(text);
         const name = String(j.name || ''), part = j.part | 0, parts = j.parts | 0, size = j.size | 0;
         if (j.game !== 'GZLE01') return json({ error: 'unsupported game' }, 400);
-        if (!/^(sys\/main\.dol|files\/RELS\.arc|files\/rels\/[A-Za-z0-9_.-]+\.rel)$/.test(name)) return json({ error: 'bad name' }, 400);
+        if (!/^(sys\/main\.dol|files\/RELS\.arc|files\/rels\/[A-Za-z0-9_.-]+\.rel|capture\/(ram\.gz|fifo\.bin|gxstate\.bin))$/.test(name)) return json({ error: 'bad name' }, 400);
         if (parts < 1 || parts > 32 || part < 0 || part >= parts || size < 1 || size > 24 << 20 || !/^[0-9a-f]{40}$/.test(String(j.sha1))) return json({ error: 'bad part' }, 400);
         if (typeof j.data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(j.data)) return json({ error: 'bad data' }, 400);
         const used = await env.DB.prepare('SELECT COALESCE(SUM(length(data)),0) AS n FROM gamefiles WHERE NOT (game = ? AND name = ? AND part = ?)').bind(j.game, name, part).first();

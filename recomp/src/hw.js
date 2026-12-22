@@ -16,7 +16,7 @@ import { GX } from './gx.js';
 export class Hardware {
   // ram: { read(addr, n) -> Uint8Array copy, write(addr, bytes) } over guest memory
   // disc: { readSync(offset, length) -> Uint8Array } or null
-  constructor({ ram = null, disc = null, aram = null, now = () => Date.now() } = {}) {
+  constructor({ ram = null, disc = null, aram = null, gxmem = null, now = () => Date.now() } = {}) {
     this.regs = new Map(); this.log = new Map(); this.events = [];
     this.fifoBytes = 0; this.viLine = 0;
     this.ram = ram; this.disc = disc; this.now = now;
@@ -28,7 +28,7 @@ export class Hardware {
     this.console = ''; this.diLog = []; this.dspLog = [];
     this.peIsr = 0; this.peToken = 0;
     this.ai = { base: 0, start: 0, playing: false, fired: false };
-    this.gx = new GX(); this.wireGX();
+    this.gx = new GX(gxmem); this.wireGX();
   }
   wireGX() {
     this.gx.readMem = (a, n) => (this.ram ? this.ram.read(0x80000000 | (a & 0x01ffffff), n) : new Uint8Array(0));

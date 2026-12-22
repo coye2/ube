@@ -5,7 +5,8 @@ import { extractDol, openDiscSync } from './src/disc.js';
 import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
-import { exportCode } from './src/export.js';
+import { exportCode, uploadFile } from './src/export.js';
+import { phys } from './src/ppc.js';
 
 const post = (m) => self.postMessage(m);
 const SECONDS = 20;
@@ -59,7 +60,8 @@ self.onmessage = async ({ data }) => {
       post({ status: `Booting ${name} for ${SECONDS} seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
       await setupLowMemory(rt, disc, header);
       if (threads) {
-        probe = await runThreaded(rt, info.entry, { seconds: SECONDS, file,
+        if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 600);
+        probe = await runThreaded(rt, info.entry, { seconds: SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,
           spawn: () => new Worker(new URL('./thread-worker.js', import.meta.url), { type: 'module' }) });
       } else {
         const frs = new FileReaderSync();
@@ -67,6 +69,16 @@ self.onmessage = async ({ data }) => {
         probe = runProbe(rt, info.entry, { seconds: 5 });
       }
       probe.threaded = threads;
+      const cap = threads && data.capture ? rt.hw.gx.captured() : null;
+      if (cap) {   // one frame of graphics commands + GX registers + main RAM, for building the renderer offline
+        post({ status: `Sending one captured frame (${(cap.fifo.length / 1024).toFixed(0)} KB of commands) to your private storage…` });
+        const ram = rt.u8.slice(phys(0x80000000), phys(0x80000000) + 0x1800000);
+        const gz = new Uint8Array(await new Response(new Blob([ram]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+        await uploadFile(id, 'capture/fifo.bin', cap.fifo);
+        await uploadFile(id, 'capture/gxstate.bin', cap.state);
+        await uploadFile(id, 'capture/ram.gz', gz);
+        probe.captured = { fifo: cap.fifo.length, ramGz: gz.length };
+      }
     }
     const unimpl = [...s.unimplemented].sort((a, b) => b[1] - a[1]);
     post({ done: true, id, name, entry: info.entry, probe, stats: {

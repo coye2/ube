@@ -11,7 +11,7 @@ import { makeReport } from './boot.js';
 
 export class Stop extends Error {}
 
-export function runThreaded(rt, entry, { seconds = 5, tickEvery = 200000, spawn, file = null, hostSc = false }) {
+export function runThreaded(rt, entry, { seconds = 5, tickEvery = 200000, spawn, file = null, hostSc = false, stopWhen = null }) {
   return new Promise((resolve) => {
     const ctrl = new Int32Array(rt.memory.buffer, 0, 0x2000 / 4), workers = [], start = Date.now();
     const base = { memory: rt.memory, modules: rt.modules, list: rt.list, textRanges: rt.textRanges, t0: rt.t0, start, seconds, tickEvery, file, hostSc };
@@ -41,6 +41,7 @@ export function runThreaded(rt, entry, { seconds = 5, tickEvery = 200000, spawn,
     Atomics.store(ctrl, S_RUN / 4, 0);
     add(0, entry);
     setTimeout(() => finish('timeout: no thread finished the run (all waiting?)'), (seconds + 4) * 1000);
+    if (stopWhen) { const t = setInterval(() => { if (done) clearInterval(t); else if (stopWhen()) { clearInterval(t); finish('frame captured'); } }, 50); }
   });
 }
 

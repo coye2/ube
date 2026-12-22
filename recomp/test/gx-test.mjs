@@ -51,3 +51,17 @@ console.log('gx tests OK');
   h.update(0); if (rd() !== 0xdcd10004 || rd() !== 0xf355ff00) throw new Error('frame reply');
   console.log('dsp tests OK');
 }
+{ // capture: skip 1 frame, record the next frame's bytes, snapshot taken at the frame boundary
+  const h = new Hardware(), g = h.gx, w8 = (v) => h.write(0xcc008000, 1, v), w32 = (v) => h.write(0xcc008000, 4, v >>> 0);
+  g.armCapture(1);
+  w8(0x08); w8(0x50); w32(0x200);                      // VCD before capture
+  w8(0x61); w32(0x45000002);                           // frame 1 done -> start recording
+  w8(0x61); w32(0xfe00000f); w8(0x61); w32(0x28123456); // masked BP write: only low 4 bits change
+  w8(0x61); w32(0x45000002);                           // frame 2 done -> stop
+  const c = g.captured();
+  if (!c || c.fifo.length !== 15 || c.fifo[0] !== 0x61 || c.fifo[10] !== 0x61) throw new Error('capture ' + (c && c.fifo.length));
+  const st = new Uint32Array(c.state.buffer, c.state.byteOffset, 0x4c00 / 4);
+  if (st[0x50] !== 0x200) throw new Error('snapshot cp');
+  if (g.bp[0x28] !== 0x6) throw new Error('bp mask ' + g.bp[0x28].toString(16));
+  console.log('capture tests OK');
+}

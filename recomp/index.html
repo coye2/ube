@@ -158,6 +158,7 @@
     });
   }
 
+  const CAPTURE_V = '1'; // bump to ask the phone for a new captured frame
   function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
@@ -189,6 +190,7 @@
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
           </div>`;
         lastReport = reportText(m); $('#copy').classList.add('show');
+        if (m.probe?.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} note(`Captured frame sent to your private storage ✓ (${(m.probe.captured.ramGz / 1048576).toFixed(1)} MB)`); }
         sendReport('probe', lastReport, { probe: m.probe, stats: m.stats });
         if (!msg.file) w.terminate();
       }
@@ -229,7 +231,8 @@
         $('#auto').hidden = false; awake();
         $('#autoinfo').textContent = `Hands-free: the saved game (${(m.stored / 1048576).toFixed(0)} MB) runs on open and after every deploy, and reports go to Claude. Keep this page open; the screen stays on.`;
         $('#status').textContent = 'Running the lab tests on this device…';
-        quietLab().then(sendCodeOnce).then(() => run({ stored: true }));
+        let wantCapture = false; try { wantCapture = localStorage.getItem('captureV') !== CAPTURE_V; } catch {}
+        quietLab().then(sendCodeOnce).then(() => run({ stored: true, capture: wantCapture }));
       }
     };
     w.postMessage({ check: true });

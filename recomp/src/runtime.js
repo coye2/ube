@@ -1,6 +1,6 @@
 // Runtime: owns guest memory, compiles a DOL to wasm, resolves indirect calls.
 // Works in Node and in a browser Worker (sync compile of fragments needs a Worker in browsers).
-import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK, S_RESUME, S_DECW, S_RUN, S_THR, ARAM_BASE, HWS_BASE } from './ppc.js';
+import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK, S_RESUME, S_DECW, S_RUN, S_THR, ARAM_BASE, HWS_BASE, GXS_BASE, GXS_SIZE } from './ppc.js';
 import { Hardware } from './hw.js';
 import { isRam } from './recomp.js';
 import { Recompiler } from './recomp.js';
@@ -25,7 +25,7 @@ export class Runtime {
     this.stats = null;
     // guest RAM view for device DMA
     const ram = { read: (a, n) => this.u8.slice(phys(a), phys(a) + n), write: (a, b) => this.u8.set(b, phys(a)) };
-    this.hw = opts.hw ?? new Hardware({ ram, aram: new Uint8Array(this.memory.buffer, ARAM_BASE, 0x1000000) });
+    this.hw = opts.hw ?? new Hardware({ ram, aram: new Uint8Array(this.memory.buffer, ARAM_BASE, 0x1000000), gxmem: new Uint8Array(this.memory.buffer, GXS_BASE, GXS_SIZE) });
     this.tickEvery = opts.tickEvery ?? 0x40000000;
     this.onTick = opts.onTick ?? null;
     this.ticks = 0; this.hot = new Map();
