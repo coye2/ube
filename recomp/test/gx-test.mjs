@@ -23,3 +23,14 @@ if (s.draws !== 1 || s.vertices !== 3 || s.bad || s.xf !== 1 || s.drawDone !== 1
 const h2 = new Hardware(); h2.deserialize(JSON.parse(JSON.stringify(hw.serialize())));
 if (h2.read(0xcc00100e, 2) !== 0xabcd || !(h2.pending() & INT.PE_TOKEN)) throw new Error('serialize');
 console.log('gx tests OK');
+{ // AI sample counter advances while playing (AIInit's __AI_SRC_INIT spins on it)
+  const h = new Hardware();
+  if (h.read(0xcc006c08, 4) !== 0) throw new Error('ai idle');
+  h.write(0xcc006c00, 4, 0x20 | 1);                 // reset + play at 32 kHz
+  const t = Date.now(); while (Date.now() - t < 5) {}
+  const n = h.read(0xcc006c08, 4);
+  if (n < 32 * 4 || n > 32 * 50) throw new Error('ai count ' + n);
+  h.write(0xcc006c00, 4, 0); const held = h.read(0xcc006c08, 4); while (Date.now() - t < 10) {}
+  if (h.read(0xcc006c08, 4) !== held) throw new Error('ai stop');
+  console.log('ai tests OK');
+}

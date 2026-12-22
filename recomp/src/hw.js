@@ -26,6 +26,7 @@ export class Hardware {
     this.dspMail = 0; this.dspMailFull = false;
     this.console = ''; this.diLog = []; this.dspLog = [];
     this.peIsr = 0; this.peToken = 0;
+    this.ai = { base: 0, start: 0, playing: false, fired: false };
     this.gx = new GX(); this.wireGX();
   }
   wireGX() {
@@ -51,6 +52,7 @@ export class Hardware {
     if (r === 0xcc001008) w = (w & 0xffff0000) | (this.peIsr & 0xffff);   // PE interrupt status/control (0x100a)
     else if (r === 0xcc00100c) w = (w & 0xffff0000) | (this.peToken & 0xffff); // PE token (0x100e)
     else if (r === 0xcc000000) w = (w & 0xffff) | (0x000c << 16);            // CP status: read + command idle
+    else if (r === 0xcc006c08) w = this.aiCount();                              // AISCNT: samples played
     if (r === 0xcc00202c) { this.viLine = (this.viLine + 1) % 525; w = ((this.viLine & 0x7ff) << 16) | (this.viLine & 0x7ff); }
     else if (r === 0xcc00302c) w = 0x245010b1;                      // PI console revision (retail)
     else if (r === 0xcc003000) w = this.cause();
@@ -72,6 +74,7 @@ export class Hardware {
     if (r === 0xcc003000) nw = 0; // cause is derived from device status (see cause())
     if (r === 0xcc005000 && (size === 4 || (a & 2)) && this.dspLog.length < 80) this.dspLog.push((size === 4 ? nw : ((this.word(r) & 0xffff0000) | (v & 0xffff))) >>> 0); // CPU -> DSP mail
     this.setWord(a, nw);
+    if (r === 0xcc006c00) this.aiCrWrite(nw, old);
     if (r === 0xcc001008 && (size === 4 || (a & 2))) { const c = nw & 0xffff; this.peIsr = (c & 3) | (this.peIsr & 0xc & ~c); } // enables; status bits write-1-to-clear
     if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
     else if (r === 0xcc00601c) this.diWrite(nw);
@@ -185,12 +188,25 @@ export class Hardware {
     this.raise(INT.DSP);
   }
 
+  // ---- AI: streaming sample counter runs in real time while PSTAT is set (32 or 48 kHz) ----
+  aiNow() { return typeof performance !== 'undefined' ? performance.timeOrigin + performance.now() : this.now(); }
+  aiRate() { return (this.word(0xcc006c00) & 2) ? 48000 : 32000; }
+  aiCount() { const a = this.ai; return (a.playing ? a.base + Math.floor(((this.aiNow() - a.start) * this.aiRate()) / 1000) : a.base) >>> 0; }
+  aiCrWrite(nw, old) {
+    const a = this.ai, cur = this.aiCount(), now = this.aiNow();
+    let v = (nw & ~8) | (old & 8 & ~nw);                 // AIINT (bit 3) is write-1-to-clear
+    if (nw & 0x20) { a.base = 0; a.start = now; a.fired = false; v &= ~0x20; } // SCRESET
+    else { a.base = cur; a.start = now; }
+    a.playing = !!(v & 1);
+    this.setWord(0xcc006c00, v);
+  }
   // PI interrupt cause, derived from each device's own status/mask bits
   cause() {
     let c = 0; const w = (a) => this.word(a);
     for (let k = 0; k < 4; k++) { const d = w(0xcc002030 + 4 * k); if ((d & 0x80000000) && (d & 0x10000000)) c |= INT.VI; }
     const disr = w(0xcc006000); if (((disr & 0x10) && (disr & 0x8)) || ((disr & 0x4) && (disr & 0x2)) || ((disr & 0x40) && (disr & 0x20))) c |= INT.DI;
     for (let k = 0; k < 3; k++) { const s = w(0xcc006800 + 0x14 * k); if (((s & 2) && (s & 1)) || ((s & 8) && (s & 4)) || ((s & 0x800) && (s & 0x400))) c |= INT.EXI; }
+    const aicr = w(0xcc006c00); if ((aicr & 8) && (aicr & 4)) c |= INT.AI;
     if ((this.peIsr & 4) && (this.peIsr & 1)) c |= INT.PE_TOKEN;
     if ((this.peIsr & 8) && (this.peIsr & 2)) c |= INT.PE_FINISH;
     const dcr = w(0xcc005008) & 0xffff; if (((dcr & 0x80) && (dcr & 0x100)) || ((dcr & 0x20) && (dcr & 0x40)) || ((dcr & 0x8) && (dcr & 0x10))) c |= INT.DSP;
@@ -202,6 +218,8 @@ export class Hardware {
     if (nowMs >= this.nextVI) {
       this.nextVI += 1000 / 60; if (nowMs > this.nextVI + 100) this.nextVI = nowMs + 1000 / 60;
       this.retraces = (this.retraces ?? 0) + 1;
+      const cr = this.word(0xcc006c00);
+      if ((cr & 0x10) && this.ai.playing) { const n = this.aiCount(), it = this.word(0xcc006c0c) >>> 0; if (n >= it && !this.ai.fired) { this.ai.fired = true; this.setWord(0xcc006c00, cr | 8); } else if (n < it) this.ai.fired = false; }
       for (let k = 0; k < 4; k++) { const a = 0xcc002030 + 4 * k, d = this.word(a); if (d & 0x10000000) this.setWord(a, d | 0x80000000); }
     }
   }
@@ -209,13 +227,13 @@ export class Hardware {
   serialize() {
     return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
       exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog,
-      peIsr: this.peIsr, peToken: this.peToken, gx: this.gx.serialize() };
+      peIsr: this.peIsr, peToken: this.peToken, gx: this.gx.serialize(), ai: this.ai };
   }
   deserialize(o) {
     this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
     this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull;
     this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? []; this.dspLog = o.dspLog ?? [];
-    this.peIsr = o.peIsr ?? 0; this.peToken = o.peToken ?? 0; this.gx.deserialize(o.gx);
+    this.peIsr = o.peIsr ?? 0; this.peToken = o.peToken ?? 0; this.gx.deserialize(o.gx); if (o.ai) this.ai = o.ai;
   }
   summary(limit = 12) {
     const byBlock = new Map();
