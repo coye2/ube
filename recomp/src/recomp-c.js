@@ -19,6 +19,7 @@ void ppc_call(CPU *c, uint32_t target);        /* indirect call through the func
 uint32_t ppc_mftb(CPU *c, uint32_t spr);       /* time base (268 lower, 269 upper) */
 void ppc_sc(CPU *c);                           /* system call */
 void ppc_rfi(CPU *c);                          /* return from interrupt: runtime switches context */
+uint32_t ppc_relbase(uint32_t module, uint32_t section); /* load address of a REL module's section */
 static inline uint32_t PHYS(uint32_t a) { return a & RAM_MASK; }
 static inline uint32_t LD32(uint32_t a) { uint32_t v; memcpy(&v, ppc_mem + PHYS(a), 4); return __builtin_bswap32(v); }
 static inline uint32_t LD16(uint32_t a) { uint16_t v; memcpy(&v, ppc_mem + PHYS(a), 2); return __builtin_bswap16(v); }
@@ -79,16 +80,18 @@ export const fname = (a) => 'f_' + (a >>> 0).toString(16).padStart(8, '0');
 // Translate one instruction to C. Returns null if unsupported. `R(n)` reads a GPR, `A0` = rA or 0.
 function insn(i, ctx) {
   const r = (n) => `c->r[${n}]`, A0 = i.a ? r(i.a) : '0u';
-  const ea = `(${A0} + ${hex(i.simm)})`, eax = `(${A0} + ${r(i.b)})`;
+  const SI = i.immC ? `(uint32_t)(int32_t)(int16_t)(${i.immC})` : hex(i.simm), UI = i.immC ? `((uint32_t)(${i.immC}) & 0xffffu)` : hex(i.uimm);
+  const SIH = i.immC ? `(${SI} << 16)` : hex(i.simm << 16), UIH = i.immC ? `(${UI} << 16)` : hex(i.uimm << 16);
+  const ea = `(${A0} + ${SI})`, eax = `(${A0} + ${r(i.b)})`;
   const set = (dst, expr, rc = i.rc) => `{ uint32_t t = ${expr}; ${r(dst)} = t;${rc ? ' REC(c, t);' : ''} }`;
   const D = i.d, Aa = i.a, B = i.b;
   switch (i.op) {
-    case 'addi': return set(D, `${A0} + ${hex(i.simm)}`, 0);
-    case 'addis': return set(D, `${A0} + ${hex(i.simm << 16)}`, 0);
-    case 'addic': return set(D, `ADD3(c, ${r(Aa)}, ${hex(i.simm)}, 0)`, 0);
-    case 'addic.': return set(D, `ADD3(c, ${r(Aa)}, ${hex(i.simm)}, 0)`, 1);
-    case 'subfic': return set(D, `ADD3(c, ~${r(Aa)}, ${hex(i.simm)}, 1)`, 0);
-    case 'mulli': return set(D, `${r(Aa)} * ${hex(i.simm)}`, 0);
+    case 'addi': return set(D, `${A0} + ${SI}`, 0);
+    case 'addis': return set(D, `${A0} + ${SIH}`, 0);
+    case 'addic': return set(D, `ADD3(c, ${r(Aa)}, ${SI}, 0)`, 0);
+    case 'addic.': return set(D, `ADD3(c, ${r(Aa)}, ${SI}, 0)`, 1);
+    case 'subfic': return set(D, `ADD3(c, ~${r(Aa)}, ${SI}, 1)`, 0);
+    case 'mulli': return set(D, `${r(Aa)} * ${SI}`, 0);
     case 'add': return set(D, `${r(Aa)} + ${r(B)}`);
     case 'addc': return set(D, `ADD3(c, ${r(Aa)}, ${r(B)}, 0)`);
     case 'adde': return set(D, `ADD3(c, ${r(Aa)}, ${r(B)}, CA(c))`);
@@ -105,12 +108,12 @@ function insn(i, ctx) {
     case 'mulhwu': return set(D, `(uint32_t)(((uint64_t)${r(Aa)} * ${r(B)}) >> 32)`);
     case 'divw': return set(D, `DIVW((int32_t)${r(Aa)}, (int32_t)${r(B)})`);
     case 'divwu': return set(D, `DIVWU(${r(Aa)}, ${r(B)})`);
-    case 'ori': return set(Aa, `${r(D)} | ${hex(i.uimm)}`, 0);
-    case 'oris': return set(Aa, `${r(D)} | ${hex(i.uimm << 16)}`, 0);
-    case 'xori': return set(Aa, `${r(D)} ^ ${hex(i.uimm)}`, 0);
-    case 'xoris': return set(Aa, `${r(D)} ^ ${hex(i.uimm << 16)}`, 0);
-    case 'andi.': return set(Aa, `${r(D)} & ${hex(i.uimm)}`, 1);
-    case 'andis.': return set(Aa, `${r(D)} & ${hex(i.uimm << 16)}`, 1);
+    case 'ori': return set(Aa, `${r(D)} | ${UI}`, 0);
+    case 'oris': return set(Aa, `${r(D)} | ${UIH}`, 0);
+    case 'xori': return set(Aa, `${r(D)} ^ ${UI}`, 0);
+    case 'xoris': return set(Aa, `${r(D)} ^ ${UIH}`, 0);
+    case 'andi.': return set(Aa, `${r(D)} & ${UI}`, 1);
+    case 'andis.': return set(Aa, `${r(D)} & ${UIH}`, 1);
     case 'and': return set(Aa, `${r(D)} & ${r(B)}`);
     case 'andc': return set(Aa, `${r(D)} & ~${r(B)}`);
     case 'or': return set(Aa, `${r(D)} | ${r(B)}`);
@@ -129,8 +132,8 @@ function insn(i, ctx) {
     case 'rlwinm': return set(Aa, `ROTL(${r(D)}, ${B}) & ${hex(mask(i.mb, i.me))}`);
     case 'rlwnm': return set(Aa, `ROTL(${r(D)}, ${r(B)}) & ${hex(mask(i.mb, i.me))}`);
     case 'rlwimi': { const m = mask(i.mb, i.me); return set(Aa, `(ROTL(${r(D)}, ${B}) & ${hex(m)}) | (${r(Aa)} & ${hex(~m)})`); }
-    case 'cmpi': return `CMPS(c, ${i.crf}, (int32_t)${r(Aa)}, ${i.simm});`;
-    case 'cmpli': return `CMPU(c, ${i.crf}, ${r(Aa)}, ${hex(i.uimm)});`;
+    case 'cmpi': return `CMPS(c, ${i.crf}, (int32_t)${r(Aa)}, (int32_t)${SI});`;
+    case 'cmpli': return `CMPU(c, ${i.crf}, ${r(Aa)}, ${UI});`;
     case 'cmp': return `CMPS(c, ${i.crf}, (int32_t)${r(Aa)}, (int32_t)${r(B)});`;
     case 'cmpl': return `CMPU(c, ${i.crf}, ${r(Aa)}, ${r(B)});`;
   }
@@ -276,7 +279,7 @@ function cond(i) {
 }
 
 // Discover the body of the function at `entry`: follow fallthrough and intra-function branches.
-export function discover(entry, read, isEntry, inText = () => true) {
+export function discover(entry, read, isEntry, inText = () => true, decodeAt = (pc) => decode(read(pc), pc)) {
   const seen = new Set(), leaders = new Set([entry]), work = [entry], falls = new Set();
   while (work.length) {
     let pc = work.pop();
@@ -284,7 +287,7 @@ export function discover(entry, read, isEntry, inText = () => true) {
       if (pc !== entry && isEntry(pc)) { falls.add(pc); break; }   // runs into the next function
       if (!inText(pc)) break;
       seen.add(pc);
-      const i = decode(read(pc), pc);
+      const i = decodeAt(pc);
       if (i.op === 'b') {
         if (i.lk) { pc = (pc + 4) >>> 0; continue; }
         if (!isEntry(i.target)) { leaders.add(i.target); work.push(i.target); }
@@ -306,23 +309,27 @@ export function discover(entry, read, isEntry, inText = () => true) {
 }
 
 // Emit C for the given function entries. read(pc) -> instruction word.
-export function emitC(entries, read, { unimpl = new Map(), inText } = {}) {
-  const entrySet = new Set(entries.map((e) => e >>> 0)), isEntry = (a) => entrySet.has(a >>> 0);
+export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (pc) => decode(read(pc), pc), externs = null, header = '#include "ppc_rt.h"' } = {}) {
+  const entrySet = new Set(entries.map((e) => e >>> 0)), isEntry = (a) => entrySet.has(a >>> 0) || (externs?.has(a >>> 0) ?? false);
+  const usedExt = new Set(), callName = (t) => { if (!entrySet.has(t >>> 0)) usedExt.add(t >>> 0); return fname(t); };
   const out = [], protos = [];
   let count = 0;
   for (const entry of entries) {
     protos.push(`void ${fname(entry)}(CPU *c);`);
-    const { insns, leaders, falls } = discover(entry, read, isEntry, inText);
+    const { insns, leaders, falls } = discover(entry, read, isEntry, inText, decodeAt);
     const body = [], have = new Set(insns);
     let prev = null;
-    const jump = (t) => have.has(t) ? `goto L_${t.toString(16)};` : isEntry(t) ? `{ ${fname(t)}(c); return; }` : `{ ppc_call(c, ${hex(t)}); return; }`;
+    const jump = (t) => have.has(t) ? `goto L_${t.toString(16)};` : isEntry(t) ? `{ ${callName(t)}(c); return; }` : `{ ppc_call(c, ${hex(t)}); return; }`;
     for (const pc of insns) {
       if (leaders.has(pc)) body.push(`L_${pc.toString(16)}:;`);
-      const i = decode(read(pc), pc); count++;
+      const i = decodeAt(pc); count++;
       const next = (pc + 4) >>> 0;
       let s;
-      if (i.op === 'b') {
-        if (i.lk) s = `c->lr = ${hex(next)}; ${isEntry(i.target) ? `${fname(i.target)}(c)` : `ppc_call(c, ${hex(i.target)})`};`;
+      if (i.dynTarget && (i.op === 'b' || i.op === 'bc')) {     // branch into another REL module: resolved at run time
+        const { pre, test } = i.op === 'bc' ? cond(i) : { pre: '', test: '1' };
+        s = i.lk ? `${pre}c->lr = ${hex(next)}; if (${test}) ppc_call(c, ${i.dynTarget});` : `${pre}if (${test}) { ppc_call(c, ${i.dynTarget}); return; }`;
+      } else if (i.op === 'b') {
+        if (i.lk) s = `c->lr = ${hex(next)}; ${isEntry(i.target) ? `${callName(i.target)}(c)` : `ppc_call(c, ${hex(i.target)})`};`;
         else s = jump(i.target);
       } else if (i.op === 'bc') {
         const { pre, test } = cond(i);
@@ -337,11 +344,12 @@ export function emitC(entries, read, { unimpl = new Map(), inText } = {}) {
         if (s === null) { unimpl.set(i.op ?? '?', (unimpl.get(i.op ?? '?') ?? 0) + 1); s = `ppc_unimpl(c, ${hex(pc)}, ${hex(i.w)});`; }
       }
       body.push('  ' + s);
-      if (falls.has(next)) body.push(`  ${fname(next)}(c); return;`);
+      if (falls.has(next)) body.push(`  ${callName(next)}(c); return;`);
       prev = pc;
     }
     const last = insns[insns.length - 1];
     out.push(`void ${fname(entry)}(CPU *c) {\n${body.join('\n')}\n  (void)0; /* end ${(last ?? entry).toString(16)} */\n}\n`);
   }
-  return { code: `#include "ppc_rt.h"\n${protos.join('\n')}\n\n${out.join('\n')}`, count, unimpl };
+  for (const e of usedExt) protos.push(`void ${fname(e)}(CPU *c);`);
+  return { code: `${header}\n${protos.join('\n')}\n\n${out.join('\n')}`, count, unimpl };
 }
