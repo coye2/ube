@@ -137,6 +137,27 @@
     setTimeout(() => (b.textContent = 'Copy report'), 2500);
   });
 
+  // One-time: send the game's code files (not the disc) to the owner's private storage for the PC-port build.
+  async function sendCodeOnce() {
+    let done = false; try { done = localStorage.getItem('codeExported') === '1'; } catch {}
+    if (done) return;
+    await new Promise((res) => {
+      const w = new Worker('worker.js', { type: 'module' });
+      w.onmessage = ({ data: m }) => {
+        if (m.exportStatus) $('#status').textContent = m.exportStatus;
+        if (m.exported || m.exportError || m.error) {
+          w.terminate();
+          const r = m.exported;
+          if (r) { try { localStorage.setItem('codeExported', '1'); } catch {} note(`Code files sent to your private storage ✓ (${r.files} files, ${(r.bytes / 1048576).toFixed(1)} MB)`); }
+          sendReport('export', r ? `Export · ${BUILD}\n${r.game} ${r.files} files ${r.bytes} bytes\n${r.summary.join('\n')}` : 'Export failed: ' + (m.exportError || m.error), r);
+          res();
+        }
+      };
+      w.onerror = (e) => { sendReport('export', 'Export worker error: ' + (e.message || 'unknown'), null); w.terminate(); res(); };
+      w.postMessage({ exportCode: true });
+    });
+  }
+
   function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
@@ -208,7 +229,7 @@
         $('#auto').hidden = false; awake();
         $('#autoinfo').textContent = `Hands-free: the saved game (${(m.stored / 1048576).toFixed(0)} MB) runs on open and after every deploy, and reports go to Claude. Keep this page open; the screen stays on.`;
         $('#status').textContent = 'Running the lab tests on this device…';
-        quietLab().then(() => run({ stored: true }));
+        quietLab().then(sendCodeOnce).then(() => run({ stored: true }));
       }
     };
     w.postMessage({ check: true });

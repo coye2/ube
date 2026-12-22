@@ -33,6 +33,12 @@ async function saveGame(file) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.forget) { const dir = await navigator.storage.getDirectory(); await dir.removeEntry('game.bin').catch(() => {}); post({ forgotten: true }); return; }
+    if (data.exportCode) {
+      const f = await storedGame(); if (!f) { post({ exportError: 'No saved game' }); return; }
+      const { exportCode } = await import('./src/export.js');
+      const r = await exportCode(f, { post: (s) => post({ exportStatus: s }) });
+      post({ exported: r }); return;
+    }
     if (data.check) { const f = await storedGame(); post({ stored: f ? f.size : 0 }); return; }
     const file = data.file ?? await storedGame();
     if (!file) { post({ error: 'No game saved on this device yet. Pick one first.' }); return; }
