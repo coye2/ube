@@ -1,6 +1,6 @@
 // Runtime: owns guest memory, compiles a DOL to wasm, resolves indirect calls.
 // Works in Node and in a browser Worker (sync compile of fragments needs a Worker in browsers).
-import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK, S_RESUME, S_RUN, S_THR, ARAM_BASE, HWS_BASE } from './ppc.js';
+import { parseDol, loadDol, RAM_MASK, STATE, S, MEM_PAGES, phys, S_TICK, S_RESUME, S_DECW, S_RUN, S_THR, ARAM_BASE, HWS_BASE } from './ppc.js';
 import { Hardware } from './hw.js';
 import { isRam } from './recomp.js';
 import { Recompiler } from './recomp.js';
@@ -75,13 +75,13 @@ export class Runtime {
   sprw(n, v) { const o = STATE + S.SPR + n * 4; if (v === undefined) return this.dv.getUint32(o, true); this.dv.setUint32(o, v >>> 0, true); }
   checkInterrupts(pc) {
     this.hw.update(this.nowAbs());
+    // decrementer (SPR 22): every mtdec (counted at S_DECW) arms it, even with interrupts off
+    const decw = this.dv.getUint32(STATE + S_DECW, true);
+    if (this.decShadow === undefined) { this.decShadow = decw; this.decDeadline = Infinity; }
+    if (decw !== this.decShadow) { const dec = this.sprw(22); this.decShadow = decw; this.decDeadline = (dec & 0x80000000) ? Infinity : this.timeBase() + dec; this.decArms = (this.decArms ?? 0) + 1; }
     const msr = this.spr('MSR');
     if (!(msr & 0x8000)) return;                      // MSR[EE] off
-    // decrementer (SPR 22): a new value written by the game arms it
-    const dec = this.sprw(22);
-    if (this.decShadow === undefined) { this.decShadow = dec; this.decDeadline = Infinity; }
-    if (dec !== this.decShadow) { this.decShadow = dec; this.decDeadline = (dec & 0x80000000) ? Infinity : this.timeBase() + dec; }
-    if (this.timeBase() >= this.decDeadline) { this.decDeadline = Infinity; this.sprw(22, 0xffffffff); this.decShadow = 0xffffffff; return this.exception(0x900, pc); }
+    if (this.timeBase() >= this.decDeadline) { this.decDeadline = Infinity; this.sprw(22, 0xffffffff); return this.exception(0x900, pc); }
     if (this.hw.pending()) return this.exception(0x500, pc);
   }
   exception(vec, pc) {

@@ -3,7 +3,7 @@
 // nothing to save/restore around calls and any number of modules interoperate. Memory and
 // compare operations go through small per-module helper functions to keep code compact.
 import { ModuleBuilder, OP, T, VOID, sleb, uleb } from './wasm.js';
-import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES, LOCKED, S_SR, S_TICK, S_RESUME } from './ppc.js';
+import { decode, mask, NOPS, RAM_MASK, RAM_BASE, STATE, S, MEM_PAGES, LOCKED, S_SR, S_TICK, S_RESUME, S_DECW } from './ppc.js';
 import { emitFpu, isFpr, fpSlot, buildFpuHelpers } from './recomp-fpu.js';
 
 // Virtual register ids: 0-31 GPR, 32 LR, 33 CTR, 34 CR, 35 XER; FPRs via recomp-fpu (41..104).
@@ -302,6 +302,8 @@ export class Recompiler {
       case 'mtspr':
         if (i.spr === 8) return un(LR, R(D), 0); if (i.spr === 9) return un(CTR, R(D), 0);
         if (i.spr === 1) return un(XER, R(D), 0);
+        if (i.spr === 22) return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S.SPR + 22 * 4),
+          ...c(0), ...c(0), ...mem(OP.i32_load, STATE + S_DECW), ...c(1), OP.i32_add, ...mem(OP.i32_store, STATE + S_DECW)];
         return [...c(0), ...R(D), ...mem(OP.i32_store, STATE + S.SPR + i.spr * 4)];
       case 'mfcr': return un(D, R(CR), 0);
       case 'mtcrf': { let m = 0; for (let f = 0; f < 8; f++) if (i.crm & (0x80 >> f)) m |= 0xf << (28 - 4 * f);

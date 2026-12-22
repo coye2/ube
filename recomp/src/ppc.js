@@ -13,6 +13,7 @@ export const S = { LR: 128, CTR: 132, CR: 136, XER: 140, PC: 144, MSR: 148, FPSC
 export const ARAM_BASE = RAM_BASE + RAM_MASK + 1;   // 16 MiB audio RAM, in linear memory so threads share it
 export const HWS_BASE = ARAM_BASE + 0x1000000;      // 1 MiB: serialized hardware/runtime state passed between thread workers
 export const MEM_PAGES = (HWS_BASE + 0x100000) / 65536;
+export const S_DECW = 0x1808;               // count of decrementer writes (mtdec arms the timer even with an unchanged value)
 export const S_RESUME = 0x1804, S_RUN = 0x1c00, S_THR = 0x1c10; // pending resume pc, running worker id, ctx->worker table
 
 const ARITH = new Set([8, 10, 11, 40, 75, 104, 136, 138, 200, 202, 232, 234, 235, 266, 459, 491]);
@@ -193,7 +194,7 @@ export class Interp {
       case 'mfspr': res = i.spr === 8 ? this.lr : i.spr === 9 ? this.ctr : i.spr === 1 ? this.xer
         : this.dv.getUint32(STATE + S.SPR + i.spr * 4, true); break;
       case 'mtspr': if (i.spr === 8) this.lr = r[i.d] >>> 0; else if (i.spr === 9) this.ctr = r[i.d] >>> 0;
-        else if (i.spr === 1) this.xer = r[i.d] >>> 0; else this.dv.setUint32(STATE + S.SPR + i.spr * 4, r[i.d] >>> 0, true); break;
+        else if (i.spr === 1) this.xer = r[i.d] >>> 0; else { this.dv.setUint32(STATE + S.SPR + i.spr * 4, r[i.d] >>> 0, true); if (i.spr === 22) this.dv.setUint32(STATE + S_DECW, this.dv.getUint32(STATE + S_DECW, true) + 1, true); } break;
       case 'mfcr': res = this.cr; break;
       case 'mtcrf': { let m = 0; for (let f = 0; f < 8; f++) if (i.crm & (0x80 >> f)) m |= 0xf << (28 - 4 * f);
         this.cr = ((r[i.d] & m) | (this.cr & ~m)) >>> 0; break; }
