@@ -201,11 +201,14 @@ export class Hardware {
     this.setWord(0xcc005008, (this.word(0xcc005008) & 0xffff0000) | n);
   }
   aramDma(count) {
-    const mm = this.word(0xcc005020) & 0x03ffffe0, ar = this.word(0xcc005024) & 0x00ffffe0, n = count & 0x7fffffff, toRam = count >>> 31;
+    const mm = this.word(0xcc005020) & 0x03ffffe0, ar = this.word(0xcc005024) & 0x03ffffe0, n = count & 0x7fffffff, toRam = count >>> 31;
     this.aram ??= new Uint8Array(0x1000000);
+    // 16 MiB of ARAM and no expansion: the part of a transfer past 16 MiB reads as zeros and drops writes
+    // (if it wrapped, the SDK's size probe in __ARChecksize would detect a 4 MiB expansion and report 20 MiB)
     if (this.ram && n) {
-      if (toRam) this.ram.write(0x80000000 | mm, this.aram.subarray(ar, ar + n));
-      else this.aram.set(this.ram.read(0x80000000 | mm, n), ar);
+      const inN = Math.max(0, Math.min(n, 0x1000000 - ar));
+      if (toRam) { const buf = new Uint8Array(n); if (inN) buf.set(this.aram.subarray(ar, ar + inN)); this.ram.write(0x80000000 | mm, buf); }
+      else if (inN) this.aram.set(this.ram.read(0x80000000 | mm, inN), ar);
     }
     this.setWord(0xcc005028, 0);
     this.setWord(0xcc005008, this.word(0xcc005008) | 0x20); // ARINT
