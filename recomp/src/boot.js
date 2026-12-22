@@ -117,7 +117,7 @@ export function probeWaitText(p) {
   const mail = Array.isArray(p.dspMail) ? p.dspMail : [];
   L.push('CPU→DSP mail: ' + (mail.length ? mail.join(' ') : '(none)'));
   if (p.scheduler) L.push('Scheduler: ' + p.scheduler);
-  if (p.gx) { const g = p.gx; L.push(`GX: ${g.bytes} bytes, ${g.draws} draws / ${g.vertices} vertices, BP ${g.bp}, CP ${g.cp}, XF ${g.xf}, display lists ${g.lists}, draw-done ${g.drawDone}, tokens ${g.tokens}, PE isr ${g.peIsr}, unknown bytes ${g.bad}${g.badOps?.length ? ' (' + g.badOps.join(' ') + ')' : ''}`); }
+  if (p.gx) { const g = p.gx; L.push(`GX: ${g.bytes} bytes, ${g.draws} draws / ${g.vertices} vertices, BP ${g.bp}, CP ${g.cp}, XF ${g.xf}, display lists ${g.lists}, draw-done ${g.drawDone}, screen copies ${g.xfbCopies ?? 0}, tokens ${g.tokens}, PE isr ${g.peIsr}, unknown bytes ${g.bad}${g.badOps?.length ? ' (' + g.badOps.join(' ') + ')' : ''}`); }
   if (p.switchLog?.length) L.push('Thread switch log:\n' + p.switchLog.map((x) => '  ' + x).join('\n'));
   return L.join('\n');
 }

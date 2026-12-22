@@ -102,7 +102,7 @@ export class GX {
       if (!inList && this.readMem && size > 0 && size < 0x400000) this.list(this.readMem(addr, size));
       return;
     }
-    if (op === 0x61) { if (q.length < 5) return; const v = u32(1); this.stats.bp++; q.length = 0; this.bpWrite(v >>> 24, v & 0xffffff); this.onBP?.(v >>> 24, v & 0xffffff); if ((v >>> 24) === 0x45) this.frameDone(); return; }
+    if (op === 0x61) { if (q.length < 5) return; const v = u32(1); this.stats.bp++; q.length = 0; this.bpWrite(v >>> 24, v & 0xffffff); this.onBP?.(v >>> 24, v & 0xffffff); if ((v >>> 24) === 0x52 && (v & 0x4000)) { this.stats.xfbCopies = (this.stats.xfbCopies ?? 0) + 1; this.frameDone(); } return; }   // a frame = EFB->XFB copy to the next
     if (op >= 0x80 && op < 0xc0) {
       if (q.length < 3) return;
       const count = (q[1] << 8) | q[2], vs = this.vertexSize(op & 7);
