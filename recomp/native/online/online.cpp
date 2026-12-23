@@ -130,7 +130,7 @@ static void signalling(string server, bool secure) {
 
 /* ---- picture: scaled into a fixed frame, VP8 ---- */
 struct Pic { std::vector<uint8_t> px; uint32_t w = 0, h = 0; float aspect = 0, zoom = 1; double at = 0; };
-static Pic s_next; static bool s_have; static std::condition_variable s_cv;
+static Pic s_next[2]; static int s_have;                                   /* up to two pictures wait: they can arrive in pairs */ static std::condition_variable s_cv;
 static void to_yuv(const Pic &p, vpx_image_t *im) {
   const int W = (int)im->d_w, H = (int)im->d_h; const float A = (float)W / (float)H; float sw = p.aspect > 0 ? p.aspect : (float)p.w / (float)p.h; int dw = W, dh = H;   /* fit, then grow by the allowed zoom */
   if (sw < A) { const float g = std::min(std::max(1.0f, p.zoom), A / sw); dw = std::min(W, (int)(H * sw * g + 0.5f)); dh = (int)(H * g + 0.5f); } else dh = (int)(W / sw + 0.5f);
@@ -154,7 +154,7 @@ static void encoding() {
   static const int SIZE[][2] = {{1280, 720}, {960, 540}, {640, 360}}; int size = 0; vpx_codec_ctx_t enc{}; bool open = false; vpx_codec_enc_cfg_t cfg{}; vpx_image_t *im = nullptr; Pic p; uint32_t rate = 0, slow = 0, count = 0, bytes = 0; double t0 = now_ms(), avg = 0, since = t0; const double epoch = now_ms(); std::shared_ptr<Guest> last;
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   while (s_run) {
-    { std::unique_lock<std::mutex> l(s_m); s_cv.wait_for(l, std::chrono::milliseconds(200), [] { return s_have || !s_run; }); if (!s_have) continue; std::swap(p, s_next); s_have = false; } s_busy = false;                  /* the next picture may already come while this one is packed */
+    { std::unique_lock<std::mutex> l(s_m); s_cv.wait_for(l, std::chrono::milliseconds(200), [] { return s_have || !s_run; }); if (!s_have) continue; std::swap(p, s_next[0]); std::swap(s_next[0], s_next[1]); s_have--; } s_busy = false;                  /* the next picture may already come while this one is packed */
     auto g = guest(); if (!g || !g->up || !g->video || !g->video->isOpen()) continue;
     const double a = now_ms(); if (g != last) { last = g; s_key = true; rate = 0; }
     const uint32_t remb = g->remb; uint32_t want = remb ? std::clamp<uint32_t>(remb / 1000 * 9 / 10, 500, 8000) : 3500; if (size) want = std::min<uint32_t>(want, size == 1 ? 6000 : 3000);
@@ -179,7 +179,7 @@ static void encoding() {
 /* ---- what view.dll calls ---- */
 int online_host(const char *server, int secure) {
   if (s_run) return 1; WSADATA w; WSAStartup(0x202, &w); rtc::InitLogger(rtc::LogLevel::Error); if (!s_wake) { s_wake = CreateEventA(nullptr, FALSE, FALSE, nullptr); s_stop = CreateEventA(nullptr, TRUE, FALSE, nullptr); } ResetEvent(s_stop);
-  { Lock l(s_m); s_state = OnlineState{}; s_state.state = ONLINE_CONNECTING; s_have = false; s_out.clear(); } s_busy = false; s_run = 1; s_sig = std::thread(signalling, string(server), secure != 0); s_enc = std::thread(encoding); return 1;
+  { Lock l(s_m); s_state = OnlineState{}; s_state.state = ONLINE_CONNECTING; s_have = 0; s_out.clear(); } s_busy = false; s_run = 1; s_sig = std::thread(signalling, string(server), secure != 0); s_enc = std::thread(encoding); return 1;
 }
 void online_stop(void) {
   if (!s_run) return; if (auto g = guest()) { to_server("left " + g->id); Sleep(50); } s_run = 0; SetEvent(s_stop); SetEvent(s_wake); s_cv.notify_all(); if (s_sig.joinable()) s_sig.join(); if (s_enc.joinable()) s_enc.join();
@@ -188,8 +188,8 @@ void online_stop(void) {
 void online_state(OnlineState *o) { Lock l(s_m); *o = s_state; }
 int online_wants(void) { if (!s_run || s_busy) return 0; auto g = guest(); return g && g->up; }
 void online_frame(const uint8_t *px, uint32_t w, uint32_t h, float aspect, float zoom) {
-  if (!s_run || !w || !h || s_busy) return; { auto g = guest(); if (!g || !g->up) return; } s_busy = true;
-  { Lock l(s_m); s_next.px.assign(px, px + (size_t)w * h * 4); s_next.w = w; s_next.h = h; s_next.aspect = aspect; s_next.zoom = zoom; s_next.at = now_ms(); s_have = true; } s_cv.notify_one();
+  if (!s_run || !w || !h) return; { auto g = guest(); if (!g || !g->up) return; }
+  { Lock l(s_m); if (s_have == 2) { std::swap(s_next[0], s_next[1]); s_have = 1; } Pic &n = s_next[s_have]; n.px.assign(px, px + (size_t)w * h * 4); n.w = w; n.h = h; n.aspect = aspect; n.zoom = zoom; n.at = now_ms(); s_busy = ++s_have == 2; } s_cv.notify_one();
 }
 void online_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
   auto g = guest(); if (!s_run || !g || !g->up || !g->audio || !g->audio->isOpen() || !rate) return;

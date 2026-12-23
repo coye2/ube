@@ -50,8 +50,8 @@ std::string net_link(const char *code) { const char *t = std::getenv("MAGMA_SERV
 static void (*s_log)(int, const char *);
 static bool s_open, s_frame, s_closed;
 static uint32_t s_w, s_h;
-static AuroraReadbackStream s_stream; static std::string s_shot; static uint64_t s_key;
-struct Pending { std::string path; uint32_t w, h; uint64_t key; }; static std::vector<Pending> s_pending;
+static AuroraReadbackStream s_stream, s_live[6]; static uint32_t s_live_n;     /* a stream keeps only its newest picture: the ones for a friend take turns with six */ static std::string s_shot; static uint64_t s_key;
+struct Pending { std::string path; uint32_t w, h; uint64_t key; AuroraReadbackStream from; Uint64 at; }; static std::vector<Pending> s_pending;
 static void log_cb(AuroraLogLevel level, const char *module, const char *message, unsigned int) { if (s_log) { std::string t = std::string(module) + ": " + message; s_log((int)level, t.c_str()); } }
 
 /* ---- controllers and button pictures ---- */
@@ -169,8 +169,8 @@ static void size(uint32_t w, uint32_t h) {
 }
 static void collect() {
   for (size_t k = 0; k < s_pending.size();) {
-    Pending &p = s_pending[k]; std::vector<uint8_t> px((size_t)p.w * p.h * 4); AuroraReadbackDest d{p.key, px.data(), (u32)px.size(), GX_FALSE};
-    if (!AuroraReadbackGet(s_stream, &d, 1) || !d.found) { ++k; continue; }
+    Pending &p = s_pending[k]; static std::vector<uint8_t> px; px.resize((size_t)p.w * p.h * 4); AuroraReadbackDest d{p.key, px.data(), (u32)px.size(), GX_FALSE};
+    if (!AuroraReadbackGet(p.from, &d, 1) || !d.found) { if (p.path.empty() && SDL_GetTicks() - p.at > 500) s_pending.erase(s_pending.begin() + k); else ++k; continue; }
     if (p.path.empty()) { if (net.frame) net.frame(px.data(), p.w, p.h, (float)p.w / (float)p.h, 1); s_pending.erase(s_pending.begin() + k); continue; }
     FILE *f = std::fopen(p.path.c_str(), "wb");
     if (f && p.path.size() > 4 && p.path.compare(p.path.size() - 4, 4, ".bmp") == 0) {
@@ -192,7 +192,7 @@ int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*lo
   if (const char *b = std::getenv("VIEW_BACKEND")) c.desiredBackend = b[0] == 'v' ? BACKEND_VULKAN : b[0] == 'd' ? (std::string(b) == "d3d11" ? BACKEND_D3D11 : BACKEND_D3D12) : BACKEND_AUTO;   /* vulkan, d3d12, d3d11 */
   if (headless) { c.surface.type = AURORA_SURFACE_HEADLESS; c.surface.width = w; c.surface.height = h; }
   aurora_initialize(1, argv, &c); s_open = true; size(640, 480);
-  s_stream = AuroraReadbackCreateStream();
+  s_stream = AuroraReadbackCreateStream(); for (auto &x : s_live) x = AuroraReadbackCreateStream();
   if (!events() || !begin()) return 0;
   if (std::getenv("VIEW_WAIT") ? std::getenv("VIEW_WAIT")[0] == (char)49 : headless) { const uint8_t wait[] = {0x50, 0, 0x42, 1}; GXCallDisplayList(wait, sizeof wait); }   /* tests: draws wait for their shaders */
   if (!headless) { s_menu_ok = true; reload_textures(); apply_icons(); apply_video(); if (const char *p = std::getenv("NAGI_PAGE")) { ui_open_page(std::atoi(p)); ui_open = true; } }
@@ -281,10 +281,10 @@ VIEW_API void view_before_copy(void) {
   if (!s_frame) return;
   if (net.wants && net.wants()) {                                          /* the picture for the friend, before our own menus and signs go over it */
     int waiting = 0; for (const Pending &p : s_pending) waiting += p.path.empty(); uint32_t w = 0, h = 0;
-    if (waiting < 2) { AuroraGXSync(); if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key}); }
+    if (waiting < 5) { AuroraGXSync(); const auto from = s_live[s_live_n++ % 6]; if (AuroraReadbackCaptureColor(from, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key, from, SDL_GetTicks()}); }
   }
   if (s_shot.empty()) return;
-  AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key});
+  AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key, s_stream, 0});
   s_shot.clear();
 }
 static void read_pad(uint32_t p[7], SDL_Gamepad *g, bool keys) {

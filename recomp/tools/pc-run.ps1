@@ -161,6 +161,7 @@ function One-Run {
     $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up, '--seen', "$Work/textures-seen.bin") $o3 2400; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
   } catch { Send 'error' "HD textures: $_" } }
   if ($Title -and (Test-Path "$Work/saves/test-card.raw")) { Remove-Item "$Work/saves/test-card.raw" }       # the test starts a new game every time; your own card is card-a.raw
+  if ($Title) { try { $o4 = Join-Path $Work 'names.log'; $null = Exec $node @("$rc/tools/ttl-names.mjs", $img) $o4 300; $n = @(Get-Content $o4); for ($i = 0; $i -lt $n.Count; $i += 500) { Send 'names' (($n[$i..([Math]::Min($i + 499, $n.Count - 1))]) -join "`n") }; if (Test-Path "$o4.err") { $x = Tail "$o4.err" 5; if ($x) { Send 'error' "names: $x" } } } catch { Send 'error' "names: $_" } }
   if ($hd -and (Test-Path "$tm/done.txt")) { Set-Content $flag "$(Get-Date)"; Send 'start' 'playing with HD textures' }
   $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work) + $(if ($Title) { Set-Content -Encoding ASCII "$Work/port.ini" 'shape=0'; @('--settings', "$Work/port.ini") } else { @() }) + @('--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa + $(if ($Title) { @('--seen', "$Work/textures-seen.bin", '--two', '90') } else { @() })) $o ($Seconds + 60)
   if ($Title -and (Test-Path $flag)) { Remove-Item $flag }

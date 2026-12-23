@@ -143,7 +143,7 @@ export function* toshi(x) {
   for (let k = 0; k < n; k++) {
     const e = Array.from({ length: 13 }, (_, i) => s.readUInt32BE(at + 0x34 * k + 4 * i)), f = TOSHI[e[0]]; if (!f || e[2] > 1024 || e[3] > 1024 || e[5] + e[6] > s.length) continue;
     const make = (pal) => { const np = f.length > 1 ? e[9] : 0, o = 0x20 + ((np * 2 + 31) & ~31), b = Buffer.alloc(o + e[6]); b[0] = f[0]; b[1] = 1; b.writeUInt16BE(e[2], 2); b.writeUInt16BE(e[3], 4); b[6] = b[7] = 1; b[9] = f[1] ?? 0; b.writeUInt16BE(np, 0xa); b.writeUInt32BE(0x20, 0xc); b[0x18] = e[11] + 1; b.writeUInt32BE(o, 0x1c); if (np) s.copy(b, 0x20, pal, pal + np * 2); s.copy(b, o, e[5], e[5] + e[6]); return b; };
-    yield { name: '', b: make(e[7]), b2: f[1] === 0 ? make(e[8]) : null };
+    yield { name: '', label: s.toString('latin1', e[1], s.indexOf(0, e[1])), b: make(e[7]), b2: f[1] === 0 ? make(e[8]) : null };
   }
 }
 // textures the game itself has shown (game.exe --seen), for games whose files are not understood

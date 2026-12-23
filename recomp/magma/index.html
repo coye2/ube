@@ -29,7 +29,8 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #stick{position:absolute;left:0;top:70px;bottom:0;width:42%;touch-action:none}
 #base{position:absolute;width:124px;height:124px;margin:-62px;border-radius:50%;border:2px solid #ffffff55;background:#0004;left:calc(96px + env(safe-area-inset-left));bottom:92px;margin-bottom:-62px;pointer-events:none}
 #knob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px;border-radius:50%;background:#fff9}
-#info{position:absolute;top:8px;left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:12px;background:#0008;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#big{position:absolute;top:8px;right:8px;padding:6px 14px;border:0;border-radius:14px;background:#0008;color:#fff;font-size:14px;cursor:pointer;opacity:1;transition:opacity .4s}#play.idle #big,#play.idle #info{opacity:0}#play.idle{cursor:none}@media(pointer:coarse){#big{top:64px}}
+#info{transition:opacity .4s;position:absolute;top:8px;left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:12px;background:#0008;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #note{position:absolute;inset:0;display:grid;place-items:center;background:#0009;font-size:22px;font-weight:700}#note[hidden]{display:none}
 #turn{display:none}
 @media (orientation:portrait) and (pointer:coarse){#turn{display:block;position:absolute;left:0;right:0;top:20%;text-align:center;color:var(--glow)}}
@@ -41,7 +42,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 <div id="play" hidden><video id="v" playsinline muted autoplay></video><audio id="a" autoplay></audio>
 <div id="pads"><div id="stick" class="t0"></div><div id="base" class="t" style="width:124px;height:124px"><div id="knob"></div></div>
 <div class="t b" id="A">A</div><div class="t b" id="B">B</div><div class="t b" id="X">X</div><div class="t b" id="Y">Y</div><div class="t b" id="L">L</div><div class="t b" id="R">R</div><div class="t b" id="Z">Z</div><div class="t b" id="S">START</div></div>
-<div id="info"></div><div id="turn">Turn your phone sideways</div><div id="note" hidden></div></div>
+<div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div></div>
 <script>
 'use strict';
 const $=(i)=>document.getElementById(i),BIT={A:0x100,B:0x200,X:0x400,Y:0x800,Z:0x10,R:0x20,L:0x40,S:0x1000};
@@ -76,7 +77,7 @@ async function offer(iceServers,sound,picture,sock){
   if(sock===ws&&ws.readyState===1)ws.send('offer\n'+pc.localDescription.sdp);
 }
 function start(){
-  joined=true;clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;$('v').play().catch(()=>{});$('a').play().catch(()=>{});
+  joined=true;clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;wake();$('v').play().catch(()=>{});$('a').play().catch(()=>{});
   try{navigator.wakeLock?.request('screen').catch(()=>{})}catch{}let n=0,old=null;
   timer=setInterval(async()=>{
     if(dc?.readyState!=='open')return;const p=read(),b=new Uint8Array(11);seq=(seq+1)&0xffff;b.set([1,seq>>8,seq&255,p.b>>8,p.b&255,...p.s]);dc.send(b);
@@ -94,7 +95,10 @@ st.onpointerdown=(e)=>{if(id!==null)return;e.preventDefault();id=e.pointerId;st.
 st.onpointermove=(e)=>{if(e.pointerId!==id)return;let x=(e.clientX-ox)/52,y=(e.clientY-oy)/52;const r=Math.hypot(x,y);if(r>1){x/=r;y/=r}knob.style.transform=`translate(${x*46}px,${y*46}px)`;const z=r<.12?0:1;sx=x*z;sy=-y*z};
 st.onpointerup=st.onpointercancel=(e)=>{if(e.pointerId!==id)return;id=null;sx=sy=0;knob.style.transform='';base.style.cssText='width:124px;height:124px'}}
 const KEY={Space:'A',ShiftLeft:'B',KeyE:'X',KeyQ:'Y',KeyF:'Z',KeyR:'L',KeyT:'R',Enter:'S'};
-onkeydown=(e)=>{if(!joined)return;if(!e.metaKey&&!e.ctrlKey)e.preventDefault();keys.add(e.code);$('play').classList.add('pad')};onkeyup=(e)=>keys.delete(e.code);
+function full(){const d=document,p=$('play');if(d.fullscreenElement||d.webkitFullscreenElement)(d.exitFullscreen||d.webkitExitFullscreen).call(d);else{const f=p.requestFullscreen||p.webkitRequestFullscreen;if(f)Promise.resolve(f.call(p)).catch(()=>{});else $('v').webkitEnterFullscreen?.()}}
+$('big').onclick=(e)=>{full();e.currentTarget.blur()};$('v').ondblclick=full;document.addEventListener('fullscreenchange',()=>{$('big').textContent=document.fullscreenElement?'Leave full screen (G)':'Full screen (G)'});
+let idle;const wake=()=>{$('play').classList.remove('idle');clearTimeout(idle);idle=setTimeout(()=>$('play').classList.add('idle'),2500)};addEventListener('pointermove',wake);addEventListener('pointerdown',wake);
+onkeydown=(e)=>{if(!joined)return;if(e.code==='F11'||e.code==='F12')return;if(!e.repeat&&(e.code==='KeyG'||(e.code==='Enter'&&e.altKey))){e.preventDefault();return full()}if(!e.metaKey&&!e.ctrlKey)e.preventDefault();keys.add(e.code);$('play').classList.add('pad')};onkeyup=(e)=>keys.delete(e.code);
 onblur=()=>{keys.clear();down.clear()};document.addEventListener('visibilitychange',()=>{keys.clear();down.clear();sx=sy=0});addEventListener('pointerdown',(e)=>{if(e.pointerType==='touch')$('play').classList.remove('pad')},true);
 for(const t of['touchstart','touchmove','gesturestart','dblclick','contextmenu'])document.addEventListener(t,(e)=>{if(joined)e.preventDefault()},{passive:false});
 function read(){
