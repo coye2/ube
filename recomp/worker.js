@@ -14,7 +14,7 @@ let diagRt = null;
 function dvdState(rt) {
   const r32 = (a) => rt.read32(a) >>> 0, hx = (v) => (v >>> 0).toString(16), out = {};
   const D = new Int32Array(rt.memory.buffer, GXS_BASE + 0x6fe000, 68), n = D[0], now = Math.round(performance.timeOrigin + performance.now()) % 1e9;
-  out.lastCommands = []; for (let i = Math.max(0, n - 16); i < n; i++) { const k = (i & 15) * 4 + 4; out.lastCommands.push(`${hx(D[k])} @${hx(D[k + 1])} +${hx(D[k + 2])} ${now - D[k + 3]} ms ago`); }
+  out.lastCommands = []; for (let i = Math.max(0, n - 16); i < n; i++) { const k = (i & 15) * 4 + 4, w = D[k] >>> 0, t = w >>> 24, what = t === 0xc0 ? `done disr ${hx(w & 0xffff)} pimask ${hx(D[k + 1])}` : t === 0xac ? `ack ${hx(w & 0xffff)} (disr was ${hx(D[k + 1])}, pimask ${hx(D[k + 2])})` : `${hx(w)} @${hx(D[k + 1])} +${hx(D[k + 2])}`; out.lastCommands.push(`${what} ${now - D[k + 3]} ms ago`); }
   if (r32(0x80000000) !== 0x475a4c45) return out;   // 'GZLE'
   const ex = r32(0x803f7ad8);
   out.executing = hx(ex); if (ex >= 0x80000000 && ex < 0x81800000) out.block = { command: r32(ex + 8), state: r32(ex + 0xc) | 0, offset: hx(r32(ex + 0x10)), length: hx(r32(ex + 0x14)), callback: hx(r32(ex + 0x28)) };

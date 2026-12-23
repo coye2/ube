@@ -77,3 +77,28 @@ console.log('audio tests OK');
   assert.ok(h2.ai.stream.on && h2.ai.stream.pos > 0x8000, 'stream keeps playing (loops)');
   console.log('stream OK');
 }
+// direct PCM (type 33): PCM16 ring in main RAM, position reported in 0x6c / 0x74
+{
+  const c = new AudioDSP(gx, aram); c.setup(ram, [0x81000040, 0x80000000 | TBL, 0, 0, 0]);
+  for (let v = 0; v < 4; v++) dv.setUint16(TBL + v * 0x180, 0);
+  const RB = 0x400000; for (let i = 0; i < 1000; i++) dv.setInt16(RB + 2 * i, i < 500 ? 8000 : -8000);
+  voice(0, { src: 33, base: 0x80000000 | RB, end: 1000 << 16 }); dv.setUint32(TBL + 0x74, 5000);
+  c.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+  assert.equal(dv.getInt16(0x200000 + 2 * 100), Math.round(8000 * 0x7fff / 32768), 'direct pcm left');
+  assert.equal(dv.getUint32(TBL + 0x6c) >>> 16, 1000 - 560, 'loop remain');
+  assert.equal(dv.getUint32(TBL + 0x74), 5000 - 560, 'remain');
+  c.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);   // wraps past 1000
+  assert.equal(dv.getUint32(TBL + 0x6c) >>> 16, 1000 - 120, 'wrapped');
+  console.log('direct pcm OK');
+}
+// auto mixer (sound effects): volume at 0x54/0x56, pan in 0x50's high byte
+{
+  const c = new AudioDSP(gx, aram); c.setup(ram, [0x81000040, 0x80000000 | TBL, 0, 0, 0]);
+  for (let v = 0; v < 4; v++) dv.setUint16(TBL + v * 0x180, 0);
+  voice(0); const o = TBL; for (let m = 0; m < 6; m++) dv.setUint16(o + 0x10 + m * 8, m ? 0 : 0x4861);
+  dv.setUint16(o + 0x50, 0x0000); dv.setUint16(o + 0x54, 0x7fff); dv.setUint16(o + 0x56, 0x7fff); dv.setUint16(o + 0x58, 1);  // hard left
+  c.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+  let l = 0, r = 0; for (let i = 0; i < 560; i++) { l += Math.abs(dv.getInt16(0x200000 + 2 * i)); r += Math.abs(dv.getInt16(0x201000 + 2 * i)); }
+  assert.ok(l / 560 > 3000 && r / 560 < 50, 'auto mixer pan left ' + l / 560 + ' ' + r / 560);
+  console.log('auto mixer OK');
+}
