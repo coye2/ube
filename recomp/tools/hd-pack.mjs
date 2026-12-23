@@ -124,31 +124,48 @@ export function finish(s, colour, alpha, out) {
   for (const { t, x, y } of s.items) {
     t.out = Buffer.alloc(t.w * S * t.h * S * 4, 255); const X = (x + PAD) * S, Y = (y + PAD) * S;
     lift(colour.px, colour.w, X, Y, t, colour.ch, [0, 1, 2], [0, 1, 2]); if (t.fmt < 2) for (let i = 0; i < t.out.length; i += 4) t.out[i + 3] = t.out[i]; else if (t.hasAlpha) lift(alpha.px, alpha.w, X, Y, t, alpha.ch, [0], [3]);
-    const dir = join(out, t.name.split('_').find((p) => /^[0-9a-f]{16}$/.test(p)).slice(0, 2)); mkdirSync(dir, { recursive: true });
-    let [p, w, h] = [t.out, t.w * S, t.h * S]; writeFileSync(join(dir, t.name + '.png'), png(p, w, h, 4));
-    if (t.mips > 1) for (let m = 1; w > 1 || h > 1; m++) { [p, w, h] = half(p, w, h); writeFileSync(join(dir, `${t.name}_mip${m}.png`), png(p, w, h, 4)); }
+    const save = (name, px) => { let [p, w, h] = [px, t.w * S, t.h * S]; const dir = join(out, name.split('_').find((q) => /^[0-9a-f]{16}$/.test(q)).slice(0, 2)); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name + '.png'), png(p, w, h, 4));
+      if (t.mips > 1) for (let m = 1; w > 1 || h > 1; m++) { [p, w, h] = half(p, w, h); writeFileSync(join(dir, `${name}_mip${m}.png`), png(p, w, h, 4)); } };
+    if (t.name2) { const o = t.out, a = Buffer.alloc(o.length), b = Buffer.alloc(o.length); for (let i = 0; i < o.length; i += 4) { a[i] = a[i + 1] = a[i + 2] = o[i]; a[i + 3] = o[i + 3]; b[i] = b[i + 1] = b[i + 2] = o[i + 2]; b[i + 3] = o[i + 1]; } save(t.name2, b); save(t.name, a); } else save(t.name, t.out);
     t.out = null; n++;
   }
   return n;
 }
 if (!isMainThread && workerData?.hdpack) parentPort.on('message', ({ s, files, out }) => { for (const i of s.items) i.t.rgba = Buffer.from(i.t.rgba); const n = finish(s, unpng(readFileSync(files[0])), files[1] ? unpng(readFileSync(files[1])) : null, out); for (const f of files) if (f) rmSync(f, { force: true }); parentPort.postMessage(n); });
 
+// Volcano Island's .ttl files (Blue Tongue's Toshi engine): one section with a list of 0x34-byte entries: kind, name, width, height, 0, data,
+// data size, palette, end or second palette, colours, 2, further mips, size. A palette of 8-bit colour comes as two IA8 palettes, alpha + red
+// and green + blue; the game draws with both and joins them, so such a texture needs two pictures.
+const TOSHI = { 0x307: [6], 0x308: [14], 0x30b: [8, 1], 0x30c: [8, 2], 0x30d: [8, 0], 0x30e: [9, 1], 0x30f: [9, 2], 0x310: [9, 0] };
+export function* toshi(x) {
+  let s = null; for (let p = 12; p + 8 <= x.length;) { const t = x.toString('latin1', p, p + 4), n = x.readUInt32BE(p + 4); if (t === 'TCES') { s = x.subarray(p + 8, p + 8 + n); break; } p += 8 + n; }
+  if (!s || !x.includes('TTL\0', Math.max(0, x.length - 4096), 'latin1')) return; const n = s.readUInt32BE(0), at = s.readUInt32BE(4); if (n > 2000 || at + n * 0x34 > s.length) return;
+  for (let k = 0; k < n; k++) {
+    const e = Array.from({ length: 13 }, (_, i) => s.readUInt32BE(at + 0x34 * k + 4 * i)), f = TOSHI[e[0]]; if (!f || e[2] > 1024 || e[3] > 1024 || e[5] + e[6] > s.length) continue;
+    const make = (pal) => { const np = f.length > 1 ? e[9] : 0, o = 0x20 + ((np * 2 + 31) & ~31), b = Buffer.alloc(o + e[6]); b[0] = f[0]; b[1] = 1; b.writeUInt16BE(e[2], 2); b.writeUInt16BE(e[3], 4); b[6] = b[7] = 1; b[9] = f[1] ?? 0; b.writeUInt16BE(np, 0xa); b.writeUInt32BE(0x20, 0xc); b[0x18] = e[11] + 1; b.writeUInt32BE(o, 0x1c); if (np) s.copy(b, 0x20, pal, pal + np * 2); s.copy(b, o, e[5], e[5] + e[6]); return b; };
+    yield { name: '', b: make(e[7]), b2: f[1] === 0 ? make(e[8]) : null };
+  }
+}
 // textures the game itself has shown (game.exe --seen), for games whose files are not understood
 export function* seenIn(file) { const b = readFileSync(file); for (let p = 0; p + 0x24 <= b.length;) { const n = b.readUInt32BE(p); if (n < 0x20 || p + 4 + n > b.length) break; yield { name: '', b: b.subarray(p + 4, p + 4 + n) }; p += 4 + n; } }
 export async function build(disc, out, tool, { limit = Infinity, seenFile = null, log = console.log } = {}) {
-  const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(0), mark = join(out, 'done.txt'), img = openImage(disc), d = await openDisc(img.slice, img.size), id = Buffer.from(await d.read(0, 6)).toString('latin1');
-  if (!seenFile && existsSync(mark) && readFileSync(mark, 'utf8').startsWith(`${VERSION} ${id} `)) { log(`already made: ${readFileSync(mark, 'utf8').trim()}`); return 0; }
+  const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(0), mark = join(out, 'done.txt'), img = openImage(disc), d = await openDisc(img.slice, img.size), id = Buffer.from(await d.read(0, 6)).toString('latin1'), version = id === 'GU6E78' ? 2 : VERSION;
+  if (!seenFile && existsSync(mark) && readFileSync(mark, 'utf8').startsWith(`${version} ${id} `)) { log(`already made: ${readFileSync(mark, 'utf8').trim()}`); return 0; }
+  if (seenFile && existsSync(mark) && !readFileSync(mark, 'utf8').startsWith(`${version} ${id} `)) rmSync(out, { recursive: true, force: true });   // made by an older version
   const h = Buffer.from(await d.read(0x424, 0x42c)), off = h.readUInt32BE(0), all = new Map(); let seen = 0, bad = 0, old = 0; const have = (n) => seenFile && existsSync(join(out, n.split('_').find((p) => /^[0-9a-f]{16}$/.test(p)).slice(0, 2), n + '.png'));
   const add = (t) => {
-    seen++; if (SKIP.test(t.name)) return; let k; try { k = info(t); } catch { bad++; return; } if (!k || all.has(k.name) || k.w < 8 || k.h < 8 || all.size >= limit) return; if (have(k.name)) { old++; return; }
-    const rgba = k.px(); delete k.px; let a = false, flat = true; for (let i = 0; i < rgba.length; i += 4) { if (rgba[i + 3] < 255) a = true; if (flat && rgba.compare(rgba, 0, 4, i, i + 4)) flat = false; } if (flat) return; all.set(k.name, { ...k, rgba, hasAlpha: a });
+    seen++; if (SKIP.test(t.name)) return; let k; try { k = info(t); } catch { bad++; return; } let j = t.b2 && k ? info({ b: t.b2 }) : null; if (j && j.name === k.name) j = null; if (j && !all.has(j.name)) all.set(j.name, null);     // the second picture of a pair is not one of its own
+    if (!k || all.has(k.name) || k.w < 8 || k.h < 8 || all.size >= limit) return; if (have(k.name)) { old++; return; }
+    const rgba = k.px(); delete k.px; if (j) { const q = j.px(); k.name2 = j.name; for (let i = 0; i < rgba.length; i += 4) { rgba[i + 1] = q[i + 3]; rgba[i + 2] = q[i]; } }
+    let a = false, flat = true; for (let i = 0; i < rgba.length; i += 4) { if (rgba[i + 3] < 255) a = true; if (flat && rgba.compare(rgba, 0, 4, i, i + 4)) flat = false; } if (flat) return; all.set(k.name, { ...k, rgba, hasAlpha: a });
   };
-  if (seenFile) for (const t of seenIn(seenFile)) try { add(t); } catch { bad++; }
+  if (id === 'GU6E78') for (const f of listFst(await d.read(off, off + h.readUInt32BE(4)))) if (/\.(ttl|trb)$/i.test(f.path)) try { for (const t of toshi(Buffer.from(await d.read(f.offset, f.offset + f.size)))) try { add(t); } catch { bad++; } } catch { bad++; }
   if (!seenFile) for (const f of listFst(await d.read(off, off + h.readUInt32BE(4)))) {
     if (!/\.(arc|bti|bmd|bdl|szs|bfn)$/i.test(f.path) || all.size >= limit) continue;
     try { for (const t of texturesIn(f.path.split('/').pop(), await d.read(f.offset, f.offset + f.size))) add(t); } catch { bad++; }
   }
-  const list = [...all.values()], ss = sheets(list); log(`${list.length} different pictures of ${seen} textures (${bad} unreadable), ${ss.length} sheets, ${sec()} s`);
+  if (seenFile && existsSync(seenFile)) for (const t of seenIn(seenFile)) try { add(t); } catch { bad++; }
+  const list = [...all.values()].filter(Boolean), ss = sheets(list); log(`${list.length} different pictures of ${seen} textures (${bad} unreadable), ${ss.length} sheets, ${sec()} s`);
   if (seenFile) log(`${old} already made; ${(list.reduce((n, t) => n + t.w * t.h, 0) / 1e6).toFixed(2)} million pixels to enlarge`); if (seenFile && !list.length) return 0;
   const tmp = join(out, 'work'), a = join(tmp, 'in'), b = join(tmp, 'out'); rmSync(tmp, { recursive: true, force: true }); mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true });
   ss.forEach((s, k) => { const n = String(k).padStart(4, '0'); writeFileSync(join(a, `${n}c.png`), png(draw(s, false), s.w, s.h, 3, 1)); s.alpha = s.items.some((i) => i.t.hasAlpha && i.t.fmt >= 2); if (s.alpha) writeFileSync(join(a, `${n}a.png`), png(draw(s, true), s.w, s.h, 3, 1)); });
@@ -160,7 +177,7 @@ export async function build(disc, out, tool, { limit = Infinity, seenFile = null
     const w = new Worker(fileURLToPath(import.meta.url), { workerData: { hdpack: 1 } }), go = () => { if (next >= ss.length) { w.terminate(); ok(); return; } const k = next++, m = String(k).padStart(4, '0'), s = ss[k]; w.postMessage({ s: { items: s.items }, files: [join(b, `${m}c.png`), s.alpha ? join(b, `${m}a.png`) : null], out }); };
     w.on('message', (c) => { n += c; go(); }); w.on('error', no); go();
   })));
-  rmSync(tmp, { recursive: true, force: true }); writeFileSync(mark, `${VERSION} ${id} ${n} pictures\n`); log(`${n} HD textures in ${sec()} s`); return n;
+  rmSync(tmp, { recursive: true, force: true }); writeFileSync(mark, `${version} ${id} ${n + old} pictures\n`); log(`${n} HD textures in ${sec()} s`); return n;
 }
 if (isMainThread && import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2), k = args.indexOf('--limit'), limit = k >= 0 ? +args.splice(k, 2)[1] : Infinity, m = args.indexOf('--seen'), seenFile = m >= 0 ? args.splice(m, 2)[1] : null;
