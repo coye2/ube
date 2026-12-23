@@ -56,12 +56,14 @@ export class GXRaster {
       if (op === 0x10) {
         if (i + 5 > n) break; const w = u32(i + 1), cnt = (w >>> 16) + 1, a = w & 0xffff;
         for (let k = 0; k < cnt; k++) if (a + k < 0x1100) this.xf[a + k] = u32(i + 5 + 4 * k);
+        this.xfDirty = true;
         i += 5 + 4 * cnt; continue;
       }
       if (op === 0x20 || op === 0x28 || op === 0x30 || op === 0x38) { // indexed XF load from array 12..15
         const w = u32(i + 1), idx = w >>> 16, len = ((w >>> 12) & 15) + 1, addr = w & 0xfff, arr = 0xc + ((op - 0x20) >> 3);
         const base = this.cp[0xa0 + arr] & 0x1ffffff, stride = this.cp[0xb0 + arr];
         for (let k = 0; k < len; k++) this.xf[addr + k] = this.r32(base + idx * stride + 4 * k);
+        this.xfDirty = true;
         i += 5; continue;
       }
       if (op === 0x40) { const a = u32(i + 1), s = u32(i + 5); i += 9; if (depth < 4 && s < 0x400000) this.run(this.ram.subarray(a & 0x1ffffff, (a & 0x1ffffff) + s), depth + 1); continue; }
@@ -77,6 +79,7 @@ export class GXRaster {
     }
   }
   bpWrite(reg, v) {
+    this.stateVer = (this.stateVer | 0) + 1;
     if (reg === 0xfe) { this.bpMask = v; return; }
     const m = this.bpMask ?? 0xffffff; this.bpMask = undefined;
     this.bp[reg] = (this.bp[reg] & ~m) | (v & m);
@@ -294,7 +297,7 @@ export class GXRaster {
     const area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
     const cull = (this.bp[0x00] >>> 14) & 3; // 1 = cull front (cw on screen... GX: 1 cull back), 2 = front, 3 all
     if (cull === 3 || area === 0) return;
-    if ((cull === 1 && area > 0) || (cull === 2 && area < 0)) return;
+    if ((cull === 1 && area < 0) || (cull === 2 && area > 0)) return;
     this.stats.tris++;
     const sc0 = this.bp[0x20], sc1 = this.bp[0x21], soff = this.bp[0x59];
     const offx = ((soff & 0x3ff) << 1) - 342, offy = (((soff >>> 10) & 0x3ff) << 1) - 342;

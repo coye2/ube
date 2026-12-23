@@ -18,8 +18,10 @@ export class GX {
     this.capMax = Math.min(m.byteLength, 0x220000) - 0xA010;
     // live frames for the on-screen renderer @0x220000: header Int32 [state 0 idle/1 recording/2 ready (renderer busy), length, seq, enabled],
     // snapshot of cp/bp/xf at the frame's start @+0x10, FIFO bytes @+0x5000
-    this.liveOk = m.byteLength >= 0x440000;
+    // finished frame for the renderer @0x440000: Int32 [ready, length], snapshot @+0x10, bytes @+0x5000 (recording never waits for the renderer)
+    this.liveOk = m.byteLength >= 0x660000;
     this.live = this.liveOk ? new Int32Array(m.buffer, m.byteOffset + 0x220000, 4) : new Int32Array(4);
+    this.ready = this.liveOk ? new Int32Array(m.buffer, m.byteOffset + 0x440000, 2) : new Int32Array(2);
     this.liveMax = 0x220000 - 0x5000;
     this.q = []; this.skip = 0;
     this.stats = { bytes: 0, draws: 0, vertices: 0, bp: 0, cp: 0, xf: 0, lists: 0, drawDone: 0, tokens: 0, bad: 0, badOps: [] };
@@ -37,8 +39,13 @@ export class GX {
   frameDone() {
     const L = this.live;
     if (this.liveOk && L[3]) {                         // on-screen renderer: publish the finished frame, record the next one
-      if (L[0] === 1) { L[0] = 2; Atomics.add(L, 2, 1); Atomics.notify(L, 2); }
-      else if (L[0] === 0) { this.mem.copyWithin(0x220010, 0, 0x4c00); L[1] = 0; L[0] = 1; }
+      const R = this.ready;
+      if (L[0] === 1 && Atomics.load(R, 0) === 0) {    // hand the finished frame over (if the renderer took the last one)
+        this.mem.copyWithin(0x440010, 0x220010, 0x220010 + 0x4c00);
+        this.mem.copyWithin(0x445000, 0x225000, 0x225000 + L[1]);
+        R[1] = L[1]; Atomics.store(R, 0, 1); Atomics.add(L, 2, 1); Atomics.notify(L, 2);
+      }
+      this.mem.copyWithin(0x220010, 0, 0x4c00); L[1] = 0; L[0] = 1;   // record the next frame right away
     }
     const c = this.cap; if (c[0] === 0 || c[0] === 3) return;
     c[3]++;

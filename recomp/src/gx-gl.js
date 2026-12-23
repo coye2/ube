@@ -15,16 +15,19 @@ in vec4 vC0; in vec4 vC1; in vec3 vT0; in vec3 vT1; in vec3 vT2; in vec3 vT3; in
 uniform highp sampler2D uTex[8];
 uniform int uStages; uniform uint uC[16]; uniform uint uA[16]; uniform uint uOrd[16]; uniform uint uKs[16];
 uniform ivec4 uReg[4]; uniform ivec4 uKon[4]; uniform ivec4 uSwap[4]; uniform uint uAlpha; uniform int uConv[8];
+uniform ivec4 uZW; uniform ivec2 uZ;  // z texture: weights, (bias, add?)
+uniform vec4 uFog; uniform ivec4 uFogI; uniform vec3 uFogC; // A, C, -, - | sel, proj, bmag, bshift | colour
 out vec4 oColor;
 vec3 tcoord(uint i) { switch (int(i)) { case 0: return vT0; case 1: return vT1; case 2: return vT2; case 3: return vT3; case 4: return vT4; case 5: return vT5; case 6: return vT6; default: return vT7; } }
 vec4 samp(uint m, vec2 uv) {
   vec4 c; int cv = uConv[int(m)];
-  if ((cv & 8) != 0) uv.y = 1.0 - uv.y;   // EFB copies are stored bottom-up
-  cv &= 7;
+  if ((cv & 16) != 0) uv.y = 1.0 - uv.y;   // EFB copies are stored bottom-up
+  cv &= 15;
   switch (int(m)) { case 0: c = texture(uTex[0], uv); break; case 1: c = texture(uTex[1], uv); break; case 2: c = texture(uTex[2], uv); break; case 3: c = texture(uTex[3], uv); break;
     case 4: c = texture(uTex[4], uv); break; case 5: c = texture(uTex[5], uv); break; case 6: c = texture(uTex[6], uv); break; default: c = texture(uTex[7], uv); }
   if (cv == 1) { float y = dot(c.rgb, vec3(0.257, 0.504, 0.098)) + 16.0 / 255.0; c = vec4(y); }
   else if (cv == 2) c = vec4(c.r); else if (cv == 3) c = vec4(c.a); else if (cv == 4) c = vec4(c.g); else if (cv == 5) c = vec4(c.b); else if (cv == 6) c.a = 1.0;
+  else if (cv == 7) c = vec4(c.ggg, c.r); else if (cv == 9) c = vec4(c.rrr, c.a); else if (cv == 10) c = vec4(c.bbb, c.g);   // two-byte copies read back as IA8
   return c;
 }
 ivec4 swz(ivec4 c, int t) { ivec4 s = uSwap[t]; return ivec4(c[s.x], c[s.y], c[s.z], c[s.w]); }
@@ -49,6 +52,7 @@ int konstA(uint s) {
 }
 bool atest(uint f, int a, int r) { switch (int(f)) { case 0: return false; case 1: return a < r; case 2: return a == r; case 3: return a <= r; case 4: return a > r; case 5: return a != r; case 6: return a >= r; default: return true; } }
 void main() {
+  ivec4 lastTex = ivec4(0);
   ivec4 R[4]; R[0] = uReg[0]; R[1] = uReg[1]; R[2] = uReg[2]; R[3] = uReg[3];
   ivec4 c0 = ivec4(round(clamp(vC0, 0.0, 1.0) * 255.0)), c1 = ivec4(round(clamp(vC1, 0.0, 1.0) * 255.0));
   for (int s = 0; s < 16; s++) {
@@ -57,7 +61,7 @@ void main() {
     uint chan = (ord >> 7) & 7u;
     ivec4 ras = chan == 0u ? c0 : chan == 1u ? c1 : ivec4(0);
     ivec4 tx = ivec4(255);
-    if (((ord >> 6) & 1u) != 0u) { vec3 t = tcoord((ord >> 3) & 7u); tx = ivec4(round(samp(ord & 7u, t.xy / (t.z == 0.0 ? 1.0 : t.z)) * 255.0)); }
+    if (((ord >> 6) & 1u) != 0u) { vec3 t = tcoord((ord >> 3) & 7u); tx = ivec4(round(samp(ord & 7u, t.xy / (t.z == 0.0 ? 1.0 : t.z)) * 255.0)); lastTex = tx; }
     ivec4 rs = swz(ras, int(aa & 3u)), ts = swz(tx, int((aa >> 2) & 3u));
     ivec3 kc = konstC(ks & 31u); int ka = konstA((ks >> 5) & 31u);
     ivec3 cs[16] = ivec3[16](R[0].rgb, ivec3(R[0].a), R[1].rgb, ivec3(R[1].a), R[2].rgb, ivec3(R[2].a), R[3].rgb, ivec3(R[3].a),
@@ -66,8 +70,9 @@ void main() {
     ivec3 A = cs[(ca >> 12) & 15u], B = cs[(ca >> 8) & 15u], C = cs[(ca >> 4) & 15u], D = cs[ca & 15u];
     uint cb = (ca >> 16) & 3u, csub = (ca >> 18) & 1u, ccl = (ca >> 19) & 1u, csc = (ca >> 20) & 3u, cd = (ca >> 22) & 3u;
     ivec3 cr;
+    ivec3 A8 = A & 255, B8 = B & 255;
     if (cb == 3u) {
-      uint mode = (csc << 1) | csub;
+      uint mode = (csc << 1) | csub; A = A8; B = B8;
       if (mode >= 6u) { for (int j = 0; j < 3; j++) cr[j] = clamp(D[j] + ((csub != 0u ? A[j] == B[j] : A[j] > B[j]) ? C[j] : 0), 0, 255); }
       else {
         int pa = mode < 2u ? A.r : mode < 4u ? (A.r | (A.g << 8)) : (A.r | (A.g << 8) | (A.b << 16));
@@ -78,7 +83,17 @@ void main() {
     } else cr = ivec3(op(A.r, B.r, C.r, D.r, csub, cb, csc, ccl), op(A.g, B.g, C.g, D.g, csub, cb, csc, ccl), op(A.b, B.b, C.b, D.b, csub, cb, csc, ccl));
     int aA = as[(aa >> 13) & 7u], aB = as[(aa >> 10) & 7u], aC = as[(aa >> 7) & 7u], aD = as[(aa >> 4) & 7u];
     uint ab = (aa >> 16) & 3u, asub = (aa >> 18) & 1u, acl = (aa >> 19) & 1u, asc = (aa >> 20) & 3u, ad = (aa >> 22) & 3u;
-    int ar = ab == 3u ? clamp(aD + ((asub != 0u ? aA == aB : aA > aB) ? aC : 0), 0, 255) : op(aA, aB, aC, aD, asub, ab, asc, acl);
+    int ar;
+    if (ab == 3u) {
+      uint am = (asc << 1) | asub; bool t;
+      if (am >= 6u) t = (am & 1u) != 0u ? (aA & 255) == (aB & 255) : (aA & 255) > (aB & 255);
+      else {
+        int pa = am < 2u ? A8.r : am < 4u ? (A8.r | (A8.g << 8)) : (A8.r | (A8.g << 8) | (A8.b << 16));
+        int pb = am < 2u ? B8.r : am < 4u ? (B8.r | (B8.g << 8)) : (B8.r | (B8.g << 8) | (B8.b << 16));
+        t = (am & 1u) != 0u ? pa == pb : pa > pb;
+      }
+      ar = clamp(aD + (t ? (aC & 255) : 0), 0, 255);
+    } else ar = op(aA, aB, aC, aD, asub, ab, asc, acl);
     R[cd].rgb = cr; R[ad].a = ar;
   }
   ivec4 o = clamp(R[0], 0, 255);
@@ -87,7 +102,24 @@ void main() {
   uint lg = (at >> 22) & 3u;
   bool pass = lg == 0u ? (p0 && p1) : lg == 1u ? (p0 || p1) : lg == 2u ? (p0 != p1) : (p0 == p1);
   if (!pass) discard;
-  oColor = vec4(o) / 255.0;
+#ifdef ZTEX
+  {  // z texture (BP 0xF4/0xF5): depth from the last sampled texel, replacing or added to the rasterized z
+    int zc = lastTex.r * uZW.x + lastTex.g * uZW.y + lastTex.b * uZW.z + lastTex.a * uZW.w + uZ.x;
+    if (uZ.y != 0) zc += int(gl_FragCoord.z * 16777215.0);
+    gl_FragDepth = float(clamp(zc, 0, 16777215)) / 16777215.0;
+  }
+#endif
+  vec3 col = vec3(o.rgb);
+  if (uFogI.x >= 2) {    // GX fog: eye-space depth from the 24-bit z, then the selected curve; blend towards the fog colour
+    int zc = int(gl_FragCoord.z * 16777215.0);
+    float ze = uFogI.y == 0 ? (uFog.x * 16777216.0) / float(uFogI.z - (zc >> uFogI.w)) : uFog.x * float(zc) / 16777216.0;
+    ze -= uFog.y;
+    float f = clamp(ze, 0.0, 1.0);
+    if (uFogI.x == 4) f = 1.0 - exp2(-8.0 * f); else if (uFogI.x == 5) f = 1.0 - exp2(-8.0 * f * f);
+    else if (uFogI.x == 6) f = exp2(-8.0 * (1.0 - f)); else if (uFogI.x == 7) f = exp2(-8.0 * (1.0 - f) * (1.0 - f));
+    col = mix(col, uFogC, f);
+  }
+  oColor = vec4(col / 255.0, float(o.a) / 255.0);
 }`;
 
 const BLIT_VS = `#version 300 es
@@ -97,7 +129,34 @@ const BLIT_FS = `#version 300 es
 precision highp float; in vec2 vUV; uniform sampler2D uSrc; out vec4 o;
 void main() { o = vec4(texture(uSrc, vUV).rgb, 1.0); }`;
 
+// EFB depth copied to a texture: the 24-bit z split into bytes (R = high, G = middle, B = low)
+const DEPTH_FS = `#version 300 es
+precision highp float; in vec2 vUV; uniform highp sampler2D uSrc; out vec4 o;
+void main() { uint z = uint(clamp(texture(uSrc, vUV).r, 0.0, 1.0) * 16777215.0); o = vec4(float(z >> 16) / 255.0, float((z >> 8) & 255u) / 255.0, float(z & 255u) / 255.0, 1.0); }`;
+
 const FLOATS = 4 + 4 + 4 + 8 * 3;   // clip pos, c0, c1, 8 texcoords (u, v, q)
+const COMPS = [1, 1, 2, 2, 4, 0, 0, 0];
+const WHITE = new Float64Array([255, 255, 255, 255]);
+const f32s = new Float32Array(1), u32s = new Uint32Array(f32s.buffer);
+function rdc(a, o, fmt, s) {
+  switch (fmt) {
+    case 0: return a[o] * s;
+    case 1: return ((a[o] << 24) >> 24) * s;
+    case 2: return ((a[o] << 8) | a[o + 1]) * s;
+    case 3: return ((((a[o] << 8) | a[o + 1]) << 16) >> 16) * s;
+    default: u32s[0] = ((a[o] << 24) | (a[o + 1] << 16) | (a[o + 2] << 8) | a[o + 3]) >>> 0; return f32s[0];
+  }
+}
+function rdcol(a, o, fmt, out) {
+  const b0 = a[o], b1 = a[o + 1];
+  switch (fmt) {
+    case 0: { const v = (b0 << 8) | b1; out[0] = ((v >> 11) & 31) * 255 / 31; out[1] = ((v >> 5) & 63) * 255 / 63; out[2] = (v & 31) * 255 / 31; out[3] = 255; return; }
+    case 1: case 2: out[0] = b0; out[1] = b1; out[2] = a[o + 2]; out[3] = 255; return;
+    case 3: out[0] = (b0 >> 4) * 17; out[1] = (b0 & 15) * 17; out[2] = (b1 >> 4) * 17; out[3] = (b1 & 15) * 17; return;
+    case 4: { const v = (b0 << 16) | (b1 << 8) | a[o + 2]; out[0] = ((v >> 18) & 63) * 255 / 63; out[1] = ((v >> 12) & 63) * 255 / 63; out[2] = ((v >> 6) & 63) * 255 / 63; out[3] = (v & 63) * 255 / 63; return; }
+    default: out[0] = b0; out[1] = b1; out[2] = a[o + 2]; out[3] = a[o + 3];
+  }
+}
 
 export class GXGL extends GXRaster {
   constructor(ram, state, gl, { scale = 1 } = {}) {
@@ -106,10 +165,12 @@ export class GXGL extends GXRaster {
     this.gl = gl;
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
+    this.progZ = prog(VS, FS.replace('precision highp float;', '#define ZTEX\nprecision highp float;'));
     this.prog = prog(VS, FS); this.blit = prog(BLIT_VS, BLIT_FS);
+    const names = ['uZW', 'uZ', 'uFog', 'uFogI', 'uFogC', 'uStages', 'uC', 'uA', 'uOrd', 'uKs', 'uReg', 'uKon', 'uSwap', 'uAlpha', 'uConv', 'uTex'];
+    const locs = (p) => { const u = {}; for (const n of names) u[n] = gl.getUniformLocation(p, n); gl.useProgram(p); gl.uniform1iv(u.uTex, [0, 1, 2, 3, 4, 5, 6, 7]); return u; };
+    this.uZ = locs(this.progZ); this.u0 = locs(this.prog); this.u = this.u0;
     const P = this.prog; gl.useProgram(P);
-    this.u = {}; for (const n of ['uStages', 'uC', 'uA', 'uOrd', 'uKs', 'uReg', 'uKon', 'uSwap', 'uAlpha', 'uConv', 'uTex']) this.u[n] = gl.getUniformLocation(P, n);
-    gl.uniform1iv(this.u.uTex, [0, 1, 2, 3, 4, 5, 6, 7]);
     this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
     this.vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     const attr = (name, size, off) => { const l = gl.getAttribLocation(P, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, FLOATS * 4, off * 4); };
@@ -119,10 +180,15 @@ export class GXGL extends GXRaster {
     const bl = gl.getAttribLocation(this.blit, 'aP'); gl.enableVertexAttribArray(bl); gl.vertexAttribPointer(bl, 2, gl.FLOAT, false, 0, 0);
     // EFB
     this.efbColor = this.newTex(this.W, this.H);
-    this.efbDepth = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, this.efbDepth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, this.W, this.H);
+    this.efbDepth = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.efbDepth);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, this.W, this.H, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.depthProg = prog(BLIT_VS, DEPTH_FS);
     this.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.efbColor, 0);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.efbDepth);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.efbDepth, 0);
+    gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     this.copyFbo = gl.createFramebuffer();
     this.glTex = new Map(); this.efbTexGL = new Map();
     this.batch = { key: null, data: new Float32Array(FLOATS * 65536), n: 0 };
@@ -137,7 +203,7 @@ export class GXGL extends GXRaster {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
     return t;
   }
-  reset(state) { super.reset(state); this.batch.key = null; this.batch.n = 0; }
+  reset(state) { super.reset(state); this.batch.key = null; this.batch.n = 0; this.xfDirty = true; this.stateVer = (this.stateVer | 0) + 1; }
 
   // texture unit -> { tex, conv }
   glTexture(map) {
@@ -166,37 +232,138 @@ export class GXGL extends GXRaster {
   }
 
   draw(prim, fmt, L, b, start, count) {
-    this.stats.draws++; this.X = this.xfCtx();
+    this.stats.draws++; if (this.xfDirty || !this.X) { this.X = this.xfCtx(); this.xfDirty = false; }
     const tris = [];
     if (prim === 0x80 || prim === 0x88) for (let k = 0; k + 3 < count; k += 4) tris.push(k, k + 1, k + 2, k, k + 2, k + 3);
     else if (prim === 0x90) for (let k = 0; k + 2 < count; k += 3) tris.push(k, k + 1, k + 2);
     else if (prim === 0x98) for (let k = 0; k + 2 < count; k++) k & 1 ? tris.push(k + 1, k, k + 2) : tris.push(k, k + 1, k + 2);
     else if (prim === 0xa0) for (let k = 1; k + 1 < count; k++) tris.push(0, k, k + 1);
     else return;
-    const vs = [];
-    for (let k = 0; k < count; k++) vs.push(this.toScreen(this.transform(this.loadVertex(L, b, start + k * L.size))));
-    const key = this.stateKey();
+    // clip-space positions (GX viewport folded in): the GPU clips at the near plane, so the sky dome and
+    // anything crossing the camera plane draws correctly; culling is done by the GPU too
+    const X = this.X, vp = X.vp, S = X.S, W = this.W, H = this.H;
+    const ax = vp[0] * S * 2 / W, bx = (vp[3] - 342) * S * 2 / W - 1, ay = -vp[1] * S * 2 / H, by = 1 - (vp[4] - 342) * S * 2 / H;
+    const az = 2 * vp[2] / 16777216, bz = 2 * vp[5] / 16777216 - 1;
+    // each vertex is decoded and transformed once into a scratch buffer (no per-vertex objects), then triangles copy from it
+    let tmp = this.vtmp; if (!tmp || tmp.length < count * FLOATS) tmp = this.vtmp = new Float32Array(Math.max(count, 1024) * FLOATS);
+    const v = this.sv ??= { pos: new Float64Array(3), nrm: new Float64Array(3), hasNrm: false, col: [new Float64Array(4), new Float64Array(4)], hasCol: [false, false], tex: [...Array(8)].map(() => new Float64Array(2)), hasTex: 0, texmtx: new Int32Array(8), pnmtx: 0 };
+    for (let k = 0; k < count; k++) {
+      this.loadFast(L, b, start + k * L.size, v);
+      const p = this.transformFast(v), o = k * FLOATS, w = p.cw;
+      tmp[o] = ax * p.cx + bx * w; tmp[o + 1] = ay * p.cy + by * w;
+      let z = az * p.cz + bz * w; if (w > 0 && z > w * 0.999999) z = w * 0.999999;   // no far clipping (GX clamps depth)
+      tmp[o + 2] = z; tmp[o + 3] = w;
+      const c0 = p.c0, c1 = p.c1, tc = p.tc;
+      tmp[o + 4] = c0[0] / 255; tmp[o + 5] = c0[1] / 255; tmp[o + 6] = c0[2] / 255; tmp[o + 7] = c0[3] / 255;
+      tmp[o + 8] = c1[0] / 255; tmp[o + 9] = c1[1] / 255; tmp[o + 10] = c1[2] / 255; tmp[o + 11] = c1[3] / 255;
+      for (let q = 0; q < 24; q++) tmp[o + 12 + q] = tc[q];
+    }
+    const key = this.stateVer | 0;   // any BP write (blend, TEV, textures, ...) starts a new batch
     if (key !== this.batch.key) { this.flush(); this.batch.key = key; this.batchState = this.captureState(); }
-    const cull = (this.bp[0x00] >>> 14) & 3, B = this.batch, W = this.W, H = this.H;
-    if (cull === 3) return;
+    if (((this.bp[0x00] >>> 14) & 3) === 3) return;
+    const B = this.batch, d = B.data;
     for (let k = 0; k < tris.length; k += 3) {
-      const a = vs[tris[k]], bq = vs[tris[k + 1]], c = vs[tris[k + 2]];
-      if (!(a.iw > 0 && bq.iw > 0 && c.iw > 0) || !isFinite(a.x + bq.x + c.x + a.y + bq.y + c.y)) continue;
-      const area = (bq.x - a.x) * (c.y - a.y) - (c.x - a.x) * (bq.y - a.y);
-      if ((cull === 1 && area > 0) || (cull === 2 && area < 0)) continue;
-      if (B.n + 3 > 65536) { this.flush(); }
-      for (const p of [a, bq, c]) {
-        const o = B.n++ * FLOATS, d = B.data, w = 1 / p.iw;
-        d[o] = (p.x / W * 2 - 1) * w; d[o + 1] = (1 - p.y / H * 2) * w; d[o + 2] = (Math.min(1, Math.max(0, p.z)) * 2 - 1) * w; d[o + 3] = w;
-        for (let j = 0; j < 4; j++) { d[o + 4 + j] = p.c0[j] / 255; d[o + 8 + j] = p.c1[j] / 255; }
-        for (let t = 0; t < 8; t++) { const tc = p.tc[t]; d[o + 12 + 3 * t] = tc ? tc[0] : 0; d[o + 13 + 3 * t] = tc ? tc[1] : 0; d[o + 14 + 3 * t] = tc ? tc[2] : 1; }
-      }
+      if (B.n + 3 > 65536) this.flush();
+      for (let j = 0; j < 3; j++) { const src = tris[k + j] * FLOATS, dst = B.n++ * FLOATS; for (let q = 0; q < FLOATS; q++) d[dst + q] = tmp[src + q]; }
       this.stats.tris++;
     }
   }
+  // Allocation-free vertex decode into the scratch vertex v
+  loadFast(L, b, at, v) {
+    const cp = this.cp, ram = this.ram, cpA = cp[0x30], cpB = cp[0x40];
+    v.pnmtx = cpA & 63;
+    for (let t = 0; t < 4; t++) v.texmtx[t] = (cpA >>> (6 + 6 * t)) & 63;
+    for (let t = 4; t < 8; t++) v.texmtx[t] = (cpB >>> (6 * (t - 4))) & 63;
+    v.hasNrm = false; v.hasCol[0] = v.hasCol[1] = false; v.hasTex = 0; v.pos[2] = 0;
+    const attrs = L.attrs;
+    for (let ai = 0; ai < attrs.length; ai++) {
+      const a = attrs[ai], kind = a.kind;
+      let arr = b, off = at + a.off;
+      if (a.desc >= 2 && a.arr !== undefined) {
+        const idx = a.desc === 2 ? b[off] : (b[off] << 8) | b[off + 1];
+        arr = ram; off = ((cp[0xa0 + a.arr] & 0x1ffffff) + idx * (cp[0xb0 + a.arr] & 0xff)) & 0x1ffffff;
+      }
+      if (kind === 'pos') { const sz = COMPS[a.fmt], s = 2 ** -a.sh; for (let k = 0; k < a.cnt; k++) v.pos[k] = rdc(arr, off + k * sz, a.fmt, s); }
+      else if (kind === 'col0' || kind === 'col1') { const ci = kind === 'col0' ? 0 : 1; rdcol(arr, off, a.fmt, v.col[ci]); v.hasCol[ci] = true; }
+      else if (kind === 'nrm') { const sz = COMPS[a.fmt], s = a.fmt === 1 ? 1 / 64 : a.fmt === 3 ? 1 / 16384 : 1; for (let k = 0; k < 3; k++) v.nrm[k] = rdc(arr, off + k * sz, a.fmt, s); v.hasNrm = true; }
+      else if (kind === 'pnmtx') v.pnmtx = b[at + a.off] & 63;
+      else if (a.t !== undefined && kind[3] === 'm') v.texmtx[a.t] = b[at + a.off] & 63;
+      else if (a.t !== undefined) { const sz = COMPS[a.fmt], s = 2 ** -a.sh, tt = v.tex[a.t]; tt[0] = rdc(arr, off, a.fmt, s); tt[1] = a.cnt > 1 ? rdc(arr, off + sz, a.fmt, s) : 0; v.hasTex |= 1 << a.t; }
+    }
+  }
+  // Allocation-free transform of the scratch vertex (same maths as GXRaster.transform)
+  transformFast(v) {
+    const X = this.X, x = this.xf, p = v.pos, r = v.pnmtx * 4, F = (a) => { u32s[0] = x[a]; return f32s[0]; };
+    const out = this.tout ??= { cx: 0, cy: 0, cz: 0, cw: 0, c0: new Float64Array(4), c1: new Float64Array(4), tc: new Float32Array(24), n: new Float64Array(3) };
+    const ex = F(r) * p[0] + F(r + 1) * p[1] + F(r + 2) * p[2] + F(r + 3);
+    const ey = F(r + 4) * p[0] + F(r + 5) * p[1] + F(r + 6) * p[2] + F(r + 7);
+    const ez = F(r + 8) * p[0] + F(r + 9) * p[1] + F(r + 10) * p[2] + F(r + 11);
+    const P = X.P;
+    if (!X.ortho) { out.cx = P[0] * ex + P[1] * ez; out.cy = P[2] * ey + P[3] * ez; out.cz = P[4] * ez + P[5]; out.cw = -ez; }
+    else { out.cx = P[0] * ex + P[1]; out.cy = P[2] * ey + P[3]; out.cz = P[4] * ez + P[5]; out.cw = 1; }
+    const tc = out.tc;
+    for (let t = 0; t < 8; t++) {
+      const o = 3 * t;
+      if (t >= X.nt) { tc[o] = 0; tc[o + 1] = 0; tc[o + 2] = 1; continue; }
+      const g = X.tg[t];
+      let s0 = 0, s1 = 0, s2 = 1;
+      if (g.src === 0) { s0 = p[0]; s1 = p[1]; s2 = p[2]; }
+      else if (g.src >= 5 && g.src <= 12) { if (v.hasTex & (1 << (g.src - 5))) { const q = v.tex[g.src - 5]; s0 = q[0]; s1 = q[1]; } }
+      else if (g.src === 1 && v.hasNrm) { s0 = v.nrm[0]; s1 = v.nrm[1]; s2 = v.nrm[2]; }
+      else if ((g.src === 2 || g.src === 3) && v.hasCol[g.src - 2]) { const cc = v.col[g.src - 2]; s0 = cc[0] / 255; s1 = cc[1] / 255; }
+      if (g.type !== 0) { tc[o] = s0; tc[o + 1] = s1; tc[o + 2] = 1; continue; }
+      const m = v.texmtx[t] * 4;
+      let u = F(m) * s0 + F(m + 1) * s1 + F(m + 2) * s2 + F(m + 3), w = F(m + 4) * s0 + F(m + 5) * s1 + F(m + 6) * s2 + F(m + 7), q = 1;
+      if (g.proj) q = F(m + 8) * s0 + F(m + 9) * s1 + F(m + 10) * s2 + F(m + 11);
+      if (g.post >= 0) {
+        const pm = 0x500 + g.post * 4;
+        let a = u, b = w, cq = q; if (g.norm) { const l = Math.hypot(a, b, cq) || 1; a /= l; b /= l; cq /= l; }
+        u = F(pm) * a + F(pm + 1) * b + F(pm + 2) * cq + F(pm + 3); w = F(pm + 4) * a + F(pm + 5) * b + F(pm + 6) * cq + F(pm + 7); q = F(pm + 8) * a + F(pm + 9) * b + F(pm + 10) * cq + F(pm + 11);
+      }
+      tc[o] = u; tc[o + 1] = w; tc[o + 2] = q || 1;
+    }
+    let hasN = false; const n = out.n;
+    if (X.lights.length && v.hasNrm) {
+      const nr = 0x400 + (v.pnmtx % 32) * 3, nn = v.nrm;
+      const nx = F(nr) * nn[0] + F(nr + 1) * nn[1] + F(nr + 2) * nn[2], ny = F(nr + 3) * nn[0] + F(nr + 4) * nn[1] + F(nr + 5) * nn[2], nz = F(nr + 6) * nn[0] + F(nr + 7) * nn[1] + F(nr + 8) * nn[2];
+      const l = Math.hypot(nx, ny, nz) || 1; n[0] = nx / l; n[1] = ny / l; n[2] = nz / l; hasN = true;
+    }
+    for (let k = 0; k < 2; k++) {
+      const ch = X.ch[k], dst = k ? out.c1 : out.c0;
+      const vc = v.hasCol[k] ? v.col[k] : (k === 1 && v.hasCol[0]) ? v.col[0] : WHITE;
+      const mat = (ch.ctl & 1) ? vc : ch.mat;
+      dst[0] = mat[0]; dst[1] = mat[1]; dst[2] = mat[2]; dst[3] = (ch.actl & 1) ? vc[3] : ch.mat[3];
+      for (let pass = 0; pass < 2; pass++) {
+        const alpha = pass === 1, ctl = alpha ? ch.actl : ch.ctl;
+        if (!(ctl & 2)) continue;
+        const amb = (ctl & 0x40) ? (v.hasCol[0] ? v.col[0] : WHITE) : ch.amb, mask = alpha ? ch.amask : ch.mask;
+        let ar = alpha ? 0 : amb[0], ag = alpha ? 0 : amb[1], ab = alpha ? 0 : amb[2], aa = alpha ? amb[3] : 0;
+        const dfn = (ctl >>> 7) & 3, attn = (ctl >>> 9) & 3;
+        for (let i = 0; i < 8; i++) {
+          if (!(mask & (1 << i))) continue;
+          const L = X.lights[i]; if (!L) continue;
+          let lx = L.pos[0] - ex, ly = L.pos[1] - ey, lz = L.pos[2] - ez;
+          const d2 = lx * lx + ly * ly + lz * lz, d = Math.sqrt(d2) || 1; lx /= d; ly /= d; lz /= d;
+          let dif = 1;
+          if (dfn && hasN) { dif = n[0] * lx + n[1] * ly + n[2] * lz; if (dfn === 2 && dif < 0) dif = 0; }
+          let at = 1;
+          if (attn === 3) { let cs = -(lx * L.dir[0] + ly * L.dir[1] + lz * L.dir[2]); if (cs < 0) cs = 0;
+            const ang = Math.max(0, L.a[0] + L.a[1] * cs + L.a[2] * cs * cs), den = L.k[0] + L.k[1] * d + L.k[2] * d2; at = den > 0 ? ang / den : ang; }
+          else if (attn === 1 && hasN) { const h = Math.max(0, n[0] * L.dir[0] + n[1] * L.dir[1] + n[2] * L.dir[2]);
+            const ang = Math.max(0, L.a[0] + L.a[1] * h + L.a[2] * h * h), den = L.k[0] + L.k[1] * h + L.k[2] * h * h; at = den > 0 ? ang / den : ang;
+            dif = dfn ? (n[0] * L.pos[0] + n[1] * L.pos[1] + n[2] * L.pos[2] > 0 ? 1 : 0) : 1; }
+          const f = dif * at;
+          if (alpha) aa += L.col[3] * f; else { ar += L.col[0] * f; ag += L.col[1] * f; ab += L.col[2] * f; }
+        }
+        const cl = (q) => (q < 0 ? 0 : q > 255 ? 1 : q / 255);
+        if (alpha) dst[3] *= cl(aa); else { dst[0] *= cl(ar); dst[1] *= cl(ag); dst[2] *= cl(ab); }
+      }
+    }
+    return out;
+  }
   stateKey() {
     const bp = this.bp, n = ((bp[0x00] >>> 10) & 15) + 1;
-    let k = `${bp[0x00]},${bp[0x40]},${bp[0x41]},${bp[0x20]},${bp[0x21]},${bp[0x59]},${bp[0xf3]}`;
+    let k = `${bp[0xf4]},${bp[0xf5]},${bp[0x43] & 7},${bp[0x00]},${bp[0x40]},${bp[0x41]},${bp[0x20]},${bp[0x21]},${bp[0x59]},${bp[0xf3]},${bp[0xee]},${bp[0xef]},${bp[0xf0]},${bp[0xf1]},${bp[0xf2]}`;
     for (let s = 0; s < n; s++) k += `|${bp[0xc0 + 2 * s]},${bp[0xc1 + 2 * s]}`;
     for (let r = 0x28; r < 0x30; r++) k += ',' + bp[r];
     for (let r = 0xf6; r < 0xfe; r++) k += ',' + bp[r];
@@ -216,7 +383,13 @@ export class GXGL extends GXRaster {
     for (let m = 0; m < 8; m++) st.tex[m] = used.has(m) ? this.glTexture(m) : null;
     st.swap = [0, 1, 2, 3].map((t) => { const lo = bp[0xf6 + 2 * t], hi = bp[0xf7 + 2 * t]; return [lo & 3, (lo >>> 2) & 3, hi & 3, (hi >>> 2) & 3]; });
     st.reg = this.tregs.map((r) => r.slice()); st.kon = this.kregs.map((r) => r.slice());
-    st.alpha = bp[0xf3]; st.z = bp[0x40]; st.blend = bp[0x41];
+    st.alpha = bp[0xf3]; st.z = bp[0x40]; st.blend = bp[0x41]; st.cull = (bp[0x00] >>> 14) & 3; st.hasAlpha = (bp[0x43] & 7) === 1;
+    const zt = bp[0xf5]; st.zop = (zt >>> 2) & 3; st.zw = [[0, 0, 0, 1], [1, 0, 0, 256], [65536, 256, 1, 0], [0, 0, 0, 0]][zt & 3]; st.zbias = bp[0xf4] & 0xffffff;
+    // fog: A (0xEE) and C (0xF1) are 20-bit floats (sign, 8-bit exponent, 11-bit mantissa)
+    const f20 = (v) => { const b = (((v >>> 19) & 1) << 31) | (((v >>> 11) & 0xff) << 23) | ((v & 0x7ff) << 12); return new Float32Array(new Uint32Array([b >>> 0]).buffer)[0]; };
+    const f1 = bp[0xf1], fc = bp[0xf2];
+    st.fog = [f20(bp[0xee]), f20(f1), 0, 0]; st.fogI = [(f1 >>> 21) & 7, (f1 >>> 20) & 1, bp[0xef] & 0xffffff, bp[0xf0] & 31];
+    st.fogC = [(fc >>> 16) & 255, (fc >>> 8) & 255, fc & 255];
     const sc0 = bp[0x20], sc1 = bp[0x21], soff = bp[0x59], S = this.s;
     const offx = ((soff & 0x3ff) << 1) - 342, offy = (((soff >>> 10) & 0x3ff) << 1) - 342;
     const x0 = Math.max(0, Math.floor(((sc0 >>> 12 & 0x7ff) - 342 - offx) * S)), y0 = Math.max(0, Math.floor(((sc0 & 0x7ff) - 342 - offy) * S));
@@ -228,13 +401,16 @@ export class GXGL extends GXRaster {
     const B = this.batch, gl = this.gl, st = this.batchState;
     if (!B.n || !st) { B.n = 0; return; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.viewport(0, 0, this.W, this.H);
-    gl.useProgram(this.prog); gl.bindVertexArray(this.vao);
+    const zp = st.zop === 1 || st.zop === 2;
+    gl.useProgram(zp ? this.progZ : this.prog); this.u = zp ? this.uZ : this.u0; gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, B.data.subarray(0, B.n * FLOATS), gl.STREAM_DRAW);
     const u = this.u, pad = (a, n, f = 0) => { const r = a.slice(0, n); while (r.length < n) r.push(f); return r; };
     gl.uniform1i(u.uStages, st.n);
     gl.uniform1uiv(u.uC, pad(st.C, 16)); gl.uniform1uiv(u.uA, pad(st.A, 16)); gl.uniform1uiv(u.uOrd, pad(st.O, 16)); gl.uniform1uiv(u.uKs, pad(st.K, 16));
     gl.uniform4iv(u.uReg, st.reg.flat()); gl.uniform4iv(u.uKon, st.kon.flat()); gl.uniform4iv(u.uSwap, st.swap.flat());
     gl.uniform1ui(u.uAlpha, st.alpha >>> 0);
+    gl.uniform4iv(u.uZW, st.zw); gl.uniform2i(u.uZ, st.zbias, st.zop === 1 ? 1 : 0);
+    gl.uniform4fv(u.uFog, st.fog); gl.uniform4iv(u.uFogI, st.fogI); gl.uniform3fv(u.uFogC, st.fogC);
     gl.uniform1iv(u.uConv, st.tex.map((t) => (t ? t.conv : 0)));
     for (let m = 0; m < 8; m++) { gl.activeTexture(gl.TEXTURE0 + m); gl.bindTexture(gl.TEXTURE_2D, st.tex[m] ? st.tex[m].tex : this.white); }
     // depth
@@ -243,7 +419,7 @@ export class GXGL extends GXRaster {
     else { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); }
     // blending / colour writes
     const bm = st.blend;
-    gl.colorMask(!!(bm & 8), !!(bm & 8), !!(bm & 8), !!(bm & 16));
+    gl.colorMask(!!(bm & 8), !!(bm & 8), !!(bm & 8), !!(bm & 16) && st.hasAlpha);
     if (bm & 1) {
       const F = [gl.ZERO, gl.ONE, null, null, gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.DST_ALPHA, gl.ONE_MINUS_DST_ALPHA];
       const sf = (bm >>> 8) & 7, df = (bm >>> 5) & 7;
@@ -251,6 +427,7 @@ export class GXGL extends GXRaster {
       if ((bm >>> 11) & 1) { gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT); gl.blendFunc(gl.ONE, gl.ONE); }
       else { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(sf === 2 ? gl.DST_COLOR : sf === 3 ? gl.ONE_MINUS_DST_COLOR : F[sf], df === 2 ? gl.SRC_COLOR : df === 3 ? gl.ONE_MINUS_SRC_COLOR : F[df]); }
     } else gl.disable(gl.BLEND);
+    if (st.cull === 1) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); } else if (st.cull === 2) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); } else gl.disable(gl.CULL_FACE);
     gl.enable(gl.SCISSOR_TEST); gl.scissor(...st.scissor);
     gl.drawArrays(gl.TRIANGLES, 0, B.n);
     B.n = 0;
@@ -266,14 +443,27 @@ export class GXGL extends GXRaster {
     if (toXfb) { this.present(x0, y0, w, h); this.frames.push({ w, h }); }
     else {
       const fmt = (v >>> 3) & 15, real = (fmt >> 1) | ((fmt & 1) << 3), inten = (v >>> 15) & 1, dst = (this.bp[0x4b] & 0xffffff) << 5;
+      const depth = (this.bp[0x43] & 7) === 3;                 // PE format Z24: the copy reads depth
       let e = this.efbTexGL.get(dst);
-      if (!e || e.w !== w || e.h !== h) { if (e) gl.deleteTexture(e.tex); e = { tex: this.newTex(w, h, null, { linear: true }), w, h, mode: null }; this.efbTexGL.set(dst, e); }
-      e.conv = 8 | (inten && real <= 3 ? 1 : (real === 0 || real === 1 || real === 8) ? 2 : real === 7 ? 3 : real === 9 ? 4 : real === 10 ? 5 : real === 4 ? 6 : 0);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-      gl.bindTexture(gl.TEXTURE_2D, e.tex);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, x0, this.H - y0 - h, w, h);
-      // texture rows are bottom-up like the EFB copy, and the GX texture space is top-down: flip via sampling (texcoords use 1-v)
-      e.flipY = true;
+      if (!e || e.w !== w || e.h !== h) { if (e) gl.deleteTexture(e.tex); e = { tex: this.newTex(w, h, null, { linear: !depth }), w, h, mode: null }; this.efbTexGL.set(dst, e); }
+      // how the copied bytes read back when sampled with the matching texture format (two-byte copies as IA8)
+      const conv = depth ? ({ 0: 2, 1: 2, 8: 2, 3: 7, 11: 7, 9: 4, 10: 5, 12: 10, 6: 0 })[real] ?? 2
+        : inten && real <= 3 ? 1 : ({ 0: 2, 1: 2, 8: 2, 2: 9, 3: 9, 7: 3, 9: 4, 10: 5, 11: 7, 12: 10, 4: 6, 5: 0, 6: 0 })[real] ?? 0;
+      e.conv = 16 | conv;
+      if (depth) {
+        const fb = this.copyFbo; gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, e.tex, 0);
+        gl.viewport(0, 0, w, h); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.colorMask(true, true, true, true);
+        gl.useProgram(this.depthProg); gl.bindVertexArray(this.blitVao);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.efbDepth);
+        gl.uniform1i(gl.getUniformLocation(this.depthProg, 'uSrc'), 0);
+        gl.uniform4f(gl.getUniformLocation(this.depthProg, 'uRect'), x0 / this.W, 1 - (y0 + h) / this.H, w / this.W, h / this.H);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      } else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+        gl.bindTexture(gl.TEXTURE_2D, e.tex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, x0, this.H - y0 - h, w, h);
+      }
       if (this.efbTexGL.size > 64) { const [k0, v0] = this.efbTexGL.entries().next().value; gl.deleteTexture(v0.tex); this.efbTexGL.delete(k0); }
     }
     if (clear) {
@@ -281,7 +471,7 @@ export class GXGL extends GXRaster {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
       gl.enable(gl.SCISSOR_TEST); gl.scissor(x0, this.H - y0 - h, w, h);
       gl.colorMask(true, true, true, true); gl.depthMask(true);
-      gl.clearColor((cAR & 255) / 255, ((cGB >>> 8) & 255) / 255, (cGB & 255) / 255, ((cAR >>> 8) & 255) / 255);
+      gl.clearColor((cAR & 255) / 255, ((cGB >>> 8) & 255) / 255, (cGB & 255) / 255, (this.bp[0x43] & 7) === 1 ? ((cAR >>> 8) & 255) / 255 : 1);
       gl.clearDepth(zc); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
   }
@@ -289,7 +479,7 @@ export class GXGL extends GXRaster {
     const gl = this.gl, cv = gl.canvas;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
-    gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.colorMask(true, true, true, true);
+    gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.colorMask(true, true, true, true);
     gl.useProgram(this.blit); gl.bindVertexArray(this.blitVao);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.efbColor);
     gl.uniform1i(gl.getUniformLocation(this.blit, 'uSrc'), 0);
