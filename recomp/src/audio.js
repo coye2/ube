@@ -53,6 +53,7 @@ export class AudioDSP {
   }
   // DsyncFrame: render `n` samples into the L/R buffers at guest addresses bl, br
   frame(ram, n, bl, br, level) {
+    this.ram = ram;
     const L = this.L.fill(0, 0, n), R = this.R.fill(0, 0, n); this.WL.fill(0, 0, n); this.WR.fill(0, 0, n);
     if (this.tbl) {
       const cnt = Math.min(this.count || 64, 64), tb = ram.read(this.tbl, cnt * 0x180);
@@ -84,13 +85,25 @@ export class AudioDSP {
     const src = dv.getUint16(o + 0x100), base = dv.getUint32(o + 0x118), loop = dv.getUint16(o + 0x102);
     const loopStart = dv.getUint32(o + 0x110), end = dv.getUint32(o + 0x114);
     const adpcm = src === 9 || src === 5;
+    const direct = src === 33;                                  // "direct PCM": PCM16 ring in main RAM filled by JAIStreamMgr (the music)
+    const ring = direct ? end >>> 16 : 0;
     if (dv.getUint16(o + 8) || !S[b + 7]) {                     // playStart: restart the DSP-side state
-      S[b] = adpcm ? 0 : dv.getInt32(o + 0x68); S[b + 1] = 0; S[b + 2] = 0; S[b + 3] = 0; S[b + 4] = -1; S[b + 7] = 1;
-      S[b + 5] = 0; S[b + 6] = this.fetch(dv, o, b, src, base, loop, loopStart, end);
+      S[b] = adpcm || direct ? 0 : dv.getInt32(o + 0x68); S[b + 1] = 0; S[b + 2] = 0; S[b + 3] = 0; S[b + 4] = -1; S[b + 7] = 1;
+      S[b + 5] = 0; S[b + 6] = direct ? 0 : this.fetch(dv, o, b, src, base, loop, loopStart, end);
+      if (direct) dv.setUint32(o + 0x6c, (ring << 16) >>> 0);
       dv.setUint16(o + 8, 0);
     }
     if (dv.getUint16(o + 0xc)) { dv.setUint16(o + 2, 1); S[b + 7] = 0; return true; } // end requested
-    if (!(src === 9 || src === 5 || src === 8 || src === 16) || !base) { return false; } // oscillators etc.: silent
+    if (!(src === 9 || src === 5 || src === 8 || src === 16 || (direct && ring && this.ram)) || !base) { return false; } // oscillators etc.: silent
+    let fetched0 = 0;
+    if (direct) {                                               // copy the stretch of the ring this frame will read
+      const need = Math.ceil((S[b + 1] + n * dv.getUint16(o + 4) * 16) / 65536) + 2, mb = (this.mb ??= new Int16Array(8192));
+      const p0 = S[b] % ring, first = Math.min(need, ring - p0);
+      const put = (bytes, at) => { for (let i = 0; i < bytes.length >> 1; i++) mb[at + i] = (bytes[2 * i] << 8 | bytes[2 * i + 1]) << 16 >> 16; };
+      put(this.ram.read(base + 2 * p0, 2 * first), 0);
+      if (need > first) put(this.ram.read(base, 2 * (need - first)), first);
+      this.mbBase = S[b]; fetched0 = S[b];
+    }
     // volumes: ramp current -> target over this frame, per bus
     const gl = [], gr = [], dl = [], dr = [], wl = [], wr = [], el = [], er = [];
     for (let m = 0; m < 6; m++) {
@@ -118,6 +131,12 @@ export class AudioDSP {
       }
     }
     S[b + 1] = frac; S[b + 5] = s0; S[b + 6] = s1;
+    if (direct) {                                               // report progress the way JAIStreamMgr reads it
+      const used = S[b] - fetched0; S[b] %= ring;
+      dv.setUint32(o + 0x6c, (((ring - S[b]) << 16) - frac) >>> 0);   // samples left before the ring wraps (16.16)
+      const rem = dv.getUint32(o + 0x74);
+      if (rem !== 0xffffffff) { const r2 = Math.max(0, rem - used); dv.setUint32(o + 0x74, r2); if (!r2) { dv.setUint16(o + 2, 1); S[b + 7] = 0; } }
+    }
     return true;
   }
   // Freeverb-style room on the reverb sends: 4 damped combs + 2 allpasses per channel, added to the dry mix
@@ -152,12 +171,13 @@ export class AudioDSP {
   fetch(dv, o, b, src, base, loop, loopStart, end) {
     const S = this.st;
     let p = S[b];
-    if (end && p >= end) {
+    if (src !== 33 && end && p >= end) {
       if (!loop) { S[b + 7] = 0; return 0; }
       p = loopStart;
       if (src === 9 || src === 5) { S[b + 2] = dv.getInt16(o + 0x104); S[b + 3] = dv.getInt16(o + 0x106); S[b + 4] = -2; }
     }
     S[b] = p + 1;
+    if (src === 33) return this.mb[p - this.mbBase] ?? 0;
     const A = this.aram;
     if (src === 8) return ((A[(base + p) & 0xffffff] << 24) >> 16);
     if (src === 16) { const a = (base + 2 * p) & 0xffffff; return ((A[a] << 8 | A[a + 1]) << 16) >> 16; }
