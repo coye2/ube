@@ -94,7 +94,7 @@ Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` 
 - Game files for building: the phone uploaded main.dol, RELS.arc, rels/*.rel to D1 table `gamefiles` (private,
   write-only endpoint `/__recomp/file`); a decomp build (zeldaret/tww) from them matches byte-for-byte.
 
-### Native runtime (`native/`, C) — runs guest programs; not yet tried with the real game
+### Native runtime (`native/`, C) — runs guest programs; first real-game run pending
 - `runtime.c`: one host thread, one CPU state, **one fiber per OS thread** (`fiber.c`: Windows Fibers / ucontext). Polls,
   interrupts, rfi frames (`__builtin_setjmp`), thread switches, function lookup (page table, filled on demand for loaded
   RELs by walking OSLink's module list at 0x800030C8; `icbi` drops stale entries), `ppc_relbase`, locked cache + its DMA,
@@ -113,12 +113,22 @@ Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` 
   same address, switch table, a linked REL. The fuzzers also run every program through `interp.c`.
 - Build: `node tools/native-gen.mjs game.rvz gen --config <tww>/config/GZLE01` (needs Node 22.15+ for .rvz) does main.dol and
   all RELs straight from the disc (`tools/gcdisc.mjs`: RVZ, FST, Yaz0, RARC; no dtk needed),
-  then `cmake -S native -B build -G Ninja -DGEN=gen`. GCC/Clang only (no MSVC). `zig cc -target x86_64-windows-gnu`
-  compiles it for Windows without warnings; the .exe has not been run yet.
+  then `node tools/native-build.mjs gen build --cc "zig cc -target x86_64-windows-gnu"` (parallel, only what changed; CMake also
+  works: `cmake -S native -B build -G Ninja -DGEN=gen`). GCC/Clang only, no MSVC.
+- Windows: the native tests pass as .exe files under Wine:
+  `CC="python3 -m ziglang cc -target x86_64-windows-gnu" RUN=<wine> node test/native-test.mjs` (in Claude's workspace start
+  wine with `env -i`; its MALLOC_* variables crash it).
+
+### Runs on the user's PC (hands-free, reports to D1)
+`tools/pc-run.ps1`: one line in Takumi, `irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex`.
+Downloads pinned Node + zig + the tww function list into `%USERPROFILE%\ww-port`, takes the newest code from this branch, finds
+the disc (game ID GZLE01), generates, builds, runs `game.exe --seconds 30`, and posts each stage to `/__recomp/report`:
+read D1 `reports` where kind = `recomp-pc` (`$.stage` = tools/disc/generate/build/run/error/end, `$.text`). `-Watch` (opt-in, 4 h)
+reruns on every new deployed build. Crashes and hangs are reported by the program itself (`native/main.c`).
 
 ### Next
-1. Build Wind Waker on the user's PC from their own disc (never commit or upload game code) and run
-   `game game.rvz --seconds 30`; compare the report with the phone's (threads, switches, disc reads, GX bytes, frames).
+1. Read the first `recomp-pc` rows, fix what stops the game, and compare with the phone's report (threads, switches, disc
+   reads, GX bytes, frames).
 2. Window + renderer: SDL window, `gx.on_draw` → GPU. Indexed XF loads (0x20–0x38) are skipped in `gx.c` and needed here.
 3. SI controller input, audio out, memory card (EXI EXT).
 4. Speed: measure first (`tick_every`, guest registers in locals per block).

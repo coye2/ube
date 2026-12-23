@@ -1,11 +1,12 @@
 // End-to-end tests of the native runtime (native/): small guest programs are recompiled to C, linked with the
 // runtime by the system C compiler and booted from a disc image, in virtual time (deterministic).
+// As Windows programs: CC="python3 -m ziglang cc -target x86_64-windows-gnu" RUN=wine node test/native-test.mjs
 import { Asm } from './asm.js';
 import { buildPingPong, CA, CB, NA, NB, IRQ } from './threads-prog.js';
 import { generate } from '../tools/native-gen.mjs';
 import { writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-const root = new URL('..', import.meta.url).pathname, work = root + '.cfuzz/native/', CC = process.env.CC ?? 'gcc';
+const root = new URL('..', import.meta.url).pathname, work = root + '.cfuzz/native/', [CC, ...CCA] = (process.env.CC ?? 'gcc').split(' '), RUN = process.env.RUN ? [process.env.RUN] : [];
 const RT = ['runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((f) => root + 'native/' + f);
 const HARNESS = `#include "runtime.h"
 #include <stdlib.h>
@@ -42,8 +43,8 @@ function run(name, { dol, extra = [], args = [], ciso = false, prepare }, check)
   if (ciso) { const bs = 0x8000, h = new Uint8Array(bs), bl = [h]; h.set(new TextEncoder().encode('CISO')); new DataView(h.buffer).setUint32(4, bs, true);
     for (let k = 0; k * bs < disc.length; k++) { const b = disc.subarray(k * bs, (k + 1) * bs); if (b.some((v) => v)) { h[8 + k] = 1; const f = new Uint8Array(bs); f.set(b); bl.push(f); } } img = Buffer.concat(bl); }
   writeFileSync(dir + 'disc.iso', img); writeFileSync(dir + 'main.c', HARNESS);
-  execFileSync(CC, ['-O2', '-w', '-ffp-contract=off', '-I' + dir, '-I' + root + 'native', '-o', dir + 'game', ...readdirSync(dir).filter((f) => f.endsWith('.c')).map((f) => dir + f), ...RT, '-lm'], { stdio: 'inherit' });
-  const r = spawnSync(dir + 'game', [dir + 'disc.iso', ...args], { encoding: 'utf8', timeout: 30000 });
+  execFileSync(CC, [...CCA, '-O2', '-w', '-ffp-contract=off', '-I' + dir, '-I' + root + 'native', '-o', dir + 'game', ...readdirSync(dir).filter((f) => f.endsWith('.c')).map((f) => dir + f), ...RT, '-lm'], { stdio: 'inherit' });
+  const r = spawnSync([...RUN, dir + 'game'][0], [...RUN, dir + 'game'].slice(1).concat([dir + 'disc.iso', ...args]), { encoding: 'utf8', timeout: 30000 });
   const [reason, exceptions, switches, threads, lossy, rfiJumps, interp, r3, ...mem] = (r.stdout ?? '').trim().split('|');
   const res = { reason, exceptions: +exceptions, switches: +switches, threads: +threads, lossy: +lossy, rfiJumps: +rfiJumps, interp: +interp, r3: parseInt(r3, 16), mem: mem.map((v) => parseInt(v, 16)) };
   const ok = r.status === 0 && check(res); if (!ok) fails++;

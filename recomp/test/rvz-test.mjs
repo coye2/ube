@@ -10,7 +10,7 @@ import { lfg, openImage, discRels } from '../tools/gcdisc.mjs';
 import { RT_H } from '../src/recomp-c.js';
 import { Asm } from './asm.js';
 if (!zlib.zstdCompressSync) { console.log('rvz tests skipped: Node 22.15+ needed'); process.exit(0); }
-const root = new URL('..', import.meta.url).pathname, dir = root + '.cfuzz/rvz/', CC = process.env.CC ?? 'gcc'; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+const root = new URL('..', import.meta.url).pathname, dir = root + '.cfuzz/rvz/', [CC, ...CCA] = (process.env.CC ?? 'gcc').split(' '), RUN = process.env.RUN ? [process.env.RUN] : []; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
 let s = 77; const R = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return s >>> 0; }, rnd = (n) => R() % n;
 const fail = (m) => { console.log('rvz WRONG:', m); process.exit(1); };
 
@@ -61,8 +61,8 @@ uint8_t *ppc_mem;
 int main(int c, char **v) { char e[200]; Disc *d = disc_open(v[1], e, 200); if (!d) { fprintf(stderr, "%s\\n", e); return 1; }
   FILE *q = fopen(v[2], "rb"), *o = fopen(v[3], "wb"); uint32_t r[2]; while (fread(r, 4, 2, q) == 2) { uint8_t *b = malloc(r[1] + 1); memset(b, 0xaa, r[1]); disc_read(d, r[0], r[1], b); fwrite(b, 1, r[1], o); free(b); } return fclose(o); }`);
 const inc = ['-I' + dir, '-I' + root + 'native'], N = (f) => root + 'native/' + f;
-execFileSync(CC, ['-O2', '-w', '-c', '-o', dir + 'zstd.o', N('third_party/zstddeclib.c')], { stdio: 'inherit' });
-execFileSync(CC, ['-O1', '-g', '-w', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', ...inc, '-o', dir + 'read', dir + 'read.c', N('disc.c'), N('rvz.c'), dir + 'zstd.o'], { stdio: 'inherit' });
+execFileSync(CC, [...CCA, '-O2', '-w', '-c', '-o', dir + 'zstd.o', N('third_party/zstddeclib.c')], { stdio: 'inherit' });
+execFileSync(CC, [...CCA, '-O1', '-g', '-w', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', ...inc, '-o', dir + 'read', dir + 'read.c', N('disc.c'), N('rvz.c'), dir + 'zstd.o'], { stdio: 'inherit' });
 const env = { ...process.env, ASAN_OPTIONS: 'detect_leaks=0' };
 const ranges = [[0, SIZE], [0, 0x40], [0x70, 0x20], [SIZE - 5, 20], [SIZE + 100, 50]]; for (let k = 0; k < 400; k++) { const o = rnd(SIZE); ranges.push([o, rnd(k % 8 ? 0x900 : 0x50000)]); }
 writeFileSync(dir + 'q.bin', Buffer.from(new Uint32Array(ranges.flat()).buffer));
@@ -89,7 +89,7 @@ for (const n of rels.keys()) { mkdirSync(dir + 'cfg/rels/' + n, { recursive: tru
 writeFileSync(dir + 'cfg/symbols.txt', 'main = .text:0x80003100; // type:function size:0x20\n');
 execFileSync('node', [root + 'tools/native-gen.mjs', dir + 'c20000-5.rvz', dir + 'gen', '--config', dir + 'cfg']);
 for (const f of ['dol_000.c', 'rel_d_a_arc.c', 'rel_d_a_loose.c', 'rels_table.c']) if (!existsSync(dir + 'gen/' + f)) fail('missing ' + f);
-execFileSync(CC, ['-O1', '-w', '-I' + dir + 'gen', '-I' + root + 'native', '-o', dir + 'game', ...['dol_000.c', 'dol_table.c', 'rel_d_a_arc.c', 'rel_d_a_loose.c', 'rels_table.c'].map((f) => dir + 'gen/' + f), ...['main.c', 'runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'gx.c', 'disc.c', 'rvz.c'].map(N), dir + 'zstd.o', '-lm'], { stdio: 'inherit' });
-const g = spawnSync(dir + 'game', [dir + 'c20000-5.rvz', '--seconds', '2', '--virtual'], { encoding: 'utf8', timeout: 20000 });
+execFileSync(CC, [...CCA, '-O1', '-w', '-I' + dir + 'gen', '-I' + root + 'native', '-o', dir + 'game', ...['dol_000.c', 'dol_table.c', 'rel_d_a_arc.c', 'rel_d_a_loose.c', 'rels_table.c'].map((f) => dir + 'gen/' + f), ...['main.c', 'runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'gx.c', 'disc.c', 'rvz.c'].map(N), dir + 'zstd.o', '-lm'], { stdio: 'inherit' });
+const g = spawnSync([...RUN, dir + 'game'][0], [...RUN, dir + 'game'].slice(1).concat([dir + 'c20000-5.rvz', '--seconds', '2', '--virtual']), { encoding: 'utf8', timeout: 20000 });
 if (g.status !== 0 || !/stopped: guest entry function returned/.test(g.stderr)) fail('boot from rvz: ' + g.stderr);
 console.log('rvz pipeline OK (.rvz -> C for main.dol + 2 RELs -> compiled -> booted from the .rvz)');
