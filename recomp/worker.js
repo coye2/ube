@@ -6,7 +6,7 @@ import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
 import { exportCode, uploadFile } from './src/export.js';
-import { phys, GXS_BASE, GXS_PAD } from './src/ppc.js';
+import { phys, GXS_BASE, GXS_PAD, CARD_OFF, CARD_SIZE } from './src/ppc.js';
 
 const post = (m) => self.postMessage(m);
 const SECONDS = 20;
@@ -64,6 +64,16 @@ self.onmessage = async ({ data }) => {
       if (threads) {
         if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 900);
         padView = new Int32Array(rt.memory.buffer, GXS_BASE + GXS_PAD, 7);
+        // memory card A: one image per game, kept in this site's private storage and saved a few seconds after each write
+        {
+          const card = new Uint8Array(rt.memory.buffer, GXS_BASE + CARD_OFF, CARD_SIZE), dirty = new Int32Array(rt.memory.buffer, GXS_BASE + 0x9f40, 1);
+          const dir = await navigator.storage.getDirectory(), name = `card-${id || 'game'}.raw`;
+          try { const f = await (await dir.getFileHandle(name)).getFile(); card.set(new Uint8Array(await f.arrayBuffer()).subarray(0, CARD_SIZE)); }
+          catch { card.fill(0xff); }   // a new, unformatted card: the game offers to format it
+          const save = async () => { if (!Atomics.exchange(dirty, 0, 0)) return;
+            const h = await (await dir.getFileHandle(name, { create: true })).createSyncAccessHandle(); h.truncate(0); h.write(card.slice(), { at: 0 }); h.flush(); h.close(); };
+          setInterval(() => save().catch(() => {}), 1000);
+        }
         if (data.canvas) {   // on-screen renderer
           const gpu = new Worker(new URL('./gpu-worker.js', import.meta.url), { type: 'module' });
           gpu.onmessage = async ({ data: m }) => {
@@ -77,6 +87,7 @@ self.onmessage = async ({ data }) => {
               post({ captured: true, status: `Playing ${name}` });
             } catch (e) { post({ gpu: { error: 'capture upload: ' + (e.message ?? e) } }); }
           };
+          post({ audio: rt.memory });   // the page plays the AI DMA ring (src/audio.js) through an AudioWorklet
           gpu.postMessage({ memory: rt.memory, canvas: data.canvas, scale: data.scale ?? 0.5, captureHeavy: data.captureHeavy ?? 0 }, [data.canvas]);
         }
         probe = await runThreaded(rt, info.entry, { seconds: data.play ? 6 * 3600 : data.capture ? 90 : SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,

@@ -97,3 +97,17 @@ console.log('gx tests OK');
   if (L[2] !== 2 || R[1] !== 5) throw new Error('live next ' + R[1]);
   console.log('live frame tests OK');
 }
+{ // memory card A: ID, erase, program, read back
+  const gxmem = new Uint8Array(0x6e0000), h = new Hardware({ gxmem }), ram = new Uint8Array(0x1000000);
+  h.ram = { read: (a, n) => ram.slice(a & 0xffffff, (a & 0xffffff) + n), write: (a, d) => ram.set(d, a & 0xffffff) };
+  const sel = () => h.write(0xcc006800, 4, 0x80), desel = () => h.write(0xcc006800, 4, 0);
+  const imm = (bytes, rw = 1) => { let d = 0; bytes.forEach((b, k) => (d |= b << (24 - 8 * k))); h.write(0xcc006810, 4, d >>> 0); h.write(0xcc00680c, 4, ((bytes.length - 1) << 4) | (rw << 2) | 1); return h.word(0xcc006810) >>> 0; };
+  if (!(h.word(0xcc006800) & 0x1000) && (h.write(0xcc006800, 4, 0), !(h.word(0xcc006800) & 0x1000))) throw new Error('card EXT');
+  sel(); imm([0, 0], 1); const id = imm([0, 0, 0, 0], 0); desel(); if (id !== 4) throw new Error('card id ' + id);
+  sel(); imm([0xf1, 0x00, 0x04]); desel(); if (!(h.word(0xcc006800) & 2)) throw new Error('card erase int');
+  const page = new Uint8Array(128).map((_, k) => k); ram.set(page, 0x1000);
+  sel(); imm([0xf2, 0x00, 0x04, 0x00]); imm([0x00], 1); h.write(0xcc006804, 4, 0x1000); h.write(0xcc006808, 4, 128); h.write(0xcc00680c, 4, (1 << 2) | 2 | 1); desel();
+  sel(); imm([0x52, 0x00, 0x04, 0x00]); imm([0x00], 1); h.write(0xcc006804, 4, 0x2000); h.write(0xcc006808, 4, 128); h.write(0xcc00680c, 4, 2 | 1); desel();
+  for (let k = 0; k < 128; k++) if (ram[0x2000 + k] !== k) throw new Error(`card readback ${k}: ${ram[0x2000 + k]}`);
+  console.log('memory card tests OK');
+}

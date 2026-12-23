@@ -11,6 +11,7 @@ export const BLOCKS = [
 export const blockName = (a) => (BLOCKS.find(([b, n]) => a >= b && a < b + n) ?? [0, 0, 'unknown'])[2];
 export const INT = { DI: 0x4, SI: 0x8, EXI: 0x10, AI: 0x20, DSP: 0x40, VI: 0x100, PE_TOKEN: 0x200, PE_FINISH: 0x400 }; // PI interrupt cause bits
 
+import { AudioDSP } from './audio.js';
 import { GX } from './gx.js';
 
 export class Hardware {
@@ -29,6 +30,7 @@ export class Hardware {
     this.peIsr = 0; this.peToken = 0;
     this.ai = { base: 0, start: 0, playing: false, fired: false };
     this.gx = new GX(gxmem); this.wireGX();
+    this.audio = new AudioDSP(this.gx.mem, this.aram ?? new Uint8Array(0x1000000));
   }
   wireGX() {
     this.gx.readMem = (a, n) => (this.ram ? this.ram.read(0x80000000 | (a & 0x01ffffff), n) : new Uint8Array(0));
@@ -76,6 +78,7 @@ export class Hardware {
     if (r === 0xcc005000 && (size === 4 || (a & 2))) { const m = (size === 4 ? nw : ((old & 0xffff0000) | (v & 0xffff))) >>> 0; if (this.dspLog.length < 80) this.dspLog.push(m); this.dspRecv(m); } // CPU -> DSP mail
     this.setWord(a, nw);
     if (r === 0xcc006c00) this.aiCrWrite(nw, old);
+    if (r === 0xcc005034 && (size === 4 || (a & 2))) this.aiDmaCtrl(nw, old);
     if (r === 0xcc001008 && (size === 4 || (a & 2))) { const c = nw & 0xffff; this.peIsr = (c & 3) | (this.peIsr & 0xc & ~c); } // enables; status bits write-1-to-clear
     if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
     else if (r === 0xcc00601c) this.diWrite(nw);
@@ -140,8 +143,10 @@ export class Hardware {
     if (reg === 0) { // CSR: chip select bits 7-9; TCINT/EXIINT/EXTINT are write-1-to-clear
       const clr = nw & 0x80a, cs = (nw >>> 7) & 7;
       const dev = cs & 1 ? 0 : cs & 2 ? 1 : cs & 4 ? 2 : -1;
-      if (dev !== ch.dev) { ch.dev = dev; ch.cursor = 0; ch.cmd = 0; }
-      this.setWord(r, (nw & ~0x80a & ~0x1000) | (old & 0x80a & ~clr) | 0); // EXT=0: no memory cards attached
+      let extra = 0;
+      if (dev !== ch.dev) { if (c === 0 && ch.dev === 0) extra = this.cardDeselect(ch); ch.dev = dev; ch.cursor = 0; ch.cmd = 0; }
+      const ext = c === 0 && this.card() ? 0x1000 : 0;   // EXT: memory card in slot A
+      this.setWord(r, (nw & ~0x80a & ~0x1000) | (old & 0x80a & ~clr) | ext | extra);
     } else if (reg === 0xc && (nw & 1)) { // CR TSTART
       const dma = nw & 2, rw = (nw >>> 2) & 3, len = ((nw >>> 4) & 3) + 1;
       if (dma) {
@@ -165,10 +170,45 @@ export class Hardware {
     for (let k = 0; k < n; k++) {
       const inb = src ? src[k] : 0;
       if (c === 0 && ch.dev === 1) out[k] = this.iplByte(ch, inb);
+      else if (c === 0 && ch.dev === 0 && this.card()) out[k] = this.cardByte(ch, inb);
       else out[k] = 0; // nothing attached (memory cards, broadband adapter, mic)
     }
     return out;
   }
+  // ---- Memory card in slot A (EXI channel 0, device 0): 4 Mbit (59 blocks), image in shared memory, saved by the page ----
+  card() {
+    const g = this.gx.mem;
+    if (g.byteLength < 0x6e0000) return null;
+    return this._card ??= { mem: new Uint8Array(g.buffer, g.byteOffset + 0x660000, 0x80000), dirty: new Int32Array(g.buffer, g.byteOffset + 0x9f40, 1) };
+  }
+  cardByte(ch, inb) {
+    const C = this.card(), pos = ch.cursor++;
+    if (pos === 0) { ch.cmd = inb; ch.addr = 0; return 0xff; }
+    const cmd = ch.cmd;
+    if (cmd === 0x52 || cmd === 0xf1 || cmd === 0xf2) {           // address: 4 bytes (erase uses the first two)
+      if (pos === 1) ch.addr = (inb & 0x7f) << 17;
+      else if (pos === 2) ch.addr |= inb << 9;
+      else if (pos === 3) ch.addr |= (inb & 3) << 7;
+      else if (pos === 4) ch.addr |= inb & 0x7f;
+      if (pos <= 4) return 0xff;
+      if (cmd === 0x52) return C.mem[(ch.addr + pos - 5) & 0x7ffff];             // read array
+      if (cmd === 0xf2) { const a = (ch.addr & ~0x7f) | ((ch.addr + pos - 5) & 0x7f); C.mem[a & 0x7ffff] &= inb; C.dirty[0] = 1; return 0xff; } // program a 128-byte page
+      return 0xff;
+    }
+    if (cmd === 0x00) return pos >= 2 && pos <= 5 ? [0, 0, 0, 4][pos - 2] : 0;  // EXI ID: memory card, 4 Mbit
+    if (cmd === 0x83) return 0xc1;                                               // status: ready, unlocked, not busy
+    if (cmd === 0x85) return pos === 1 ? 0xc2 : 0x21;                            // flash ID
+    return 0xff;                                                                 // 0x81 int enable, 0x87 wake, 0x88 sleep, 0x89 clear status
+  }
+  // Erase / program finish when the card is deselected, with an EXI interrupt (EXIINT)
+  cardDeselect(ch) {
+    const C = this.card(); if (!C) return 0;
+    if (ch.cmd === 0xf1 && ch.cursor >= 3) { const a = ch.addr & 0x7e000; C.mem.fill(0xff, a, a + 0x2000); C.dirty[0] = 1; return 0x2; }
+    if (ch.cmd === 0xf4) { C.mem.fill(0xff); C.dirty[0] = 1; return 0x2; }
+    if (ch.cmd === 0xf2 && ch.cursor > 5) return 0x2;
+    return 0;
+  }
+
   // IPL device (channel 0, device 1): 4-byte command (address<<6 | write<<31), then data.
   iplByte(ch, inb) {
     if (ch.cursor < 4) { ch.cmd = ((ch.cmd << 8) | inb) >>> 0; ch.cursor++; if (ch.cursor === 4) this.event(`EXI IPL command ${ch.cmd.toString(16)}`); return 0; }
@@ -232,8 +272,11 @@ export class Hardware {
     d.cmd.push(m);
     if (d.cmd.length < d.need) return;
     const c = d.cmd[0] >>> 0; d.need = -1;
-    if ((c >>> 24) === 0x82) d.frames++;               // DsyncFrame: reply once the frame "renders" (next update)
-    else this.dspReply(0xf3550000 | (c >>> 16));       // other commands finish at once (DspFinishWork matches c >> 16)
+    if ((c >>> 24) === 0x82) { d.frames++; d.sync = [c, d.cmd[1] >>> 0, d.cmd[2] >>> 0]; } // DsyncFrame: rendered on the next update
+    else {
+      if ((c >>> 24) === 0x81 && this.ram) { d.setup = d.cmd.map((x) => x >>> 0); this.audio.setup(this.ram, d.setup); } // DsetupTable
+      this.dspReply(0xf3550000 | (c >>> 16));       // other commands finish at once (DspFinishWork matches c >> 16)
+    }
   }
   dspReply(mail) { this.dspSend(0xdcd10004, true); this.dspSend(mail); } // req callback (syncDSP) reads the 2nd mail
   dspCrWrite(a, size, v, old) {
@@ -277,6 +320,22 @@ export class Hardware {
     a.playing = !!(v & 1);
     this.setWord(0xcc006c00, v);
   }
+  // AI DMA (DSP interface 0x5030/0x5032 address, 0x5036 length in 32-byte blocks + enable bit 15). The
+  // latched block "plays" for its length at 32 kHz; latching the next one raises AIDINT, as on hardware.
+  aiDmaCtrl(nw, old) {
+    const a = this.ai, on = !!(nw & 0x8000);
+    if (on && !(old & 0x8000)) { a.dmaOn = true; a.dmaNext = this.aiNow(); this.aiDmaLatch(a.dmaNext); }
+    else if (!on) a.dmaOn = false;
+  }
+  aiDmaLatch(now) {
+    const a = this.ai, addr = this.word(0xcc005030) & 0x03ffffe0, len = (this.word(0xcc005034) & 0x7fff) * 32;
+    if (len && this.ram) this.audio.push(this.ram.read(0x80000000 | addr, len));
+    const dur = (Math.max(len, 32) / 4) * 1000 / 32000;
+    a.dmaNext = (a.dmaNext ?? now) + dur; if (a.dmaNext < now - 100) a.dmaNext = now + dur;
+    this.aiDmaBlocks = (this.aiDmaBlocks ?? 0) + 1;
+    this.setWord(0xcc005008, this.word(0xcc005008) | 0x8); // AIDINT
+    this.raise(INT.DSP);
+  }
   // PI interrupt cause, derived from each device's own status/mask bits
   cause() {
     let c = 0; const w = (a) => this.word(a);
@@ -292,11 +351,19 @@ export class Hardware {
   }
   // called regularly from the run loop: video retrace interrupts at 60 Hz
   update(nowMs) {
+    const d = this.dsp;
+    if (d.frames > 0 && d.sync) {                      // render the DSP frame, then one "sub-frame done" mail per sub-frame
+      d.frames = 0; const [c, bl, br] = d.sync, sub = ((c >>> 16) & 0xff) || 7;
+      if (this.ram) { this.audio.aram = this.aram ?? this.audio.aram; if (!this.audio.tbl && d.setup) this.audio.setup(this.ram, d.setup); this.audio.frame(this.ram, sub * 80, bl, br, c & 0xffff); }
+      for (let k = 0; k < sub; k++) this.dspReply(0xf355ff00);
+      this.audioFrames = (this.audioFrames ?? 0) + 1;
+    }
+    const a = this.ai;
+    if (a.dmaOn && nowMs >= a.dmaNext) this.aiDmaLatch(nowMs);
     this.nextVI ??= nowMs;
     if (nowMs >= this.nextVI) {
       this.nextVI += 1000 / 60; if (nowMs > this.nextVI + 100) this.nextVI = nowMs + 1000 / 60;
       this.retraces = (this.retraces ?? 0) + 1;
-      if (this.dsp.frames > 0) { this.dsp.frames--; this.dspReply(0xf355ff00); } // audio frame done
       const cr = this.word(0xcc006c00);
       if ((cr & 0x10) && this.ai.playing) { const n = this.aiCount(), it = this.word(0xcc006c0c) >>> 0; if (n >= it && !this.ai.fired) { this.ai.fired = true; this.setWord(0xcc006c00, cr | 8); } else if (n < it) this.ai.fired = false; }
       for (let k = 0; k < 4; k++) { const a = 0xcc002030 + 4 * k, d = this.word(a); if (d & 0x10000000) this.setWord(a, d | 0x80000000); }

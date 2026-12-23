@@ -36,7 +36,7 @@ for (let k = 0; k < N; k++) switch (rnd(17)) {
   case 10: w(0x6c00, 4, R() & 0x3f); w(0x6c0c, 4, rnd(3000)); r(0x6c08); r(0x6c00); break;
   case 11: w(0x2030 + 4 * rnd(4), 4, (rnd(2) << 28 | rnd(500)) >>> 0); r(0x202c, pick([2, 4])); r(0x3000); break;
   case 12: tick(rnd(60)); r(0x6c08); break;
-  case 13: { const a = pick([0x2000, 0x1000, 0x3000, 0x5000, 0x5010, 0x6400, 0x0000]) + rnd(0x30), n = pick([1, 2, 4]); if (n > 1 && a % n) break; if (rnd(2) && a < 0x6400 && (a < 0x5000 || a >= 0x5010) && (a & ~3) !== 0x3004 && (a < 0x5020 || a >= 0x5030)) w(a, n, n === 4 ? R() : R() & (n === 2 ? 0xffff : 0xff)); r(a, n); break; }
+  case 13: { const a = pick([0x2000, 0x1000, 0x3000, 0x5000, 0x5010, 0x6400, 0x0000]) + rnd(0x30), n = pick([1, 2, 4]); if (n > 1 && a % n) break; if (rnd(2) && a < 0x6400 && (a < 0x5000 || a >= 0x5010) && (a & ~3) !== 0x3004 && (a < 0x5020 || a >= 0x5040)) w(a, n, n === 4 ? R() : R() & (n === 2 ? 0xffff : 0xff)); r(a, n); break; }
   case 14: gx(0x08, pick([0x50, 0x60, 0x70, 0x71, 0x80, 0x90, rnd(256)]), ...be(R())); if (rnd(2)) gx(0x61, ...be((pick([0x45, 0x47, 0x48, 0xfe, 0x52, rnd(256)]) << 24 | R() & 0xffffff) >>> 0)); w(0x100a, 2, R() & 0xf); r(0x100a, 2); r(0x100e, 2); break;
   default: if (rnd(3) === 0) { const n = rnd(5); gx(0x10, 0, n, rnd(0x11), rnd(256)); for (let j = 0; j <= n; j++) gx(...be(R())); }
     else if (rnd(2)) { const op = 0x80 + rnd(8) * 8 + rnd(2), n = rnd(6), vs = hw.gx.vertexSize(op & 7); gx(op, 0, n); for (let j = 0; j < n * vs; j++) w(0x8000, 1, rnd(256)); }

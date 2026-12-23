@@ -1,0 +1,48 @@
+// Audio HLE: voice mixing from ARAM into DsyncFrame buffers, end/done flag, AFC decode, AI DMA -> ring.
+import assert from 'node:assert/strict';
+import { Hardware } from '../src/hw.js';
+import { GXS_SIZE } from '../src/ppc.js';
+import { AudioDSP, AUD_OFF } from '../src/audio.js';
+
+const mem = new Uint8Array(0x2000000), dv = new DataView(mem.buffer);
+const ram = { read: (a, n) => mem.slice(a & 0x1ffffff, (a & 0x1ffffff) + n), write: (a, b) => mem.set(b, a & 0x1ffffff) };
+const aram = new Uint8Array(0x1000000), gx = new Uint8Array(new SharedArrayBuffer(GXS_SIZE));
+for (let i = 0; i < 32000; i++) { const s = Math.round(Math.sin(i * 2 * Math.PI / 32) * 10000); aram[0x1000 + 2 * i] = (s >> 8) & 255; aram[0x1001 + 2 * i] = s & 255; }
+const TBL = 0x100000;
+function voice(v, { src = 16, base = 0x1000, end = 32000, loop = 0, pitch = 0x1000 } = {}) {
+  const o = TBL + v * 0x180; mem.fill(0, o, o + 0x180);
+  dv.setUint16(o, 1); dv.setUint16(o + 4, pitch); dv.setUint16(o + 8, 1);
+  dv.setUint16(o + 0x10, 0x0d00); dv.setInt16(o + 0x12, 0x7fff); dv.setInt16(o + 0x14, 0x7fff);
+  dv.setUint16(o + 0x18, 0x0d60); dv.setInt16(o + 0x1a, 0x4000); dv.setInt16(o + 0x1c, 0x4000);
+  dv.setUint16(o + 0x100, src); dv.setUint16(o + 0x102, loop); dv.setUint32(o + 0x114, end); dv.setUint32(o + 0x118, base);
+}
+const a = new AudioDSP(gx, aram);
+a.setup(ram, [0x81000040, 0x80000000 | TBL, 0, 0, 0]);
+voice(0);
+a.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+let rl = 0, rr = 0; for (let i = 0; i < 560; i++) { rl += dv.getInt16(0x200000 + 2 * i) ** 2; rr += dv.getInt16(0x201000 + 2 * i) ** 2; }
+rl = Math.sqrt(rl / 560); rr = Math.sqrt(rr / 560);
+assert.ok(Math.abs(rl - 7071) < 400, 'left rms ' + rl); assert.ok(Math.abs(rr - 3535) < 300, 'right rms ' + rr);
+assert.equal(dv.getUint16(TBL + 8), 0, 'reset flag cleared');
+// non-looping end -> done flag
+voice(1, { end: 100 });
+a.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+assert.equal(dv.getUint16(TBL + 0x180 + 2), 1, 'done after end');
+assert.equal(dv.getUint16(TBL + 2), 0, 'long voice still running');
+// looping voice keeps going
+voice(2, { end: 64, loop: 1 }); dv.setUint32(TBL + 0x300 + 0x110, 0);
+for (let f = 0; f < 3; f++) a.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+assert.equal(dv.getUint16(TBL + 0x300 + 2), 0, 'loop never ends');
+// AFC 4-bit decode: header 0x00 (scale 1, coef 0) -> raw nibbles
+aram.set([0x00, 0x12, 0x3f, 0x70, 0x00, 0, 0, 0, 0], 0x80000);
+a.decode(0x80000, 9, 0, 3 * 32); assert.deepEqual([...a.st.subarray(3 * 32 + 8, 3 * 32 + 14)], [1, 2, 3, -1, 7, 0]);
+// AI DMA through the hardware model -> ring + AIDINT
+const hw = new Hardware({ ram, aram, gxmem: gx });
+for (let i = 0; i < 560; i++) { dv.setInt16(0x300000 + 4 * i, 100 + i); dv.setInt16(0x300002 + 4 * i, -i); } // R, L
+hw.write(0xcc005030, 4, 0x00300000); hw.write(0xcc005034, 4, 0x8000 | (2240 / 32));
+const H = new Int32Array(gx.buffer, AUD_OFF, 4), ring = new Int16Array(gx.buffer, AUD_OFF + 0x40, 64);
+assert.equal(H[0], 560, 'ring advanced one DMA block');
+assert.deepEqual([ring[0], ring[1], ring[2], ring[3]], [0, 100, -1, 101], 'L,R order in ring');
+assert.ok(hw.word(0xcc005008) & 8, 'AIDINT raised');
+hw.update(hw.aiNow() + 20); assert.equal(H[0], 1120, 'next block latched after its 17.5 ms');
+console.log('audio tests OK');
