@@ -3,13 +3,13 @@
 #include <SDL3/SDL_gamepad.h>
 #include <string>
 #include "../online/online.h"
-struct Net { decltype(&online_host) host; decltype(&online_stop) stop; decltype(&online_state) state; decltype(&online_wants) wants; decltype(&online_frame) frame; decltype(&online_audio) audio; decltype(&online_pad) pad; decltype(&online_paused) paused; decltype(&online_join) join; decltype(&online_picture) picture; decltype(&online_sound) sound; decltype(&online_send_pad) send_pad; };   /* online.dll's functions, or nothing */
+struct Net { decltype(&online_host) host; decltype(&online_stop) stop; decltype(&online_state) state; decltype(&online_wants) wants; decltype(&online_frame) frame; decltype(&online_audio) audio; decltype(&online_pad) pad; decltype(&online_paused) paused; decltype(&online_join) join; decltype(&online_picture) picture; decltype(&online_sound) sound; decltype(&online_send_pad) send_pad; decltype(&online_name) name; decltype(&online_tags) tags; };   /* online.dll's functions, or nothing */
 extern Net net; bool net_start(), net_join(const char *code); std::string net_link(const char *code);
 #include <string>
 enum Act { A_A, A_B, A_X, A_Y, A_Z, A_L, A_R, A_START, A_DU, A_DD, A_DL, A_DR, A_SKIP, A_MENU, A_SU, A_SD, A_SL, A_SR, A_CU, A_CD, A_CL, A_CR, A_COUNT };
 enum { TRIGGER = 100 };                                                    /* pad binding: SDL button, or TRIGGER + axis */
 struct Settings {
-  std::string disc;
+  std::string disc, name, name2;                                           /* name: over this side's hero; name2: over player 2 on the same PC */
   int fullscreen = 0, scale = 0, msaa = 0, aniso = 16, vsync = 0, shape = 0, hud_edge = 1, fps = 0;       /* scale 0 = as sharp as the window */
   int volume = 80, quiet_background = 1;
   int style = 0;                                                           /* button pictures: 0 automatic, 1 Xbox, 2 PlayStation, 3 keyboard, 4 GameCube */
@@ -29,6 +29,7 @@ extern bool ui_open, ui_quit;                                              /* me
 extern int ui_capture;                                                     /* waiting for a key or button to bind: action + 1, negative = pad */
 void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int));
 bool ui_splash(unsigned long long picture, float aspect, double seconds, bool cut);   /* false once it is over */
+void ui_names(const OnlineTags &t, float aspect);
 void ui_client();                                                          /* the small launcher that only joins: no disc, no game settings */
 void ui_picture(unsigned long long picture, float zoom, float aspect = 4.0f / 3);                   /* a 4:3 picture filling the height; zoom: how far its black bars may leave the window at the top and bottom */
 void ui_overlay(bool skipping);                                            /* small signs over the game: skipping, frame rate */

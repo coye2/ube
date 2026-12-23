@@ -23,6 +23,9 @@ ONLINE_API void online_audio(const int16_t *lr, uint32_t frames, uint32_t rate);
 ONLINE_API int online_pad(uint32_t pad[7]);                               /* the friend's controller; 0 = nobody there */
 ONLINE_API void online_paused(int on);
 /* the other side: joining a friend's game from here instead of a browser. State and stop are shared */
+typedef struct { char name[2][52]; int on[2]; float x[2], y[2]; } OnlineTags;       /* players 1 and 2: their names, and where their heads are in the picture (-1..1) */
+ONLINE_API void online_name(const char *mine);                            /* this side's name; may be called at any time */
+ONLINE_API void online_tags(OnlineTags *t, int set);                      /* set: the host hands over the places, names are filled in; else: what the friend's side has received */
 ONLINE_API int online_join(const char *server, int secure, const char *code);
 ONLINE_API int online_picture(const uint8_t **rgba, uint32_t *w, uint32_t *h);   /* 1 = a new picture, valid until the next call */
 ONLINE_API uint32_t online_sound(int16_t *lr, uint32_t max);              /* sound that has arrived since: frames at 48 kHz */

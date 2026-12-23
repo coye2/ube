@@ -107,6 +107,10 @@ static void seen_texture(uint32_t a, uint32_t w, uint32_t h, uint32_t fmt, uint3
   fwrite(hd, 1, sizeof hd, seen_f); if (npal) { fwrite(pal, 1, npal * 2, seen_f); fwrite(zero, 1, at - 0x20 - npal * 2, seen_f); } fwrite(ppc_mem + a, 1, size, seen_f); fflush(seen_f);
 }
 static void drop_copy(int k) { ext(A_DESTROY_COPY); p64((uint64_t)(uintptr_t)(ppc_mem + copies[k].addr)); copies[k] = copies[--ncopies]; }
+/* names over the players: a hero is told by the texture it is drawn with, and whose it is by the portraits in the corners (left = player 1) */
+static struct { uint64_t h; int who; } people[64]; static int npeople; static int tex_who[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+static struct { float l, r, top; int n, seen; float x, y; } hero[6]; static int own[2] = { -1, -1 }, own_seen[2];
+int gxa_people(const char *file) { FILE *f = fopen(file, "r"); unsigned long long h; int w; if (!f) return 0; while (npeople < 64 && fscanf(f, "%llx %d", &h, &w) == 2) { people[npeople].h = h; people[npeople++].who = w; } fclose(f); return npeople; }
 static void bind_texture(int i, int lookup) {                                /* lookup: used to shift other textures, not a picture */
   const uint32_t b = (i < 4 ? 0x80u : 0xa0u) + (i & 3), m0 = bp[b], m1 = bp[b + 4], i0 = bp[b + 8], a = (bp[b + 0x14] & 0xffffff) << 5 & RAM_MASK;
   const uint32_t w = (i0 & 0x3ff) + 1, h = (i0 >> 10 & 0x3ff) + 1, fmt = i0 >> 20 & 15; const int mips = (m0 >> 5 & 3) != 0;
@@ -127,6 +131,7 @@ static void bind_texture(int i, int lookup) {                                /* 
     id ^= ph * 31; key ^= ph * 31; seen_pal = mine; seen_npal = n; seen_pf = tf;
   }
   if (seen_f && !lookup) seen_texture(a, w, h, fmt, levels, size, m0, key, seen_pal, seen_npal, seen_pf);
+  tex_who[i] = -1; for (int k = 0; k < npeople; k++) if (people[k].h == content) { tex_who[i] = people[k].who; break; }
   p8(0x61); p32(b << 24 | m0); p8(0x61); p32((b + 4) << 24 | m1); p8(0x61); p32((b + 8) << 24 | i0);
   ext(A_TEXOBJ); p8(i); p64((uint64_t)(uintptr_t)(ppc_mem + a)); p32(w); p32(h); p32(fmt); p32(ci ? i : 0); p8(mips); p32(id32(id)); p32(id32(content));
   tex_dirty &= ~(1u << i);
@@ -146,11 +151,11 @@ static void tlut_load(uint32_t v) {
 }
 
 /* ---- copies out of the frame buffer ---- */
-static void flat_set(int mode), backdrop_frame(void); extern float gxa_wide;
+static int npeople; static void flat_set(int mode), backdrop_frame(void), people_frame(void); extern float gxa_wide;
 static void efb_copy(uint32_t v) {
   const uint32_t x = bp[0x49] & 0x3ff, y = bp[0x49] >> 10 & 0x3ff, w = (bp[0x4a] & 0x3ff) + 1, h = (bp[0x4a] >> 10 & 0x3ff) + 1;
   if (v & 0x4000) {
-    backdrop_frame(); gxa_flush(); if (sink.before_copy) sink.before_copy();
+    backdrop_frame(); if (npeople) people_frame(); gxa_flush(); if (sink.before_copy) sink.before_copy();
     ext(A_DISP_SRC); p32(x); p32(y); p32(w); p32(h); p8(0x61); p32(0x52000000 | (v & 0xffffff));
     gxa_flush(); sink.sync(); copy_w = w; copy_h = h; sink.frame(w, h);
     tex_gen++; tex_dirty = 0xff; memset(sent, 0, sizeof sent);
@@ -258,6 +263,40 @@ static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo,
   return 1;
 }
 
+static void people_frame(void) {
+  for (int k = 0; k < 6; k++) { if (hero[k].n > 12) { const float x = (hero[k].l + hero[k].r) / 2, y = hero[k].top, f = hero[k].seen ? 0.45f : 1; hero[k].x += (x - hero[k].x) * f; hero[k].y += (y - hero[k].y) * f; hero[k].seen = 4; } else if (hero[k].seen) hero[k].seen--; hero[k].n = 0; }
+  for (int k = 0; k < 2; k++) if (own_seen[k] && !--own_seen[k]) own[k] = -1;
+}
+void gxa_tags(GxaTag t[2]) { for (int k = 0; k < 2; k++) { const int w = own[k]; t[k].on = w >= 0 && hero[w].seen && fabsf(hero[w].x) < 1.05f && fabsf(hero[w].y) < 1.05f; if (t[k].on) { t[k].x = hero[w].x; t[k].y = -hero[w].y; } } }
+static void people_draw(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo, uint32_t hi, uint32_t A) {
+  const int who = tex_who[bp[0x28] & 7]; if (who < 0 || !(bp[0x28] & 0x40) || fabsf(xff(0x101a)) < 300) return;
+  const int solid = xf[0x1026] == 0; if (who == 100 ? solid || count > 8 : !solid) return;
+  static const uint8_t comp[8] = { 1, 1, 2, 2, 4, 0, 0, 0 }, color[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
+  const uint32_t ty = lo >> 9 & 3, ct = A >> 1 & 7, sz = comp[ct], dim = (A & 1) ? 3 : 2; if (!ty || ct > 4) return; uint32_t o = 0; for (int k = 0; k < 9; k++) o += lo >> k & 1;
+  const float sc = ct == 4 ? 1 : 1.0f / (float)(1u << (A >> 4 & 31)); const uint8_t *v = q + 3; float l = 1e9f, r = -1e9f, top = -1e9f, u0 = 1e9f, u1 = -1e9f; uint32_t good = 0;
+  for (uint32_t n = 0; n < count; n++, v += vs) {
+    const uint8_t *p = v + o; uint32_t at = o + (ty == 1 ? dim * sz : ty - 1);
+    if (ty > 1) { const uint32_t i = ty == 3 ? p[0] << 8 | p[1] : p[0]; if (i == (ty == 3 ? 0xffffu : 0xffu)) continue; p = ppc_mem + ((cp[0xa0] + i * (cp[0xb0] & 0xff)) & RAM_MASK); }
+    float c[3] = { 0, 0, 0 }; for (uint32_t k = 0; k < dim; k++, p += sz) { if (ct == 4) { const uint32_t w = be32(p); memcpy(&c[k], &w, 4); } else c[k] = sc * (ct == 0 ? p[0] : ct == 1 ? (int8_t)p[0] : ct == 2 ? p[0] << 8 | p[1] : (int16_t)(p[0] << 8 | p[1])); }
+    const uint32_t m = ((lo & 1) ? v[0] & 63 : cp[0x30] & 63) * 4; if (m > 0xf4) return;
+    const float x = xff(m) * c[0] + xff(m + 1) * c[1] + xff(m + 2) * c[2] + xff(m + 3), y = xff(m + 4) * c[0] + xff(m + 5) * c[1] + xff(m + 6) * c[2] + xff(m + 7), z = xff(m + 8) * c[0] + xff(m + 9) * c[1] + xff(m + 10) * c[2] + xff(m + 11);
+    float X, Y; if (solid) { if (z > -0.01f) continue; X = (xff(0x1020) * x + xff(0x1021) * z) / -z; Y = (xff(0x1022) * y + xff(0x1023) * z) / -z; } else { X = xff(0x1020) * x + xff(0x1021); Y = xff(0x1022) * y + xff(0x1023); }
+    if (X < l) l = X; if (X > r) r = X; if (Y > top) top = Y; good++;
+    if (who == 100) {                                                       /* where on the sheet: texture coordinate 0 */
+      const uint32_t nt = lo >> 11 & 3, c0 = lo >> 13 & 3, c1 = lo >> 15 & 3, tt = hi & 3, tf = A >> 22 & 7, ts = comp[tf]; if (!tt || tf > 4) return;
+      if (nt == 1) at += ((A >> 9 & 1) ? 9 : 3) * comp[A >> 10 & 7]; else if (nt) at += (nt - 1) * ((A >> 9 & 1) && A >> 31 ? 3 : 1); if (c0 == 1) at += color[A >> 14 & 7]; else if (c0) at += c0 - 1; if (c1 == 1) at += color[A >> 18 & 7]; else if (c1) at += c1 - 1;
+      const uint8_t *t = v + at; if (tt > 1) { const uint32_t i = tt == 3 ? t[0] << 8 | t[1] : t[0]; t = ppc_mem + ((cp[0xa4] + i * (cp[0xb4] & 0xff)) & RAM_MASK); }
+      float u; if (tf == 4) { const uint32_t w = be32(t); memcpy(&u, &w, 4); } else u = (ts == 1 ? (tf ? (float)(int8_t)t[0] : (float)t[0]) : tf == 2 ? (float)(t[0] << 8 | t[1]) : (float)(int16_t)(t[0] << 8 | t[1])) / (float)(1u << (A >> 25 & 31)); if (u < u0) u0 = u; if (u > u1) u1 = u;
+    }
+  }
+  if (!good) return;
+  if (who == 100) {                                                         /* the sheet has one hero in every column */
+    static const float edge[5] = { 0.145f, 0.288f, 0.437f, 0.580f, 0.727f }; const float u = (u0 + u1) / 2, x = (l + r) / 2; if (r - l > 0.6f || top < 0.4f || fabsf(x) < 0.3f || u0 < -0.01f || u1 > 1.01f) return;
+    int w = 0; while (w < 5 && u > edge[w]) w++; const int side = x > 0; own[side] = w; own_seen[side] = 90; return;
+  }
+  if (who > 5) return; if (!hero[who].n) { hero[who].l = l; hero[who].r = r; hero[who].top = top; } else { if (l < hero[who].l) hero[who].l = l; if (r > hero[who].r) hero[who].r = r; if (top > hero[who].top) hero[who].top = top; } hero[who].n += (int)good;
+}
+
 /* ---- draws ---- */
 int gxa_skip;
 static void draw(const GX *g, const uint8_t *q, size_t len) {
@@ -266,7 +305,7 @@ static void draw(const GX *g, const uint8_t *q, size_t len) {
   const int f = q[0] & 7; const uint32_t count = q[1] << 8 | q[2], vs = gx_vertex_size(g, f), lo = cp[0x50], hi = cp[0x60], A = cp[0x70 + f], B = cp[0x80 + f], C = cp[0x90 + f];
   if (!count || !vs) return;
   if (gxa_wide > 1.001f) flat_set(flat_kind(q, count, vs, lo, A)); else if (flat_mode) flat_set(0);
-  bind_textures();
+  bind_textures(); if (npeople) people_draw(q, count, vs, lo, hi, A);
   /* find the highest index used per array: Aurora uploads arrays, so it has to know how long they are */
   struct { uint8_t arr, off, wide; } ix[24]; int nx = 0; uint32_t o = 0;
   for (int k = 0; k < 9; k++) o += lo >> k & 1;

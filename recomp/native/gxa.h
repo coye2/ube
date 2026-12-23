@@ -17,6 +17,9 @@ void gxa_flush(void);
 extern float gxa_wide; extern int gxa_edge;
 extern int gxa_backdrop;                             /* 1 = this frame's 3D drawing is only a backdrop that does not reach the sides of the wider picture (menus) */
 extern float gxa_zoom;                               /* how much the game's camera is zoomed at the moment, so that this can be told */
+typedef struct { int on; float x, y; } GxaTag;       /* the place above a player's head, -1..1 from the left and from the top of the picture */
+int gxa_people(const char *file);                     /* tools/ttl-people.mjs: which textures are which hero */
+void gxa_tags(GxaTag t[2]);                          /* players 1 and 2 in the last frame */
 int gxa_seen(const char *file);                       /* write every new texture the game draws with to this file (added to at its end), for tools/hd-pack.mjs */
 extern int gxa_corners;                              /* 1 = in levels, flat drawing in the corners goes to the sides (for games without gxa_edge's hook) */
 extern int gxa_3d;                                   /* 1 = 3D drawing on the whole screen gets the wider view here too (the game's own camera stays 4:3) */

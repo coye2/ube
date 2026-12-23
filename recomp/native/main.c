@@ -18,7 +18,7 @@ static struct { uint32_t cmd, len, mar; uint64_t off; } di[24]; static unsigned 
 static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { const unsigned k = ndi++ % 24; di[k].cmd = cmd; di[k].off = off; di[k].len = len; di[k].mar = mar; }
 
 /* ---- picture and input ---- */
-static struct { int (*pad2)(uint32_t *, int); void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
+static struct { void (*tags)(const int *, const float *); int (*pad2)(uint32_t *, int); void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
 static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
@@ -30,7 +30,7 @@ static int view_load(void) {
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
   GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(settings) GET(disc) GET(language) GET(launcher) GET(state) GET(rumble) GET(audio) GET(audio_gaps) GET(pad) GET(close)
-  view.splash = (void *)GetProcAddress(m, "view_splash"); view.picture = (void *)GetProcAddress(m, "view_picture"); view.idle = (void *)GetProcAddress(m, "view_idle"); view.pad2 = (void *)GetProcAddress(m, "view_pad2"); return 1;                /* newer than the rest */
+  view.splash = (void *)GetProcAddress(m, "view_splash"); view.picture = (void *)GetProcAddress(m, "view_picture"); view.idle = (void *)GetProcAddress(m, "view_idle"); view.pad2 = (void *)GetProcAddress(m, "view_pad2"); view.tags = (void *)GetProcAddress(m, "view_tags"); return 1;                /* newer than the rest */
 #else
   return 0;
 #endif
@@ -70,6 +70,7 @@ static void on_frame(uint32_t w, uint32_t h) {
   const int left_out = gxa_skip; gxa_skip = speed_now > 1 && shown % 4 != 3;                  /* fast forward draws and shows one frame in four */
   if (!gxa_skip) for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
   if (left_out) { steer_light(); return; }
+  if (view.tags) { GxaTag g[2]; gxa_tags(g); const int on[2] = { g[0].on, g[1].on }; const float xy[4] = { g[0].x, g[0].y, g[1].x, g[1].y }; view.tags(on, xy); }
   if (!view.frame(w, h)) rt_stop("window closed");
   input(t);
 }
@@ -203,7 +204,7 @@ static int check_disc(const char *path, char *msg, int n) {
   snprintf(msg, n, "Disc image found."); return 1;
 }
 int main(int argc, char **argv) {
-  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL, *seen = NULL; int sound = 1, menu = 0; uint32_t win_w = 1280, win_h = 0; char err[256]; uint32_t entry;
+  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL, *seen = NULL, *who = NULL; int sound = 1, menu = 0; uint32_t win_w = 1280, win_h = 0; char err[256]; uint32_t entry;
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--seconds") && k + 1 < argc) rt.limit_ms = atof(argv[++k]) * 1000;
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
@@ -212,6 +213,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
     else if (!strcmp(argv[k], "--seen") && k + 1 < argc) seen = argv[++k];
+    else if (!strcmp(argv[k], "--people") && k + 1 < argc) who = argv[++k];
     else if (!strcmp(argv[k], "--two") && k + 1 < argc) two = atof(argv[++k]);
     else if (!strcmp(argv[k], "--no-sound")) sound = 0;
     else if (!strcmp(argv[k], "--settings") && k + 1 < argc) settings = argv[++k];
@@ -241,7 +243,7 @@ int main(int argc, char **argv) {
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
   guards();
   if (viewing) {
-    { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); if (seen) gxa_seen(seen); }
+    { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); if (seen) gxa_seen(seen); if (who) fprintf(stderr, "pictures of heroes known: %d\n", gxa_people(who)); }
   }
   rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
   finish(0); done();

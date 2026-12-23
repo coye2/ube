@@ -13,6 +13,8 @@ button,input{font:inherit;color:inherit}
 h1{margin:0;font-size:26px;font-weight:700}p{margin:0;color:var(--dim)}
 #code{width:100%;padding:14px 12px;border:2px solid #5a3a35;border-radius:14px;background:var(--panel);text-align:center;font-size:32px;font-weight:700;letter-spacing:.3em;text-indent:.3em;text-transform:uppercase;outline:none;-webkit-user-select:text;user-select:text}
 #code:focus{border-color:var(--glow)}
+#name{width:100%;padding:12px;border:2px solid #5a3a35;border-radius:14px;background:var(--panel);text-align:center;outline:none;-webkit-user-select:text;user-select:text}#name:focus{border-color:var(--glow)}
+.tag{position:absolute;left:0;top:0;font-weight:700;font-size:clamp(13px,3.1vh,26px);color:#ffb040;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 4px #000;white-space:nowrap;pointer-events:none;will-change:transform}#t2{color:#60d6ff}
 #go{min-height:54px;border:0;border-radius:14px;background:var(--lava);color:#1c0b04;font-weight:700;font-size:19px;cursor:pointer}
 #go:disabled{opacity:.55;cursor:default}#go:focus-visible{outline:3px solid var(--ash);outline-offset:2px}
 #say{min-height:3em;color:var(--ash)}
@@ -37,12 +39,12 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 @media (prefers-reduced-motion:no-preference){.t{transition:background .08s}}
 </style></head><body>
 <main id="door"><form id="card"><img alt="" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%22122%20108%201162%201162%22%3E%3Crect%20x%3D%22122%22%20y%3D%22108%22%20width%3D%221162%22%20height%3D%221162%22%20rx%3D%22205%22%20fill%3D%22%2326272b%22/%3E%3Cpath%20fill%3D%22%234a4c53%22%20d%3D%22M528%20394%20610%20480V525L552%20585V640L490%20745%20400%20900%20270%201040%20184%201056%20335%20745%20415%20598%20470%20505Z%22/%3E%3Cpath%20fill%3D%22%234a4c53%22%20d%3D%22M848%20398%20888%20470%20935%20580%20985%20612%201060%20712%201135%20830%201172%20940%201212%201000%201198%201074%201050%201000%20960%20760%20845%20680%20760%20600%20758%20508%20812%20462Z%22/%3E%3Cpath%20fill%3D%22%23d9400f%22%20d%3D%22M575%20420%20700%20500%20812%20422%20758%20510%20775%20600%20850%20700%20965%20775%201055%20975%20985%201100%201010%201152%20700%201160%20342%201138%20430%201080%20515%201010%20500%20890%20485%20770%20560%20690%20552%20590%20608%20520Z%22/%3E%3Cpath%20fill%3D%22%23f97316%22%20d%3D%22M575%20420%20640%20475%20700%20510%20750%20482%20722%20545%20735%20605%20810%20690%20830%20745%20905%20795%20935%20870%20985%20910%20900%20900%20800%20960%20770%201010%20830%201075%20905%201130%20908%201175%20640%201172%20456%201167%20555%201080%20550%20985%20640%20920%20760%20880%20780%20825%20720%20740%20640%20675%20622%20615%20650%20560%20630%20490Z%22/%3E%3Cpath%20fill%3D%22%23ffbf1f%22%20d%3D%22M645%20485%20695%20522%20740%20492%20700%20545%20692%20605%20760%20665%20785%20730%20862%20785%20878%20850%20835%20915%20745%20960%20705%201010%20722%201085%20800%201125%20905%201172%20720%201140%20710%201184H625L640%201140%20460%201166%20600%201105%20648%201070%20645%201000%20690%20935%20795%20885%20828%20840%20820%20795%20765%20755%20735%20690%20655%20635%20652%20600%20685%20545Z%22/%3E%3Cpath%20fill%3D%22%23f97316%22%20d%3D%22M757%20166%20742%20250%20755%20282%20773%20267%20764%20318%20828%20298%20795%20375%20820%20373%20760%20465%20695%20524%20620%20440%20550%20352%20612%20357%20592%20274%20645%20308%20662%20228Z%22/%3E%3Cpath%20fill%3D%22%23ffbf1f%22%20d%3D%22M706%20270%20720%20375%20763%20350%20738%20412%20766%20402%20695%20524%20622%20400%20652%20412%20631%20345%20670%20372%20672%20320Z%22/%3E%3Cpath%20fill%3D%22%23fff0a6%22%20d%3D%22M697%20372%20727%20438%20695%20524%20673%20432Z%22/%3E%3Cpath%20fill%3D%22%235d6068%22%20d%3D%22M634%20690%20718%20745%20722%20800%20688%20845%20630%20862%20572%20922%20500%20880%20438%20838%20446%20800%20522%20745Z%22/%3E%3Cpath%20fill%3D%22%235d6068%22%20d%3D%22M430%20866%20498%20880V975L430%201050%20335%201122%20204%201102%20340%20945Z%22/%3E%3Cpath%20fill%3D%22%235d6068%22%20d%3D%22M910%20878%201072%20990%201178%201107%201042%201142%20915%201050%20816%20995%20832%20945Z%22/%3E%3Cpath%20fill%3D%22%23f97316%22%20d%3D%22M498%20231%20536%20239%20557%20283%20514%20268ZM830%20228%20827%20256%20800%20267%20805%20240ZM857%20346%20879%20351%20868%20370%20839%20368Z%22/%3E%3Cpath%20fill%3D%22%23ffbf1f%22%20d%3D%22M583%20195%20608%20210%20606%20234%20585%20224ZM490%20318%20512%20319%20523%20335%20502%20336ZM876%20287%20894%20290%20888%20307%20862%20310Z%22/%3E%3C/svg%3E"><h1>Join a Magma game</h1><p>Type the code shown on your friend's screen.</p>
-<input id="code" aria-label="Game code" maxlength="6" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABC234"><button id="go">Join as player 2</button><p id="say" role="status"></p>
+<input id="code" aria-label="Game code" maxlength="6" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABC234"><input id="name" aria-label="Your name" maxlength="16" autocomplete="nickname" placeholder="Your name"><button id="go">Join as player 2</button><p id="say" role="status"></p>
 <p id="keys">Touch, a controller or a keyboard all work. Keyboard: WASD to move, Space A, Shift B, E X, Q Y, R L, T R, F Z, Enter Start.</p></form></main>
 <div id="play" hidden><video id="v" playsinline muted autoplay></video><audio id="a" autoplay></audio>
 <div id="pads"><div id="stick" class="t0"></div><div id="base" class="t" style="width:124px;height:124px"><div id="knob"></div></div>
 <div class="t b" id="A">A</div><div class="t b" id="B">B</div><div class="t b" id="X">X</div><div class="t b" id="Y">Y</div><div class="t b" id="L">L</div><div class="t b" id="R">R</div><div class="t b" id="Z">Z</div><div class="t b" id="S">START</div></div>
-<div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div></div>
+<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div></div>
 <script>
 'use strict';
 const $=(i)=>document.getElementById(i),BIT={A:0x100,B:0x200,X:0x400,Y:0x800,Z:0x10,R:0x20,L:0x40,S:0x1000};
@@ -70,17 +72,24 @@ async function offer(iceServers,sound,picture,sock){
   say('Found it. Connecting...');pc=new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle'});const me=pc;
   for(const[k,s]of[['video',picture],['audio',sound]]){const t=pc.addTransceiver(k,{direction:'recvonly'});s.addTrack(t.receiver.track);try{t.receiver.jitterBufferTarget=k==='audio'?90:0}catch{}try{t.receiver.playoutDelayHint=k==='audio'?.09:0}catch{}}
   dc=pc.createDataChannel('pad',{ordered:false,maxRetransmits:0});dc.binaryType='arraybuffer';dc.onopen=start;
-  dc.onmessage=({data})=>{const b=new DataView(data);if(b.getUint8(0)===2){lastPong=performance.now();const ms=(lastPong|0)-b.getInt32(1);rtt=rtt?rtt*.8+ms*.2:ms;frozen=b.getUint8(5)===1}};
+  dc.onmessage=({data})=>{const b=new DataView(data);if(b.getUint8(0)===4)return tags(b);if(b.getUint8(0)===2){lastPong=performance.now();const ms=(lastPong|0)-b.getInt32(1);rtt=rtt?rtt*.8+ms*.2:ms;frozen=b.getUint8(5)===1}};
   pc.onconnectionstatechange=()=>{if(me===pc&&pc.connectionState==='failed')leave(joined?'The connection was lost.':'Your two networks would not connect directly. Try another Wi-Fi, or mobile data.')};
   join.late=setTimeout(()=>{if(me===pc&&!joined)leave('Connecting took too long. Try again.')},25000);
   {const o=await pc.createOffer();o.sdp=o.sdp.replace(/(a=fmtp:\d+ minptime=10;useinbandfec=1)/g,'$1;stereo=1;sprop-stereo=1;maxaveragebitrate=256000');await pc.setLocalDescription(o)}await new Promise((ok)=>{if(pc.iceGatheringState==='complete')ok();pc.onicegatheringstatechange=()=>{if(me.iceGatheringState==='complete')ok()};setTimeout(ok,2000)});
   if(sock===ws&&ws.readyState===1)ws.send('offer\n'+pc.localDescription.sdp);
 }
+function tags(b){
+  const v=$('v'),W=v.clientWidth,H=v.clientHeight,a=(v.videoWidth/v.videoHeight)||16/9,h=Math.min(H,W/a),w=h*a;let o=10;
+  for(let k=0;k<2;k++){const n=o<b.byteLength?b.getUint8(o++):0,el=$('t'+(k+1)),on=b.getUint8(1)>>k&1&&n&&!frozen;const t=on?new TextDecoder().decode(new Uint8Array(b.buffer,o,n)):'';o+=n;if(el.textContent!==t)el.textContent=t;if(on)el.style.transform=`translate(${W/2+b.getInt16(2+4*k)/1e4*w/2}px,${H/2+b.getInt16(4+4*k)/1e4*h/2-8}px) translate(-50%,-100%)`}
+}
+try{$('name').value=localStorage.getItem('magma-name')||''}catch{}
+$('name').onchange=()=>{try{localStorage.setItem('magma-name',$('name').value)}catch{}};
 function start(){
   joined=true;clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;wake();$('v').play().catch(()=>{});$('a').play().catch(()=>{});
   try{navigator.wakeLock?.request('screen').catch(()=>{})}catch{}let n=0,old=null;
   timer=setInterval(async()=>{
     if(dc?.readyState!=='open')return;const p=read(),b=new Uint8Array(11);seq=(seq+1)&0xffff;b.set([1,seq>>8,seq&255,p.b>>8,p.b&255,...p.s]);dc.send(b);
+    if(n%90===0){const t=new TextEncoder().encode($('name').value.trim().slice(0,16)),m=new Uint8Array(1+t.length);m[0]=3;m.set(t,1);dc.send(m)}
     if(n++%30===0){const t=new DataView(new ArrayBuffer(7));t.setUint8(0,2);t.setInt32(1,performance.now()|0);t.setUint16(5,Math.min(9999,Math.round(rtt)));dc.send(t.buffer);
       if(performance.now()-lastPong>6000)return leave('The connection was lost.');
       $('note').hidden=!frozen;$('note').textContent=frozen?'Your friend opened the menu':'';

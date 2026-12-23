@@ -36,7 +36,7 @@ void settings_file(const char *path) {
   while (std::fgets(line, sizeof line, f)) {
     line[std::strcspn(line, "\r\n")] = 0; char *eq = std::strchr(line, '='); if (!eq) continue;
     *eq = 0; const std::string k = line; const char *v = eq + 1;
-    if (k == "disc") set.disc = v;
+    if (k == "disc") set.disc = v; if (k == "name") set.name = std::string(v).substr(0, 48); if (k == "name2") set.name2 = std::string(v).substr(0, 48);
     for (const Num &n : NUMS) if (k == n.n) set.*n.v = std::clamp(std::atoi(v), n.lo, n.hi);
     for (int a = 0; a < A_COUNT; a++) { if (k == std::string("key_") + ACT_ID[a]) set.key[a] = std::clamp(std::atoi(v), -1, SDL_SCANCODE_COUNT - 1); if (k == std::string("pad_") + ACT_ID[a]) set.pad[a] = std::clamp(std::atoi(v), -1, TRIGGER + SDL_GAMEPAD_AXIS_COUNT - 1); }
   }
@@ -45,7 +45,7 @@ void settings_file(const char *path) {
 void settings_save() {
   if (s_file.empty()) return;
   const std::string tmp = s_file + ".new"; FILE *f = std::fopen(tmp.c_str(), "wb"); if (!f) return;
-  std::fprintf(f, "disc=%s\n", set.disc.c_str());
+  std::fprintf(f, "disc=%s\nname=%s\nname2=%s\n", set.disc.c_str(), set.name.c_str(), set.name2.c_str());
   for (const Num &n : NUMS) std::fprintf(f, "%s=%d\n", n.n, set.*n.v);
   for (int a = 0; a < A_COUNT; a++) std::fprintf(f, "key_%s=%d\npad_%s=%d\n", ACT_ID[a], set.key[a], ACT_ID[a], set.pad[a]);
   const bool ok = !std::ferror(f); std::fclose(f); if (ok) { std::remove(s_file.c_str()); std::rename(tmp.c_str(), s_file.c_str()); }
@@ -185,7 +185,12 @@ static void page_game(bool launcher) {
   if (!s_msg.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, s_msg_ok ? FOAM : LAMP); ImGui::TextWrapped("%s", s_msg.c_str()); ImGui::PopStyleColor(); }
   para("Saves are on a memory card file in the saves folder. A copy from the last start is kept next to it.");
 }
+static void name_field(const char *what, const char *id, std::string &v, bool mine) {
+  static char b[2][52]; char *t = b[mine]; static bool on[2]; if (!on[mine]) { std::snprintf(t, 52, "%s", v.c_str()); on[mine] = true; }
+  ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(what); ImGui::SameLine(230 * U); ImGui::SetNextItemWidth(280 * U); if (ImGui::InputTextWithHint(id, "Up to 16 letters", t, 49) && std::strlen(t) <= 48) { v = t; if (mine && net.name) net.name(t); } if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
+}
 static void page_online() {
+  name_field("Your name", "##me", set.name, true); if (!s_client) name_field("Player 2 on this PC", "##two", set.name2, false); para("Names float above the players' heads. A friend who joins online brings their own.");
   OnlineState o{}; if (net.state) net.state(&o); static bool missing; static Uint64 copied; ImDrawList *d = ImGui::GetWindowDrawList();
   if (o.joining && o.state != ONLINE_FAILED && o.state != ONLINE_OFF) {
     if (o.state != ONLINE_PLAYING) para(o.message[0] ? o.message : o.state == ONLINE_CONNECTING ? "Looking for the game..." : "Found it. Connecting to your friend...");
@@ -265,6 +270,15 @@ bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {
   float h = std::max(s.y, s.x / aspect); if (h > s.y * 1.35f) h = s.y * 1.35f;                     /* fills the window; very wide ones get black sides */
   h *= z; const float w = h * aspect; d->AddRectFilled({0, 0}, s, IM_COL32(0, 0, 0, 255)); d->AddImage((ImTextureID)t, {(s.x - w) / 2, (s.y - h) / 2}, {(s.x + w) / 2, (s.y + h) / 2}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, (int)(255 * e)));
   return true;
+}
+void ui_names(const OnlineTags &t, float aspect) {
+  if (!ImGui::GetCurrentContext() || !s_body) return; const ImVec2 s = ImGui::GetIO().DisplaySize; const float u = std::min(s.y / 720, s.x / 960), h = std::min(s.y, s.x / aspect), w = h * aspect; ImDrawList *d = ImGui::GetBackgroundDrawList();
+  static const ImU32 col[2] = {IM_COL32(255, 176, 64, 255), IM_COL32(96, 214, 255, 255)};
+  for (int k = 0; k < 2; k++) {
+    if (!t.on[k] || !t.name[k][0]) continue; const float size = 29 * u; const ImVec2 z = s_body->CalcTextSizeA(size, 1e9f, 0, t.name[k]); ImVec2 p{s.x / 2 + t.x[k] * w / 2 - z.x / 2, s.y / 2 + t.y[k] * h / 2 - z.y - 14 * u};
+    p.x = std::clamp(p.x, 6 * u, std::max(6 * u, s.x - z.x - 6 * u)); p.y = std::clamp(p.y, 4 * u, s.y - z.y - 4 * u); const float o = 1.6f * u; for (int i = 0; i < 8; i++) d->AddText(s_body, size, {p.x + o * std::cos(i * 0.785f), p.y + o * std::sin(i * 0.785f)}, IM_COL32(0, 0, 0, 200), t.name[k]);
+    d->AddText(s_body, size, p, col[k], t.name[k]); const float x = p.x + z.x / 2, y = p.y + z.y + 2 * u; d->AddTriangleFilled({x - 5 * u, y}, {x + 5 * u, y}, {x, y + 6 * u}, col[k]);
+  }
 }
 static std::string s_note; static Uint64 s_note_at;
 void ui_note(const char *t) { s_note = t; s_note_at = SDL_GetTicks(); }

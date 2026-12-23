@@ -44,12 +44,12 @@ static bool net_load() {
   static int tried; if (tried) return net.host != nullptr; tried = 1;
 #ifdef _WIN32
   if (void *m = LoadLibraryA("online.dll")) { const auto get = [&](auto &f, const char *n) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(GetProcAddress(m, n)); return f != nullptr; };
-    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.join, "online_join") && get(net.picture, "online_picture") && get(net.sound, "online_sound") && get(net.send_pad, "online_send_pad") && get(net.host, "online_host"))) net = Net{}; }
+    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.join, "online_join") && get(net.picture, "online_picture") && get(net.sound, "online_sound") && get(net.send_pad, "online_send_pad") && get(net.name, "online_name") && get(net.tags, "online_tags") && get(net.host, "online_host"))) net = Net{}; }
 #endif
   return net.host != nullptr;
 }
-bool net_start() { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.host(t ? t : SERVER, !t); return true; }   /* MAGMA_SERVER: tests, without encryption */
-bool net_join(const char *code) { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.join(t ? t : SERVER, !t, code); return true; }
+bool net_start() { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.name(set.name.c_str()); net.host(t ? t : SERVER, !t); return true; }   /* MAGMA_SERVER: tests, without encryption */
+bool net_join(const char *code) { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.name(set.name.c_str()); net.join(t ? t : SERVER, !t, code); return true; }
 std::string net_link(const char *code) { const char *t = std::getenv("MAGMA_SERVER"); return std::string(t ? "http://" : "https://") + (t ? t : SERVER) + "/magma/?c=" + code; }
 static void (*s_log)(int, const char *);
 static bool s_open, s_frame, s_closed;
@@ -281,7 +281,7 @@ static bool client_loop() {
     const Uint64 now = SDL_GetTicksNS(); if (now - sent > 4000000) { sent = now; uint32_t p[7]; read_pad(p, the_pad(), true); net.send_pad(p); }
     if (!fresh && now - drawn < 30000000) { SDL_DelayNS(500000); continue; } drawn = now;
     if (o.paused) ui_note("Your friend opened the menu");
-    if (s_frame) { if (pic) ui_picture(pic, 1, aspect); if (ui_open) { SDL_ShowCursor(); ui_draw(false, nullptr, nullptr); } else { SDL_HideCursor(); ui_overlay(false); } aurora_end_frame(); } s_frame = false;
+    if (s_frame) { if (pic) ui_picture(pic, 1, aspect); if (!ui_open && !o.paused && net.tags) { OnlineTags t; net.tags(&t, 0); ui_names(t, aspect); } if (ui_open) { SDL_ShowCursor(); ui_draw(false, nullptr, nullptr); } else { SDL_HideCursor(); ui_overlay(false); } aurora_end_frame(); } s_frame = false;
     if (!events() || !begin()) return false; if (ui_quit) return false;
   }
   SDL_ShowCursor(); s_reserve = 60; return true;
@@ -309,10 +309,16 @@ void view_rumble(int on) { static int was; on = on && set.rumble; static Uint64 
 static unsigned long long s_picture; static float s_zoom = 1;
 void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h, float zoom) { s_zoom = zoom; if (net.wants && net.wants()) net.frame(rgba, w, h, 4.0f / 3, zoom); if (s_open && s_menu_ok) s_picture = picture_texture(w, h, rgba); }
 int view_idle(void) { return s_open && events() ? 1 : 0; }
+static OnlineTags s_tags;
+void view_tags(const int on[2], const float xy[4]) {
+  OnlineTags t{}; for (int k = 0; k < 2; k++) { t.on[k] = on[k]; t.x[k] = xy[2 * k]; t.y[k] = xy[2 * k + 1]; } bool here = false; if (net.tags) { net.tags(&t, 1); OnlineState o; net.state(&o); here = o.state == ONLINE_PLAYING; }
+  std::snprintf(t.name[0], sizeof t.name[0], "%s", set.name.c_str()); if (!here) std::snprintf(t.name[1], sizeof t.name[1], "%s", set.name2.c_str()); s_tags = t;
+}
 int view_frame(uint32_t w, uint32_t h) {
   if (!s_open || s_closed) return 0;
   if (s_frame && s_menu_ok && s_picture) ui_picture(s_picture, s_zoom);
   s_picture = 0;
+  if (s_frame && s_menu_ok && !ui_open && (s_tags.on[0] || s_tags.on[1])) { const AuroraWindowSize z = aurora_get_window_size(); ui_names(s_tags, set.shape == 1 || !z.height ? 4.0f / 3 : std::clamp((float)z.width / (float)z.height, 4.0f / 3, 3.6f)); }
   if (net.state) { static int was; OnlineState o; net.state(&o); if (o.state != was) { if (o.state == ONLINE_PLAYING) ui_note("Your friend is here: they press Start to join"); else if (was == ONLINE_PLAYING) ui_note(o.message[0] ? o.message : "Your friend left"); if (s_log) s_log(2, ("online: state " + std::to_string(o.state) + " code " + o.code + " " + o.message).c_str()); was = o.state; }
     static Uint64 next; const Uint64 t = SDL_GetTicks(); if (o.state == ONLINE_PLAYING && t >= next) { next = t + 5000; char m[160]; std::snprintf(m, sizeof m, "online: ping %d ms, %d x %d, %d fps (game %.0f), %d kbit/s, %.1f ms to pack", o.ping_ms, o.width, o.height, o.fps, aurora_get_fps(), o.kbps, o.encode_ms); if (s_log) s_log(2, m); } }
   else if (static bool once = false; !once) { once = true; if (std::getenv("MAGMA_HOST")) net_start(); }
