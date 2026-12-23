@@ -26,7 +26,7 @@ Settings::Settings() {
 struct Num { const char *n; int Settings::*v; int lo, hi; };
 static const Num NUMS[] = {{"fullscreen", &Settings::fullscreen, 0, 1}, {"scale", &Settings::scale, 0, 8}, {"msaa", &Settings::msaa, 0, 1}, {"anisotropy", &Settings::aniso, 1, 16}, {"vsync", &Settings::vsync, 0, 1}, {"shape", &Settings::shape, 0, 2}, {"hud_edge", &Settings::hud_edge, 0, 1}, {"fps", &Settings::fps, 0, 1},
   {"volume", &Settings::volume, 0, 100}, {"quiet_background", &Settings::quiet_background, 0, 1}, {"buttons", &Settings::style, 0, 4}, {"rumble", &Settings::rumble, 0, 1}, {"deadzone", &Settings::deadzone, 0, 50}, {"invert_x", &Settings::invert_x, 0, 1}, {"invert_y", &Settings::invert_y, 0, 1},
-  {"textures", &Settings::textures, 0, 1}, {"cutscenes", &Settings::cutscenes, 0, 2}, {"skip_speed", &Settings::skip_speed, 2, 16}, {"language", &Settings::language, 0, 4}};
+  {"player2", &Settings::player2, 0, 1}, {"textures", &Settings::textures, 0, 1}, {"cutscenes", &Settings::cutscenes, 0, 2}, {"skip_speed", &Settings::skip_speed, 2, 16}, {"language", &Settings::language, 0, 4}};
 void settings_file(const char *path) {
   s_file = path; FILE *f = std::fopen(path, "rb"); if (!f) return;
   char line[2048];
@@ -149,6 +149,7 @@ static void page_controls() {
   static const char *const style[] = {"Match what I'm using", "Xbox", "PlayStation", "Keyboard", "GameCube (original)"}; SDL_Gamepad *g = the_pad(); char line[200]; std::snprintf(line, sizeof line, "Controller: %s", g ? SDL_GetGamepadName(g) : "none connected, playing with the keyboard"); para(line);
   bool ch = false; if (begin_rows()) {
     if (choice("Button pictures in the game", &set.style, style, 5, "Changes the buttons shown in messages and on screen")) { apply_icons(); ch = true; }
+    if (s_magma) ch |= toggle("Keyboard is player 2", &set.player2, "F2 does the same. A second controller joins by itself");
     ch |= toggle("Rumble", &set.rumble); ch |= slider("Stick dead zone", &set.deadzone, 0, 50, "%d%%", "Raise it if you walk without touching the stick"); ch |= toggle("Camera left / right reversed", &set.invert_x); ch |= toggle("Camera up / down reversed", &set.invert_y); ImGui::EndTable();
   }
   ImGui::Dummy({1, 10 * U});
@@ -233,9 +234,13 @@ bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {
   h *= z; const float w = h * aspect; d->AddRectFilled({0, 0}, s, IM_COL32(0, 0, 0, 255)); d->AddImage((ImTextureID)t, {(s.x - w) / 2, (s.y - h) / 2}, {(s.x + w) / 2, (s.y + h) / 2}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, (int)(255 * e)));
   return true;
 }
+static std::string s_note; static Uint64 s_note_at;
+void ui_note(const char *t) { s_note = t; s_note_at = SDL_GetTicks(); }
 void ui_overlay(bool skipping) {
-  if (!ImGui::GetCurrentContext() || (!skipping && !set.fps)) return;
+  const Uint64 since = SDL_GetTicks() - s_note_at; const bool note = !s_note.empty() && since < 4000;
+  if (!ImGui::GetCurrentContext() || (!skipping && !set.fps && !note)) return;
   const ImVec2 s = ImGui::GetIO().DisplaySize; U = std::min(s.y / 720, s.x / 960); ImDrawList *d = ImGui::GetForegroundDrawList();
+  if (note) { const float a = std::min(1.0f, (4000 - since) / 500.0f); const ImVec2 z = s_body->CalcTextSizeA(20 * U, 1e9f, 0, s_note.c_str()); const ImVec2 p{(s.x - z.x) / 2, s.y - 86 * U}; d->AddRectFilled({p.x - 20 * U, p.y - 9 * U}, {p.x + z.x + 20 * U, p.y + z.y + 9 * U}, IM_COL32(10, 20, 30, (int)(215 * a)), 20 * U); d->AddText(s_body, 20 * U, p, IM_COL32(255, 255, 255, (int)(255 * a)), s_note.c_str()); }
   if (set.fps) { char t[32]; std::snprintf(t, sizeof t, "%.0f fps", aurora_get_fps()); text(d, s_body, 18, {13 * U, 9 * U}, IM_COL32(0, 0, 0, 160), t); text(d, s_body, 18, {12 * U, 8 * U}, FOAM, t); }
   if (skipping) { const ImVec2 p{s.x - 150 * U, s.y - 58 * U}; d->AddRectFilled(p, {p.x + 130 * U, p.y + 38 * U}, IM_COL32(10, 32, 42, 200), 19 * U); for (int i = 0; i < 2; i++) { const float x = p.x + (18 + 11 * i) * U; d->AddTriangleFilled({x, p.y + 11 * U}, {x + 11 * U, p.y + 19 * U}, {x, p.y + 27 * U}, LAMP); } text(d, s_body, 18, {p.x + 50 * U, p.y + 7 * U}, FOAM, "Skipping"); }
 }

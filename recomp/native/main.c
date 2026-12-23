@@ -18,7 +18,7 @@ static struct { uint32_t cmd, len, mar; uint64_t off; } di[24]; static unsigned 
 static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { const unsigned k = ndi++ % 24; di[k].cmd = cmd; di[k].off = off; di[k].len = len; di[k].mar = mar; }
 
 /* ---- picture and input ---- */
-static struct { void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
+static struct { int (*pad2)(uint32_t *, int); void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
 static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
@@ -30,7 +30,7 @@ static int view_load(void) {
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
   GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(settings) GET(disc) GET(language) GET(launcher) GET(state) GET(rumble) GET(audio) GET(audio_gaps) GET(pad) GET(close)
-  view.splash = (void *)GetProcAddress(m, "view_splash"); view.picture = (void *)GetProcAddress(m, "view_picture"); view.idle = (void *)GetProcAddress(m, "view_idle"); return 1;                /* newer than the rest */
+  view.splash = (void *)GetProcAddress(m, "view_splash"); view.picture = (void *)GetProcAddress(m, "view_picture"); view.idle = (void *)GetProcAddress(m, "view_idle"); view.pad2 = (void *)GetProcAddress(m, "view_pad2"); return 1;                /* newer than the rest */
 #else
   return 0;
 #endif
@@ -58,9 +58,9 @@ static void steer(void) {
   ww_hud = st.hud_edge && ww_wide > 1.001f && sc == 0 && !(ppc_menu_flag && ppc_mem[ppc_menu_flag & RAM_MASK]) ? &gxa_edge : NULL; if (!ww_hud) gxa_edge = 0;
   static uint8_t kept[0x60]; static int plain;                            /* our button pictures have their own colours: the game's tint for them becomes white */
   if (ppc_button_white && st.plain_icons != plain) { uint8_t *p = ppc_mem + (ppc_button_white & RAM_MASK); if (st.plain_icons) { memcpy(kept, p, sizeof kept); memset(p, 0xff, 0x28); memset(p + 0x38, 0xff, 0x1c); } else memcpy(p, kept, sizeof kept); plain = st.plain_icons; }
-  view.rumble(hw.pad.motor);
+  view.rumble(hw.pad[0].motor);
 }
-static void steer_light(void) { skipped++; if (st.press_a) { if (shown % 12 < 3) hw.pad.b |= 0x100; else hw.pad.b &= ~0x100u; } }
+static void steer_light(void) { skipped++; if (st.press_a) { if (shown % 12 < 3) hw.pad[0].b |= 0x100; else hw.pad[0].b &= ~0x100u; } }
 static unsigned quiet;                                                    /* retraces since the last picture came through the graphics chip */
 static void input(double t);
 static void on_frame(uint32_t w, uint32_t h) {
@@ -73,17 +73,23 @@ static void on_frame(uint32_t w, uint32_t h) {
   if (!view.frame(w, h)) rt_stop("window closed");
   input(t);
 }
+static double two;
 static void input(double t) {
   steer();
-  uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
-  static double world; const int walking = ppc_game_info && !memcmp(ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK), "sea", 4) && scene() == 0 && !rt_rel_loaded("d_a_title");
-  if (autoplay > 0 && walking) {                                          /* tests: 20 s of walking and looking about, then 6 s of the item menu, and so on */
-    if (!world) world = t; const double w = fmod(t - world, 26000); hw.pad.b = 0;
-    if (w < 20000) { hw.pad.sy = w < 9000 ? 215 : 128; hw.pad.sx = w > 9000 && w < 14000 ? 200 : 128; hw.pad.cx = w > 14000 ? 190 : 128; } else if (w < 20200 || w > 25800) hw.pad.b = 0x1000;
+  uint32_t p[7]; view.pad(p); hw.pad[0].b = p[0]; hw.pad[0].sx = p[1]; hw.pad[0].sy = p[2]; hw.pad[0].cx = p[3]; hw.pad[0].cy = p[4]; hw.pad[0].l = p[5]; hw.pad[0].r = p[6];
+  if (view.pad2) { hw.pad[1].on = view.pad2(p, hw.pad[1].motor); hw.pad[1].b = p[0]; hw.pad[1].sx = p[1]; hw.pad[1].sy = p[2]; hw.pad[1].cx = p[3]; hw.pad[1].cy = p[4]; hw.pad[1].l = p[5]; hw.pad[1].r = p[6]; }
+  if (two > 0 && t >= two * 1000) {                                       /* tests: player 2 presses Start, then A, then both walk */
+    const double w = t / 1000 - two; hw.pad[1].on = 1; hw.pad[1].b = (w > 3 && w < 3.3) ? 0x1000 : (w > 7 && w < 7.3) ? 0x100 : 0; if (w > 12) { const int k = (int)(w / 3) % 4; hw.pad[1].sx = k == 0 ? 220 : k == 2 ? 36 : 128; hw.pad[1].sy = k == 1 ? 220 : k == 3 ? 36 : 128; hw.pad[0].sx = 256 - hw.pad[1].sx; }
     return;
   }
-  if (speed_now > 1 && st.press_a && shown % 12 < 3) hw.pad.b |= 0x100;                       /* turns the pages of what is said */
-  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) if (n % 4 || !walking) switch (n % 4) { case 0: hw.pad.b |= 0x1000; break; case 2: hw.pad.sx = 28; break; default: hw.pad.b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
+  static double world; const int walking = ppc_game_info && !memcmp(ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK), "sea", 4) && scene() == 0 && !rt_rel_loaded("d_a_title");
+  if (autoplay > 0 && walking) {                                          /* tests: 20 s of walking and looking about, then 6 s of the item menu, and so on */
+    if (!world) world = t; const double w = fmod(t - world, 26000); hw.pad[0].b = 0;
+    if (w < 20000) { hw.pad[0].sy = w < 9000 ? 215 : 128; hw.pad[0].sx = w > 9000 && w < 14000 ? 200 : 128; hw.pad[0].cx = w > 14000 ? 190 : 128; } else if (w < 20200 || w > 25800) hw.pad[0].b = 0x1000;
+    return;
+  }
+  if (speed_now > 1 && st.press_a && shown % 12 < 3) hw.pad[0].b |= 0x100;                       /* turns the pages of what is said */
+  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) if (n % 4 || !walking) switch (n % 4) { case 0: hw.pad[0].b |= 0x1000; break; case 2: hw.pad[0].sx = 28; break; default: hw.pad[0].b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
 }
 
 /* Videos: the game decodes them straight into display memory (YUV, two pixels in four bytes) and only turns the pages. When no picture has
@@ -206,6 +212,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
     else if (!strcmp(argv[k], "--seen") && k + 1 < argc) seen = argv[++k];
+    else if (!strcmp(argv[k], "--two") && k + 1 < argc) two = atof(argv[++k]);
     else if (!strcmp(argv[k], "--no-sound")) sound = 0;
     else if (!strcmp(argv[k], "--settings") && k + 1 < argc) settings = argv[++k];
     else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];

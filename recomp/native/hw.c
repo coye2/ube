@@ -17,7 +17,8 @@ static void on_bp(void *u, uint32_t reg, uint32_t v) {
 int hw_language;
 void hw_init(Disc *disc) {
   free(hw.aram); free(hw.gx.q); memset(&hw, 0, sizeof hw);
-  hw.pad.sx = hw.pad.sy = hw.pad.cx = hw.pad.cy = 128;
+  for (int k = 0; k < 4; k++) hw.pad[k].sx = hw.pad[k].sy = hw.pad[k].cx = hw.pad[k].cy = 128;
+  hw.pad[0].on = 1;
   hw.disc = disc; hw.aram = calloc(1, ARAM_SIZE); hw.gx.on_bp = on_bp; hw.gx.need = 1; hw.dsp.need = -1;
   for (int k = 0; k < 3; k++) hw.exi[k].dev = -1;
   /* SRAM with valid checksums: English, stereo, no offsets */
@@ -143,18 +144,18 @@ static void ai_cr(uint32_t nw, uint32_t old) {
   hw.ai.start = hw.now; hw.ai.playing = v & 1; R(0x6c00) = v;
 }
 
-/* ---- SI: a standard controller in port 1, nothing in 2-4 ---- */
+/* ---- SI: a standard controller in every port that is switched on (port 1 always is) ---- */
 static void si_rdst(void) { R(0x6434) = (R(0x6434) & ~0x20000000u) | ((R(0x6438) & 0x20202020) ? 0x20000000 : 0); }
-static void si_poll(uint32_t w[2]) {
-  w[0] = ((hw.pad.b & 0x1f7f) | 0x80) << 16 | hw.pad.sx << 8 | hw.pad.sy; w[1] = hw.pad.cx << 24 | hw.pad.cy << 16 | hw.pad.l << 8 | hw.pad.r;
+static void si_poll(uint32_t ch, uint32_t w[2]) {
+  w[0] = ((hw.pad[ch].b & 0x1f7f) | 0x80) << 16 | hw.pad[ch].sx << 8 | hw.pad[ch].sy; w[1] = hw.pad[ch].cx << 24 | hw.pad[ch].cy << 16 | hw.pad[ch].l << 8 | hw.pad[ch].r;
 }
 static void si_com(uint32_t nw, uint32_t old) {
   uint32_t v = (nw & ~0x80000000u) | (old & 0x80000000 & ~nw);
   if (nw & 1) {
-    const uint32_t ch = nw >> 1 & 3, in = (nw >> 8 & 0x7f) ? nw >> 8 & 0x7f : 128, cmd = R(0x6480) >> 24; uint32_t w[3] = { 0 }; int ok = ch == 0;
+    const uint32_t ch = nw >> 1 & 3, in = (nw >> 8 & 0x7f) ? nw >> 8 & 0x7f : 128, cmd = R(0x6480) >> 24; uint32_t w[3] = { 0 }; int ok = hw.pad[ch].on;
     if (cmd == 0x00 || cmd == 0xff) w[0] = 0x09000000;                      /* ID: standard controller */
     else if (cmd == 0x41 || cmd == 0x42) { w[0] = 0x00808080; w[1] = 0x80800000; }   /* origin */
-    else if (cmd == 0x40) { si_poll(w); hw.pad.motor = (R(0x6480) >> 8 & 3) == 1; } else ok = 0;
+    else if (cmd == 0x40) { si_poll(ch, w); if (ok) hw.pad[ch].motor = (R(0x6480) >> 8 & 3) == 1; } else ok = 0;
     if (ok) { for (uint32_t k = 0; k < in; k += 4) R(0x6480 + k) = k < 12 ? w[k / 4] : 0; v &= ~0x08000000u; }
     else { v |= 0x08000000; R(0x6438) |= 0x08000000 >> (8 * ch); }          /* nobody answered */
     v = (v & ~1u) | 0x80000000;
@@ -162,10 +163,13 @@ static void si_com(uint32_t nw, uint32_t old) {
   R(0x6434) = v; si_rdst();
 }
 static void si_vblank(void) {
-  const uint32_t poll = R(0x6430); uint32_t w[2]; if (!(poll & 0x80)) return;
-  hw.pad.motor = (R(0x6400) & 3) == 1;                                                              /* the poll command 0x4003xx: 1 = rumble */
-  si_poll(w); R(0x6404) = w[0]; R(0x6408) = w[1]; R(0x6438) |= 0x20000000;
-  for (int ch = 1; ch < 4; ch++) if (poll & (0x80u >> ch)) R(0x6438) |= 0x08000000 >> (8 * ch);
+  const uint32_t poll = R(0x6430); if (!(poll & 0x80)) return;
+  for (uint32_t ch = 0; ch < 4; ch++) {
+    if (!(poll & (0x80u >> ch))) continue;
+    if (!hw.pad[ch].on) { hw.pad[ch].motor = 0; R(0x6438) |= 0x08000000 >> (8 * ch); continue; }
+    uint32_t w[2]; const uint32_t r = 0x6400 + 12 * ch; hw.pad[ch].motor = (R(r) & 3) == 1;                 /* the poll command 0x4003xx: 1 = rumble */
+    si_poll(ch, w); R(r + 4) = w[0]; R(r + 8) = w[1]; R(0x6438) |= 0x20000000 >> (8 * ch);
+  }
   si_rdst();
 }
 
@@ -194,7 +198,7 @@ uint32_t hw_pending(void) { return cause() & R(0x3004); }
 uint32_t hw_read(uint32_t a, int size) {
   const uint32_t o = a - 0xcc000000u, r = o & ~3u;
   if (o >= 0x8000) return 0;
-  if (r == 0x6404) { R(0x6438) &= ~0x20000000u; si_rdst(); }                                        /* reading port 1's input clears its ready bit */
+  if (r == 0x6404 || r == 0x6410 || r == 0x641c || r == 0x6428) { R(0x6438) &= ~(0x20000000u >> 8 * ((r - 0x6404) / 12)); si_rdst(); }   /* reading a port's input clears its ready bit */
   uint32_t w = R(r);
   switch (r) {
     case 0x1008: w = (w & 0xffff0000) | (hw.pe_isr & 0xffff); break;

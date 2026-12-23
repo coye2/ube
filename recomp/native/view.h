@@ -26,6 +26,7 @@ VIEW_API void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h, float zo
 VIEW_API int view_idle(void);                                            /* no new picture for a while: keeps the window alive; 0 = closed */
 VIEW_API void view_before_copy(void);
 VIEW_API int view_shot(const char *path);                                 /* saves the next presented frame as .ppm or .bmp */
+VIEW_API int view_pad2(uint32_t pad[7], int motor);                       /* controller 2, the same way: a second gamepad or the keyboard. 0 = nobody there */
 VIEW_API void view_pad(uint32_t pad[7]);                                  /* controller 1 from keyboard + first gamepad: buttons, stick x y, C-stick x y, L, R */
 VIEW_API void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate);   /* sound to play next, left then right */
 VIEW_API uint32_t view_audio_gaps(void);                                 /* times the speaker ran dry */

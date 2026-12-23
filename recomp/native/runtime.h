@@ -55,7 +55,7 @@ typedef struct HW {
   struct { int running; uint32_t prev, cmd0, got, up[4]; int setup, ax; uint32_t ax_words; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
   struct { double base, start; int playing, fired; } ai;
   double next_vi; int vi_on, pal; uint32_t retraces;
-  struct { uint32_t b, sx, sy, cx, cy, l, r; int motor; } pad;                     /* controller 1: PAD button bits, sticks 0-255 (128 = centre), triggers */
+  struct { uint32_t b, sx, sy, cx, cy, l, r; int motor, on; } pad[4];              /* controllers 1-4, plugged in or not: PAD button bits, sticks 0-255 (128 = centre), triggers */
   int snd;                                                              /* 1 = the real sound program (zelda_ucode.c) and AI DMA; 0 = only its acknowledgements */
   struct { int on; uint32_t at, blocks; double end; uint32_t buffers; } dma;   /* AI DMA: the buffer being played and when it ends */
   void (*on_audio)(const uint8_t *be, uint32_t frames, uint32_t rate);  /* every buffer as it starts: big-endian 16-bit pairs, right then left */

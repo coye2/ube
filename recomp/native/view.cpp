@@ -45,6 +45,14 @@ SDL_Gamepad *the_pad() {
   if (!s_pad) { static Uint64 next; const Uint64 t = SDL_GetTicks(); if (t >= next) { next = t + 1000; int c = 0; if (SDL_JoystickID *ids = SDL_GetGamepads(&c)) { if (c && (s_pad = SDL_OpenGamepad(ids[0]))) { s_last_pad = true; apply_icons(); } SDL_free(ids); } } }
   return s_pad;
 }
+/* player 2: the second gamepad plugged in, or the keyboard when that is chosen (then the first gamepad is player 1's alone) */
+static SDL_Gamepad *s_pad2;
+static bool keys2() { return set.player2 && s_pad; }
+static SDL_Gamepad *pad2() {
+  if (s_pad2 && (!SDL_GamepadConnected(s_pad2) || s_pad2 == s_pad)) { SDL_CloseGamepad(s_pad2); s_pad2 = nullptr; }
+  if (!s_pad2 && s_pad) { static Uint64 next; const Uint64 t = SDL_GetTicks(); if (t >= next) { next = t + 1000; int c = 0; if (SDL_JoystickID *ids = SDL_GetGamepads(&c)) { for (int i = 0; i < c && !s_pad2; i++) if (ids[i] != SDL_GetGamepadID(s_pad)) s_pad2 = SDL_OpenGamepad(ids[i]); SDL_free(ids); } } }
+  return s_pad2;
+}
 int current_style() {
   if (set.style) return set.style;
   if (!s_last_pad || !s_pad) return 3;
@@ -117,10 +125,11 @@ static bool events() {
     switch (v.type) {
       case SDL_EVENT_KEY_DOWN:
         if (v.key.repeat) break;
-        dev = false;
+        if (!keys2()) dev = false;
         if (ui_key(v.key.scancode)) break;
         if (v.key.scancode == SDL_SCANCODE_RETURN && (v.key.mod & SDL_KMOD_ALT)) { set.fullscreen = !set.fullscreen; apply_video(); settings_save(); }
         else if (v.key.scancode == set.key[A_MENU] && s_menu_ok) ui_open = !ui_open;
+        else if (v.key.scancode == SDL_SCANCODE_F2 && s_menu_ok) { set.player2 = !set.player2; settings_save(); ui_note(!set.player2 ? "The keyboard is player 1 again" : s_pad ? "The keyboard is player 2: press Enter to join" : "Connect a controller for player 1 first"); }
         break;
       case SDL_EVENT_GAMEPAD_BUTTON_DOWN: dev = true; if (ui_button(v.gbutton.button)) break; if (v.gbutton.button == set.pad[A_MENU] && s_menu_ok) ui_open = !ui_open; break;
       case SDL_EVENT_GAMEPAD_AXIS_MOTION: if (v.gaxis.value > 20000) { dev = true; if (v.gaxis.axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER) ui_button(TRIGGER + v.gaxis.axis); } else if (v.gaxis.value < -20000) dev = true; break;
@@ -214,10 +223,10 @@ int view_launcher(int (*check)(const char *path, char *message, int n)) {
   bool play = false; while (!play && !ui_quit) if (!menu_frame(true, &play, check)) return 0;
   ui_open = false; return play && !ui_quit;
 }
-static bool held(int act) {
-  int n = 0; const bool *k = SDL_GetKeyboardState(&n); if (k && s_front && set.key[act] >= 0 && set.key[act] < n && k[set.key[act]]) return true;
-  const int c = set.pad[act]; if (!s_pad || c < 0) return false;
-  return c >= TRIGGER ? SDL_GetGamepadAxis(s_pad, (SDL_GamepadAxis)(c - TRIGGER)) > 16000 : SDL_GetGamepadButton(s_pad, (SDL_GamepadButton)c);
+static bool held(int act, SDL_Gamepad *g = s_pad, bool keys = true) {
+  int n = 0; const bool *k = SDL_GetKeyboardState(&n); if (keys && k && s_front && set.key[act] >= 0 && set.key[act] < n && k[set.key[act]]) return true;
+  const int c = set.pad[act]; if (!g || c < 0) return false;
+  return c >= TRIGGER ? SDL_GetGamepadAxis(g, (SDL_GamepadAxis)(c - TRIGGER)) > 16000 : SDL_GetGamepadButton(g, (SDL_GamepadButton)c);
 }
 void view_state(int scene, ViewState *o) {
   const bool go = s_menu_ok && ((set.cutscenes == 2 && scene == 1) || (set.cutscenes >= 1 && scene && held(A_SKIP)));
@@ -249,11 +258,11 @@ VIEW_API void view_before_copy(void) {
   AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key});
   s_shot.clear();
 }
-void view_pad(uint32_t p[7]) {
+static void read_pad(uint32_t p[7], SDL_Gamepad *g, bool keys) {
   enum { LEFT = 1, RIGHT = 2, DOWN = 4, UP = 8, Z = 0x10, R = 0x20, L = 0x40, A = 0x100, B = 0x200, X = 0x400, Y = 0x800, START = 0x1000 };
-  static const uint32_t bit[] = {A, B, X, Y, Z, L, R, START, UP, DOWN, LEFT, RIGHT}; SDL_Gamepad *g = the_pad(); uint32_t b = 0; int v[4] = {0, 0, 0, 0}, tr[2] = {0, 0};
-  if (!s_skipping && !ui_open) for (int a = A_A; a <= A_DR; a++) if (held(a)) b |= bit[a];
-  int n = 0; const bool *k = SDL_GetKeyboardState(&n); const auto key = [&](int a) { return k && s_front && set.key[a] >= 0 && set.key[a] < n && k[set.key[a]] ? 1 : 0; };
+  static const uint32_t bit[] = {A, B, X, Y, Z, L, R, START, UP, DOWN, LEFT, RIGHT}; uint32_t b = 0; int v[4] = {0, 0, 0, 0}, tr[2] = {0, 0};
+  if (!s_skipping && !ui_open) for (int a = A_A; a <= A_DR; a++) if (held(a, g, keys)) b |= bit[a];
+  int n = 0; const bool *k = SDL_GetKeyboardState(&n); const auto key = [&](int a) { return keys && k && s_front && set.key[a] >= 0 && set.key[a] < n && k[set.key[a]] ? 1 : 0; };
   v[0] = 90 * (key(A_SR) - key(A_SL)); v[1] = 90 * (key(A_SU) - key(A_SD)); v[2] = 90 * (key(A_CR) - key(A_CL)); v[3] = 90 * (key(A_CU) - key(A_CD));
   if (g) {
     const auto stick = [&](SDL_GamepadAxis ax, SDL_GamepadAxis ay, int *o) {                    /* round dead zone; full tilt = 90, a little early, as worn sticks reach less */
@@ -269,6 +278,12 @@ void view_pad(uint32_t p[7]) {
   for (int t = 0; t < 2; t++) { const uint32_t m = t ? R : L; if (b & m) { if (tr[t] < 200) { if (set.pad[A_L + t] >= TRIGGER && g && tr[t] > 30) b &= ~m; else tr[t] = 255; } } }   /* a half-pressed trigger is the analog half press */
   const auto c8 = [](int x) { return (uint32_t)std::clamp(128 + x, 28, 228); };
   p[0] = b; for (int i = 0; i < 4; i++) p[1 + i] = s_skipping || ui_open ? 128 : c8(v[i]); p[5] = (uint32_t)std::min(tr[0], 255); p[6] = (uint32_t)std::min(tr[1], 255);
+}
+void view_pad(uint32_t p[7]) { SDL_Gamepad *g = the_pad(); read_pad(p, g, !keys2()); }
+int view_pad2(uint32_t p[7], int motor) {
+  SDL_Gamepad *g = pad2(); const bool k = keys2(); read_pad(p, g, k); if (!g) return k;
+  static int was; static Uint64 at; const Uint64 t = SDL_GetTicks(); motor = motor && set.rumble && !ui_open; if (motor != was || (motor && t - at > 400)) { was = motor; at = t; SDL_RumbleGamepad(g, motor ? 0x6000 : 0, motor ? 0x9000 : 0, motor ? 600 : 0); }
+  return 1;
 }
 void view_close(void) {
   for (int k = 0; k < 600 && s_open && !s_closed && !s_pending.empty(); k++) { if (!view_frame(s_w, s_h)) break; std::this_thread::sleep_for(std::chrono::milliseconds(5)); }   /* let screenshots arrive */

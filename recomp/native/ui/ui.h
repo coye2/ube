@@ -11,6 +11,7 @@ struct Settings {
   int style = 0;                                                           /* button pictures: 0 automatic, 1 Xbox, 2 PlayStation, 3 keyboard, 4 GameCube */
   int rumble = 1, deadzone = 15, invert_x = 0, invert_y = 0;
   int textures = 1;
+  int player2 = 0;                                                         /* 1 = the keyboard is player 2 (F2) while a gamepad is player 1 */
   int cutscenes = 1, skip_speed = 10;                                      /* 0 play, 1 hold a button to speed through, 2 always speed through */
   int language = 0;
   int key[A_COUNT], pad[A_COUNT];
@@ -26,6 +27,7 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
 bool ui_splash(unsigned long long picture, float aspect, double seconds, bool cut);   /* false once it is over */
 void ui_picture(unsigned long long picture, float zoom);                   /* a 4:3 picture filling the height; zoom: how far its black bars may leave the window at the top and bottom */
 void ui_overlay(bool skipping);                                            /* small signs over the game: skipping, frame rate */
+void ui_note(const char *text);                                            /* a line over the game for a few seconds */
 void ui_open_page(int page); void ui_brand(bool magma);
 bool ui_key(int scancode); bool ui_button(int code);                       /* events for a binding being set; true = taken */
 /* provided by view.cpp */
