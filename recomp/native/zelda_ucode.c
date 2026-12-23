@@ -13,12 +13,13 @@ enum { ENABLED = 0, DONE = 1, RATIO = 2, RESET = 4, END_REACHED = 5, USE_CONST =
   SOURCE = 0x80, LOOPING, LOOP_Y1, LOOP_Y2, FILTERS, END_REQUESTED, LOOP_ADDR = 0x88, LOOP_START = 0x8a, BASE = 0x8c, BIQUAD_C = 0xa4, LP_COEFF = 0xa8 };
 static struct {
   int state, can_exec, max_voice, prepared; u32 expect, q[64], rd, wr, pending; u16 skip[256];
+  u32 early[32], n_early;                                                  /* sync mails for a frame command that still waits for "continue" */
   u32 frames, voices, frame, voice, vpb, rpb, out_l, out_r; u16 volume;
   Buf front_l, front_r, back_l, back_r, front_lr, front_rr, back_lr, back_rr, unk0r, unk1r, unk0, unk1, unk2;
   s16 last8[4][8], resample[0x100], pattern[0x100], sine[0x80], afc[0x20]; u16 rpb_frame[4];
 } z;
 ZeldaStats zelda_stats;
-enum { WAITING, RENDERING, WRITING, HALTED };
+enum { WAITING, RENDERING, WRITING, HALTED, EARLY };
 static s16 clamp(s64 v) { return (s16)(v < -0x8000 ? -0x8000 : v > 0x7fff ? 0x7fff : v); }
 static uint8_t *ram(u32 a) { return ppc_mem + (a & RAM_MASK); }
 static void get(void *dst, u32 a, u32 bytes) { u16 *d = dst; a &= RAM_MASK; if (bytes > RAM_MASK + 1u - a) { memset(dst, 0, bytes); return; } const uint8_t *p = ram(a); for (u32 i = 0; i < bytes / 2; i++) d[i] = (u16)(p[2 * i] << 8 | p[2 * i + 1]); }
@@ -205,6 +206,7 @@ static void render(void) {
   }
   hw_dsp_mail(0xdcd10005, 1); z.can_exec = 0; z.frames = z.frame = 0;                       /* the next commands wait for the "continue" mail */
 }
+static void sync_mail(u32 m) { z.max_voice = (int)(((m >> 16 & 0xf) + 1) << 4); z.skip[m >> 16 & 0xff] = (u16)m; render(); }
 static u32 word(void) { if (z.rd == z.wr) return 0; return z.q[z.rd++ & 63]; }
 static void run(void) {
   while (!z.frames && z.can_exec && z.pending) {
@@ -213,7 +215,7 @@ static void run(void) {
     z.pending--;
     switch (c >> 24 & 0x7f) {
       case 0x01: { z.voices = c & 0xffff; z.vpb = word(); const u32 t = word(); get(z.resample, t, 0x200); get(z.pattern, t + 0x200, 0x200); get(z.sine, t + 0x400, 0x100); get(z.afc, word(), 0x40); z.rpb = word(); ack(sync); break; }
-      case 0x02: z.frames = c >> 16 & 0xff; z.volume = (u16)c; z.out_l = word(); z.out_r = word(); z.frame = z.voice = 0; if (z.frames) { render(); return; } break;
+      case 0x02: z.frames = c >> 16 & 0xff; z.volume = (u16)c; z.out_l = word(); z.out_r = word(); z.frame = z.voice = 0; if (z.frames) { render(); const u32 n = z.n_early; z.n_early = 0; for (u32 k = 0; k < n && z.frames; k++) sync_mail(z.early[k]); return; } break;
       case 0x04: case 0x05: case 0x06: case 0x07: case 0x08: case 0x09: z.state = HALTED; zelda_stats.halted = c; return;
       case 0x0d: word(); ack(sync); break;
       case 0x00: case 0x03: case 0x0a: case 0x0b: case 0x0c: case 0x0f: ack(sync); break;
@@ -226,10 +228,11 @@ void zelda_mail(uint32_t m) {
   switch (z.state) {
     case WAITING:
       if (m >> 31) { if ((m & 0xffff) == 3) { z.can_exec = 1; run(); } else { z.state = HALTED; zelda_stats.halted = m; } }   /* CDD10003 = continue */
-      else if (!(m & 0xffff)) { if (z.frames) z.state = RENDERING; else { z.state = HALTED; zelda_stats.halted = 0x80000000; } }
+      else if (!(m & 0xffff)) { z.state = z.frames ? RENDERING : EARLY; }
       else { z.state = WRITING; z.expect = m & 0xffff; }
       break;
-    case RENDERING: z.max_voice = (int)(((m >> 16 & 0xf) + 1) << 4); z.skip[m >> 16 & 0xff] = (u16)m; z.state = WAITING; render(); break;
+    case RENDERING: z.state = WAITING; sync_mail(m); break;
+    case EARLY: z.state = WAITING; if (z.pending && z.n_early < 32) z.early[z.n_early++] = m; zelda_stats.early++; break;   /* the CPU can get here before it answers the end of the last frame */
     case WRITING: z.q[z.wr++ & 63] = m; if (!--z.expect) { z.pending++; z.state = WAITING; run(); } break;
     default: break;
   }

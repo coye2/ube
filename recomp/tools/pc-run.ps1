@@ -113,6 +113,7 @@ function One-Run {
   $rc = Join-Path $Work 'code/recomp'; $gen = Join-Path $Work 'gen'; $bld = Join-Path $Work 'build'; $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $Work 'zig-cache'; $env:ZIG_LOCAL_CACHE_DIR = $env:ZIG_GLOBAL_CACHE_DIR
   $o = Join-Path $Work 'gen.log'; $r = Exec $node @("$rc/tools/native-gen.mjs", $img, $gen, '--config', $cfg) $o
   if ($r -ne 0) { throw "generating C failed (exit $r):`n$(Tail $o)`n$(Tail "$o.err")" }
+  $o2 = Join-Path $Work 'icons.log'; $r2 = Exec $node @("$rc/tools/icons.mjs", $img, "$bld/icons") $o2; Send 'icons' "exit $r2`n$(Tail $o2 60)`n$(Tail "$o2.err" 10)"
   Send 'generate' ("{0:N0} s`n$(Tail $o)" -f ((Get-Date) - $t).TotalSeconds)
   # picture and input: view.dll from the repo, the graphics and window libraries from their releases
   New-Item -ItemType Directory -Force $bld | Out-Null; Copy-Item "$rc/native/prebuilt/windows-x64/*.dll" $bld -Force
