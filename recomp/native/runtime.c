@@ -294,7 +294,13 @@ int rt_boot(Disc *disc, uint32_t *entry, char *err, size_t errn) {
   const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t hi = 0x81800000;
   if (fs && room < 0x400000) { hi = (0x81800000 - room - 0x20) & ~31u; disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, room); }
   ST32(0x80000034, hi);
-  if (hw.pal) hw.regs[0x2000 >> 2] = 0x0101;                         /* the boot ROM leaves VI running in PAL; with VI off, VIInit falls back to NTSC and the game panics */
+  if (hw.pal) {
+    /* The boot ROM leaves VI running in PAL (equal to the SDK's __VIInit(VI_TVMODE_PAL_INT)), retrace interrupts included.
+     * VIInit only programs VI itself when it is off, and then as NTSC, which a European game refuses to switch from. */
+    static const uint16_t vi[][2] = { { 0, 5 }, { 3, 432 }, { 2, 106 | 75 << 8 }, { 5, 64 | 172 << 7 }, { 4, 380 << 1 }, { 7, 35 + 287 * 2 - 2 }, { 6, 1 + 2 }, { 9, 36 + 287 * 2 - 2 }, { 8, 0 + 2 },
+      { 11, 13 | (619 << 5 & 0xffff) }, { 10, 11 | (617 << 5 & 0xffff) }, { 13, 12 | (618 << 5 & 0xffff) }, { 12, 10 | (620 << 5 & 0xffff) }, { 36, 0x2828 }, { 27, 1 }, { 26, 0x1001 }, { 25, 433 }, { 24, 313 | 0x1000 }, { 1, 0x0101 } };
+    for (size_t k = 0; k < sizeof vi / sizeof *vi; k++) { uint32_t *w = &hw.regs[(0x2000 + 2 * vi[k][0]) >> 2]; const int s = vi[k][0] & 1 ? 0 : 16; *w = (*w & ~(0xffffu << s)) | (uint32_t)vi[k][1] << s; }
+  }
   cpu.msr = 0x2032;                                                  /* FP available, MMU on, recoverable */
   return 1;
 }
