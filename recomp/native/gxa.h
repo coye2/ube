@@ -1,0 +1,13 @@
+/* Translates the console's raw GX command stream into the stream Aurora (github.com/encounter/aurora, MIT) executes:
+ * the same CP/XF/BP commands, with memory addresses replaced by host pointers. */
+#pragma once
+#include "runtime.h"
+typedef struct {
+  void (*commands)(const void *data, uint32_t n);                       /* a batch of whole commands */
+  void (*sync)(void);                                                   /* returns once all commands so far have read what they need from guest memory */
+  void (*before_copy)(void);
+  void (*frame)(uint32_t w, uint32_t h);                                /* the picture was copied out: present it, w x h console pixels */
+} GxaSink;
+void gxa_init(GX *g, const GxaSink *sink);
+void gxa_load_state(const uint32_t *cp, const uint32_t *bp, const uint32_t *xf);   /* start in the middle of a run (captured frames) */
+void gxa_flush(void);

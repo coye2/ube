@@ -1,0 +1,219 @@
+#include "gxa.h"
+#include <stdlib.h>
+/* Aurora's extension commands (include/dolphin/gx/GXAurora.h): 0x50, u16 id, big-endian payload */
+enum { A_ARRAYBASE = 0x10, A_TEXOBJ = 0x30, A_TLUT = 0x31, A_DESTROY_COPY = 0x34, A_COPY_SRC = 0x35, A_COPY_DST = 0x36, A_COPY_DEST = 0x37, A_DISP_SRC = 0x3b };
+#define RAMSIZE (RAM_MASK + 1u)
+static GxaSink sink;
+static uint32_t cp[256], bp[256], xf[0x1100];
+static uint8_t *out; static size_t nout, cout;
+static uint8_t tmem[1 << 20];                                             /* palettes, copied when the game loads them */
+static uint8_t pal[4 << 20]; static size_t npal;                            /* palettes in use by commands that have not run yet */
+static uint32_t tlut_entries[1024]; static uint32_t tex_gen = 1;
+static unsigned tex_dirty = 0xff;
+static struct { uint32_t base, size; } sent[16];
+static struct Max { uint32_t key, max; } maxes[1 << 13];                  /* highest index seen per array: keeps uploads from growing draw by draw */
+static struct Hash { uint32_t addr, size, gen; uint64_t h; } hashes[1 << 12];
+static struct Copy { uint32_t addr, size; uint64_t h; } copies[256]; static int ncopies;
+static uint32_t copy_w, copy_h;
+
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static void put(const void *p, size_t n) {
+  if (nout + n > cout) { cout = (nout + n) * 2 + 65536; if (!(out = realloc(out, cout))) abort(); }
+  memcpy(out + nout, p, n); nout += n;
+}
+static void p8(uint32_t v) { const uint8_t b = (uint8_t)v; put(&b, 1); }
+static void p16(uint32_t v) { const uint8_t b[2] = { (uint8_t)(v >> 8), (uint8_t)v }; put(b, 2); }
+static void p32(uint32_t v) { v = __builtin_bswap32(v); put(&v, 4); }
+static void p64(uint64_t v) { v = __builtin_bswap64(v); put(&v, 8); }
+static void ext(uint32_t id) { p8(0x50); p16(id); }
+void gxa_flush(void) { if (nout) { sink.commands(out, (uint32_t)nout); nout = 0; } }
+static uint64_t hash(uint32_t a, uint32_t n) {
+  uint64_t h = n * 0x9e3779b97f4a7c15ull; const uint8_t *p = ppc_mem + a; uint32_t k = 0;
+  for (; k + 8 <= n; k += 8) { uint64_t v; memcpy(&v, p + k, 8); h = (h ^ v) * 0xff51afd7ed558ccdull; h ^= h >> 32; }
+  for (; k < n; k++) h = (h ^ p[k]) * 0x100000001b3ull;
+  return h;
+}
+static uint64_t cached_hash(uint32_t a, uint32_t n) {                       /* valid until the game invalidates its texture cache or a frame ends */
+  struct Hash *e = &hashes[((a >> 5) * 2654435761u ^ n) >> 7 & 4095];
+  if (e->addr != a || e->size != n || e->gen != tex_gen) { e->addr = a; e->size = n; e->gen = tex_gen; e->h = hash(a, n); }
+  return e->h;
+}
+static uint32_t id32(uint64_t h) { const uint32_t v = (uint32_t)(h ^ h >> 32); return v ? v : 1; }
+
+/* ---- XF: Aurora takes whole matrices / register blocks, the hardware any range ---- */
+static uint32_t shift2(uint32_t v) { float f; memcpy(&f, &v, 4); f -= 2.0f; memcpy(&v, &f, 4); return v; }
+static void xf_block(uint32_t a, uint32_t n) {
+  if (a == 0x101a) {                                                        /* viewport centre: screen (0,0) is 342 on the console, 340 in Aurora */
+    p8(0x10); p32((n - 1) << 16 | a); for (uint32_t k = 0; k < n; k++) p32(k == 3 || k == 4 ? shift2(xf[a + k]) : xf[a + k]);
+    return;
+  }
+  if (a >= 0x1050 && a < 0x1058 && !(xf[0x1012] & 1)) { p8(0x10); p32(a); p32(61); return; }   /* second texture transform switched off = identity (Aurora always applies it) */
+  p8(0x10); p32((n - 1) << 16 | a); for (uint32_t k = 0; k < n; k++) p32(xf[a + k]);
+}
+static void xf_changed(uint32_t a, uint32_t n) {
+  const uint32_t end = a + n;
+  while (a < end) {
+    uint32_t s = a, u = 1;
+    if (a < 0xf0) { s = a / 12 * 12; u = 12; }
+    else if (a < 0x100) { s = 0xf0; u = 12; if (a >= 0xfc) { a = 0x100; continue; } }
+    else if (a >= 0x400 && a < 0x45a) { s = 0x400 + (a - 0x400) / 9 * 9; u = 9; }
+    else if (a >= 0x500 && a < 0x5f0) { s = 0x500 + (a - 0x500) / 12 * 12; u = 12; }
+    else if (a >= 0x5f4 && a < 0x600) { s = 0x5f4; u = 12; }
+    else if (a >= 0x600 && a < 0x680) { s = a & ~15u; u = 16; }
+    else if (a < 0x1000) { a++; continue; }
+    else if (a >= 0x101a && a < 0x1020) { s = 0x101a; u = 6; }
+    else if (a >= 0x1020 && a < 0x1027) { s = 0x1020; u = 7; }
+    xf_block(s, u); a = s + u;
+    if (s == 0x1012) for (uint32_t k = 0; k < 8; k++) xf_block(0x1050 + k, 1);
+  }
+}
+static void xf_write(uint32_t a, const uint8_t *d, uint32_t n) {
+  if (a >= 0x1100) return;
+  if (n > 0x1100 - a) n = 0x1100 - a;
+  for (uint32_t k = 0; k < n; k++) xf[a + k] = be32(d + 4 * k);
+  xf_changed(a, n);
+}
+
+/* ---- textures ---- */
+static uint32_t level_size(uint32_t fmt, uint32_t w, uint32_t h) {
+  static const uint8_t bw[16] = { 8, 8, 8, 4, 4, 4, 4, 0, 8, 8, 4, 0, 0, 0, 8, 0 }, bh[16] = { 8, 4, 4, 4, 4, 4, 4, 0, 8, 4, 4, 0, 0, 0, 8, 0 };
+  if (!bw[fmt]) return 0;
+  return (w + bw[fmt] - 1) / bw[fmt] * ((h + bh[fmt] - 1) / bh[fmt]) * (fmt == 6 ? 64 : 32);
+}
+static void drop_copy(int k) { ext(A_DESTROY_COPY); p64((uint64_t)(uintptr_t)(ppc_mem + copies[k].addr)); copies[k] = copies[--ncopies]; }
+static void bind_texture(int i) {
+  const uint32_t b = (i < 4 ? 0x80u : 0xa0u) + (i & 3), m0 = bp[b], m1 = bp[b + 4], i0 = bp[b + 8], a = (bp[b + 0x14] & 0xffffff) << 5 & RAM_MASK;
+  const uint32_t w = (i0 & 0x3ff) + 1, h = (i0 >> 10 & 0x3ff) + 1, fmt = i0 >> 20 & 15; const int mips = (m0 >> 5 & 3) != 0;
+  uint32_t size = 0, lw = w, lh = h, levels = mips ? ((m1 >> 8 & 0xff) + 15) / 16 + 1 : 1;
+  for (uint32_t l = 0; l < levels && l < 11; l++) { size += level_size(fmt, lw, lh); if (lw == 1 && lh == 1) break; lw = lw > 1 ? lw / 2 : 1; lh = lh > 1 ? lh / 2 : 1; }
+  if (!size || !a || size > RAMSIZE - a) return;
+  for (int k = 0; k < ncopies; k++) if (copies[k].addr == a) { if (cached_hash(a, copies[k].size) != copies[k].h) drop_copy(k); break; }   /* the CPU has overwritten a screen copy */
+  uint64_t content = cached_hash(a, size), id = ((uint64_t)a << 32 | (i0 & 0xffffff)) * 0x9e3779b97f4a7c15ull ^ (uint64_t)levels << 7;
+  const int ci = fmt >= 8 && fmt <= 10;
+  if (ci) {
+    const uint32_t t = bp[b + 0x18], slot = t & 0x3ff, tf = t >> 10 & 3, off = 0x80000 + (slot << 9);
+    uint32_t n = fmt == 8 ? 16 : fmt == 9 ? 256 : 16384; if (tlut_entries[slot] && n > tlut_entries[slot]) n = tlut_entries[slot];
+    if (n > (sizeof tmem - off) / 2) n = (uint32_t)(sizeof tmem - off) / 2;
+    uint64_t ph = 0x9e3779b97f4a7c15ull ^ tf; for (uint32_t k = 0; k < n; k++) ph = (ph ^ (tmem[off + 2 * k] << 8 | tmem[off + 2 * k + 1])) * 0x100000001b3ull;
+    if (npal + 2 * n > sizeof pal) { gxa_flush(); sink.sync(); npal = 0; }
+    uint8_t *const mine = pal + npal; memcpy(mine, tmem + off, 2 * n); npal += (2 * n + 31) & ~31u;
+    ext(A_TLUT); p8(i); p64((uint64_t)(uintptr_t)mine); p32(tf); p16(n); p32(id32(ph ^ n)); p32(id32(ph));
+    id ^= ph * 31;
+  }
+  p8(0x61); p32(b << 24 | m0); p8(0x61); p32((b + 4) << 24 | m1); p8(0x61); p32((b + 8) << 24 | i0);
+  ext(A_TEXOBJ); p8(i); p64((uint64_t)(uintptr_t)(ppc_mem + a)); p32(w); p32(h); p32(fmt); p32(ci ? i : 0); p8(mips); p32(id32(id)); p32(id32(content));
+  tex_dirty &= ~(1u << i);
+}
+static void bind_textures(void) {                                           /* only the maps the TEV stages of this draw sample */
+  unsigned used = 0; const uint32_t gen = bp[0], stages = (gen >> 10 & 15) + 1, ind = gen >> 16 & 7;
+  for (uint32_t s = 0; s < stages; s++) { const uint32_t r = bp[0x28 + s / 2] >> (s & 1 ? 12 : 0); if (r & 0x40) used |= 1u << (r & 7); }
+  for (uint32_t s = 0; s < ind; s++) used |= 1u << (bp[0x27] >> (6 * s) & 7);
+  used &= tex_dirty;
+  for (int i = 0; used; i++, used >>= 1) if (used & 1) bind_texture(i);
+}
+static void tlut_load(uint32_t v) {
+  const uint32_t src = (bp[0x64] & 0x1fffff) << 5 & RAM_MASK, slot = v & 0x3ff, n = (v >> 10 & 0x7ff) * 32, off = 0x80000 + (slot << 9);
+  if (n && n <= RAMSIZE - src && n <= sizeof tmem - off) memcpy(tmem + off, ppc_mem + src, n);
+  tlut_entries[slot] = n / 2; tex_dirty = 0xff;
+}
+
+/* ---- copies out of the frame buffer ---- */
+static void efb_copy(uint32_t v) {
+  const uint32_t x = bp[0x49] & 0x3ff, y = bp[0x49] >> 10 & 0x3ff, w = (bp[0x4a] & 0x3ff) + 1, h = (bp[0x4a] >> 10 & 0x3ff) + 1;
+  if (v & 0x4000) {
+    gxa_flush(); if (sink.before_copy) sink.before_copy();
+    ext(A_DISP_SRC); p32(x); p32(y); p32(w); p32(h); p8(0x61); p32(0x52000000 | (v & 0xffffff));
+    gxa_flush(); sink.sync(); copy_w = w; copy_h = h; sink.frame(w, h);
+    tex_gen++; tex_dirty = 0xff; memset(sent, 0, sizeof sent);
+    return;
+  }
+  const uint32_t tp = v >> 3 & 15, f = tp >> 1 | (tp & 1) << 3, half = v >> 9 & 1, a = (bp[0x4b] & 0xffffff) << 5 & RAM_MASK, dw = w >> half, dh = h >> half;
+  static const uint8_t ctf[16] = { 0x20, 0x28, 0x22, 0x23, 4, 5, 6, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x20, 0x20, 0x20 }, ztf[16] = { 0x30, 0x11, 0x11, 0x13, 0x13, 0x13, 0x16, 0x11, 0x11, 0x39, 0x3a, 0x13, 0x3c, 0x11, 0x11, 0x11 };
+  const uint32_t fmt = (bp[0x43] & 7) == 3 ? ztf[f] : (v >> 15 & 1) && f < 4 ? f : ctf[f];
+  ext(A_COPY_SRC); p32(x); p32(y); p32(w); p32(h);
+  ext(A_COPY_DST); p32(dw); p32(dh); p32(fmt); p8(0);
+  ext(A_COPY_DEST); p64((uint64_t)(uintptr_t)(ppc_mem + a));
+  p8(0x61); p32(0x52000000 | (v & 0xffffff));
+  static const uint8_t base[16] = { 0, 1, 2, 3, 4, 5, 6, 1, 1, 1, 1, 3, 3, 0, 0, 0 };   /* storage size of what the console writes */
+  uint32_t size = level_size(base[f], dw, dh); if (size > RAMSIZE - a) size = RAMSIZE - a;
+  int k = 0; while (k < ncopies && copies[k].addr != a) k++;
+  if (k == 256) { drop_copy(0); k = ncopies; }
+  if (k == ncopies) ncopies++;
+  copies[k] = (struct Copy){ a, size, hash(a, size) };
+  tex_gen++; tex_dirty = 0xff;
+}
+
+static void bp_write(uint32_t v) {
+  const uint32_t r = v >> 24;
+  if (r == 0xfe) { bp[0xfe] = v | 0x1000000; return; }
+  const uint32_t m = bp[0xfe] & 0x1000000 ? bp[0xfe] & 0xffffff : 0xffffff; bp[0xfe] = 0;
+  v = bp[r] = (bp[r] & ~m & 0xffffff) | (v & m);
+  if ((r >= 0x80 && r < 0x9c) || (r >= 0xa0 && r < 0xbc)) { tex_dirty |= 1u << ((r & 3) + (r >= 0xa0 ? 4 : 0)); return; }
+  switch (r) {
+    case 0x45: case 0x47: case 0x48: case 0x64: case 0x49: case 0x4a: case 0x4b: case 0x4d: case 0x4e: case 0x53: case 0x54: return;   /* sync tokens; copy and palette setup */
+    case 0x65: tlut_load(v); return;
+    case 0x66: tex_gen++; tex_dirty = 0xff; return;                        /* texture cache invalidate */
+    case 0x59: p8(0x61); p32(0x59000000 | (-(v & 0x3ff) & 0x3ff) | (-(v >> 10 & 0x3ff) & 0x3ff) << 10); return;   /* scissor offset: Aurora adds it, the console subtracts */
+    case 0x52: efb_copy(v); return;
+    default: p8(0x61); p32(r << 24 | v);
+  }
+}
+
+/* ---- draws ---- */
+static void draw(const GX *g, const uint8_t *q, size_t len) {
+  static const uint8_t comp[8] = { 1, 1, 2, 2, 4, 0, 0, 0 }, color[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
+  const int f = q[0] & 7; const uint32_t count = q[1] << 8 | q[2], vs = gx_vertex_size(g, f), lo = cp[0x50], hi = cp[0x60], A = cp[0x70 + f], B = cp[0x80 + f], C = cp[0x90 + f];
+  if (!count || !vs) return;
+  bind_textures();
+  /* find the highest index used per array: Aurora uploads arrays, so it has to know how long they are */
+  struct { uint8_t arr, off, wide; } ix[24]; int nx = 0; uint32_t o = 0;
+  for (int k = 0; k < 9; k++) o += lo >> k & 1;
+  const uint32_t t[8] = { B, B >> 9, B >> 18, B >> 27, C >> 5, C >> 14, C >> 23, 0 };
+  for (int a = 0; a < 12; a++) {
+    const uint32_t ty = a < 4 ? lo >> (9 + 2 * a) & 3 : hi >> (2 * (a - 4)) & 3; if (!ty) continue;
+    const int nbt3 = a == 1 && (A >> 9 & 1) && A >> 31;
+    if (ty > 1) { for (int n = 0; n < (nbt3 ? 3 : 1); n++) { ix[nx].arr = a; ix[nx].off = o; ix[nx++].wide = ty == 3; o += ty - 1; } continue; }
+    if (a == 0) o += ((A & 1) ? 3 : 2) * comp[A >> 1 & 7];
+    else if (a == 1) o += ((A >> 9 & 1) ? 9 : 3) * comp[A >> 10 & 7];
+    else if (a < 4) o += color[A >> (a == 2 ? 14 : 18) & 7];
+    else { const uint32_t x = a == 4 ? A >> 21 : t[a - 5]; o += ((x & 1) ? 2 : 1) * comp[x >> 1 & 7]; }
+  }
+  uint32_t top[12] = { 0 }; const uint8_t *v = q + 3;
+  for (uint32_t n = 0; n < count; n++, v += vs) for (int k = 0; k < nx; k++) { const uint32_t i = ix[k].wide ? v[ix[k].off] << 8 | v[ix[k].off + 1] : v[ix[k].off]; if (i > top[ix[k].arr] && i != (ix[k].wide ? 0xffffu : 0xffu)) top[ix[k].arr] = i; }
+  for (int k = 0; k < nx; k++) {
+    const int a = ix[k].arr; if (k && ix[k - 1].arr == a) continue;
+    const uint32_t base = cp[0xa0 + a] & RAM_MASK, stride = cp[0xb0 + a] & 0xff, key = base << 7 ^ stride ^ 0x80000000u; struct Max *m = &maxes[key * 2654435761u >> 19];
+    if (m->key != key) { m->key = key; m->max = 0; }
+    if (top[a] > m->max) m->max = top[a];
+    uint32_t size = (m->max + 1) * stride + 36; if (size > RAMSIZE - base) size = RAMSIZE - base;
+    if (sent[a].base == base && sent[a].size >= size) continue;
+    ext(A_ARRAYBASE + a); p64((uint64_t)(uintptr_t)(ppc_mem + base)); p32(size); p8(0); sent[a].base = base; sent[a].size = size;
+  }
+  put(q, len);
+  if (nout > 1 << 20) gxa_flush();
+}
+
+static void on_cmd(void *u, const GX *g, const uint8_t *q, size_t len) {
+  (void)u; const uint8_t op = q[0];
+  if (op == 0x08) {
+    const uint32_t r = q[1], v = be32(q + 2); cp[r] = v;
+    if ((r & 0xf0) != 0xa0) put(q, 6);
+  } else if (op == 0x10) xf_write(q[3] << 8 | q[4], q + 5, (q[1] << 8 | q[2]) + 1);
+  else if (op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38) {          /* XF load from an indexed array */
+    const uint32_t k = 12 + (op - 0x20) / 8, n = (q[3] >> 4) + 1, a = (cp[0xa0 + k] + (q[1] << 8 | q[2]) * (cp[0xb0 + k] & 0xff)) & RAM_MASK;
+    if (4 * n <= RAMSIZE - a) xf_write((q[3] & 15) << 8 | q[4], ppc_mem + a, n);
+  } else if (op == 0x48) { p8(0x48); memset(sent, 0, sizeof sent); }
+  else if (op == 0x61) {
+    const uint32_t v = be32(q + 1);
+    if (v >> 24 == 0x45) { gxa_flush(); sink.sync(); }                       /* draw done: the game may reuse its buffers now */
+    bp_write(v);
+  } else if (op >= 0x80 && op < 0xc0) draw(g, q, len);
+}
+void gxa_load_state(const uint32_t *c, const uint32_t *b, const uint32_t *x) {
+  memcpy(cp, c, sizeof cp); memcpy(xf, x, sizeof xf); memset(bp, 0, sizeof bp);
+  for (int r = 0; r < 256; r++) if ((r & 0xf0) == 0x30 || (r >= 0x50 && r < 0xa0 && !(r & 8)) || (r & 0xf0) == 0xb0) { p8(8); p8(r); p32(cp[r]); }
+  for (uint32_t r = 0; r < 256; r++) { if (r == 0x45 || r == 0x47 || r == 0x48 || r == 0x52 || r == 0x65 || r == 0xfe) bp[r] = b[r] & 0xffffff; else bp_write(r << 24 | (b[r] & 0xffffff)); }
+  if (bp[0x64] && bp[0x65]) tlut_load(bp[0x65]);
+  xf_changed(0, 0x680); xf_changed(0x1000, 0x58);
+}
+void gxa_init(GX *g, const GxaSink *s) { sink = *s; g->on_cmd = on_cmd; }

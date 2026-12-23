@@ -1,4 +1,4 @@
-/* Graphics FIFO: follows the command stream (port of src/gx.js) and hands whole draw calls to a renderer. */
+/* Graphics FIFO: follows the command stream (port of src/gx.js) and hands whole commands to a renderer (gxa.c). */
 #include "runtime.h"
 #include <stdlib.h>
 static const uint8_t COMP[8] = { 1, 1, 2, 2, 4, 0, 0, 0 }, COLOR[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
@@ -29,8 +29,9 @@ static size_t length(const GX *g, const uint8_t *q, size_t n, int *known) {
   return 1;
 }
 static size_t run(GX *g, const uint8_t *p, size_t n, int in_list, size_t *need);
-static void exec(GX *g, const uint8_t *q, int in_list) {
+static void exec(GX *g, const uint8_t *q, size_t len, int in_list) {
   const uint8_t op = q[0];
+  if (g->on_cmd && op && op != 0x40) g->on_cmd(g->user, g, q, len);
   if (op == 0x00 || op == 0x44 || op == 0x48) return;                        /* NOP, invalidate vertex cache */
   if (op == 0x08) { g->cp[q[1]] = u32(q + 2); g->stats.cp++; return; }
   if (op == 0x10) {
@@ -53,9 +54,8 @@ static void exec(GX *g, const uint8_t *q, int in_list) {
     return;
   }
   if (op >= 0x80 && op < 0xc0) {
-    const uint32_t cnt = q[1] << 8 | q[2], vs = gx_vertex_size(g, op & 7);
+    const uint32_t cnt = q[1] << 8 | q[2];
     g->stats.draws++; g->stats.vertices += cnt;
-    if (g->on_draw) g->on_draw(g->user, g, op, cnt, vs, q + 3);
     return;
   }
   g->stats.bad++;                                                           /* unknown: drop the byte and resync */
@@ -66,7 +66,7 @@ static size_t run(GX *g, const uint8_t *p, size_t n, int in_list, size_t *need) 
   while (at < n) {
     int known; const size_t len = length(g, p + at, n - at, &known);
     if (!known || len > n - at) { *need = len; break; }
-    exec(g, p + at, in_list); at += len;
+    exec(g, p + at, len, in_list); at += len;
   }
   return at;
 }

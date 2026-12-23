@@ -25,7 +25,7 @@ typedef struct GX {
   uint8_t *q; size_t n, cap, need;
   struct { uint64_t bytes, vertices; uint32_t draws, bp, cp, xf, lists, draw_done, tokens, xfb_copies, bad; } stats;
   void (*on_bp)(void *u, uint32_t reg, uint32_t v);
-  void (*on_draw)(void *u, const struct GX *g, uint32_t op, uint32_t count, uint32_t vsize, const uint8_t *data);
+  void (*on_cmd)(void *u, const struct GX *g, const uint8_t *q, size_t len);   /* every whole command, display lists expanded, before it takes effect here */
   void (*on_frame)(void *u, const struct GX *g);                      /* EFB -> XFB copy */
   void *user;
 } GX;

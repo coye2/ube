@@ -1,0 +1,21 @@
+/* The window and renderer (view.cpp, built on Aurora). Plain C interface, so the game can load it as a library. */
+#pragma once
+#include <stdint.h>
+#ifdef _WIN32
+#define VIEW_API __declspec(dllexport)
+#else
+#define VIEW_API __attribute__((visibility("default")))
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+VIEW_API int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int level, const char *text));   /* 1 = ready */
+VIEW_API void view_commands(const void *data, uint32_t n);
+VIEW_API void view_sync(void);
+VIEW_API int view_frame(uint32_t w, uint32_t h);                          /* present and start the next frame; 0 = the user closed the window */
+VIEW_API void view_before_copy(void);
+VIEW_API int view_shot(const char *path);                                 /* saves the next presented frame as .ppm */
+VIEW_API void view_close(void);
+#ifdef __cplusplus
+}
+#endif

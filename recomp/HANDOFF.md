@@ -134,7 +134,16 @@ reruns on every new deployed build. Crashes and hangs are reported by the progra
    Found on the way: __builtin_setjmp is broken on Win64/clang (`jump.h`); PAL needs VI running at boot (`rt_boot`).
 1. Watch loop: with `-Watch` on the PC, push here, wait about 2 min (runtime-only change) or 5 min (generated code changed),
    then read the newest `recomp-pc` rows with stage `run`.
-2. Window + renderer: SDL window, `gx.on_draw` → GPU. Indexed XF loads (0x20–0x38) are skipped in `gx.c` and needed here.
+2. Picture, through **Aurora** (github.com/encounter/aurora, MIT, tested at commit f77492f). Done and tested on Linux with a software GPU:
+   - `native/gxa.c` translates the raw FIFO (hook `GX.on_cmd`) into Aurora's stream: CP/XF/BP pass through; array bases, textures, palettes
+     and copy destinations become host pointers; indexed XF loads and display lists are expanded. Differences it covers: viewport origin
+     340 vs 342, scissor offset sign, XF writes only in whole blocks, dual-texture switch (XF 0x1012), palettes snapshotted, array sizes from the indices used.
+   - `native/view.cpp` + `view.h`: window / headless, frame pacing hooks, screenshots; plain C interface so it can be a DLL.
+   - `native/view/fifoplay.c` draws captured frames offline; `test/gxa-scene.mjs` makes a synthetic scene + reference and compares.
+     (Link recipe: build Aurora's `simple` example with DVD/CARD/THP off, then link gxa.o gx.o fifoplay.o view.o in place of simple.c.o.)
+   - The frame captured by the phone (D1 gamefiles capture/*) is an all-black loading frame: no use as a picture test.
+   To do: build view as a Windows DLL (Aurora needs MSVC or clang-cl + the prebuilt Dawn package: GitHub Actions windows runner), load it from
+   `main.c`, run at the game's pace, send a small screenshot with the PC report. Then fix what looks wrong in the real game.
 3. SI controller input, audio out, memory card (EXI EXT).
 4. Speed: measure first (`tick_every`, guest registers in locals per block).
 
