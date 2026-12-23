@@ -33,10 +33,39 @@
   #copy { display:none; width:100%; margin-top:14px; padding:14px; border:0; border-radius:14px; background:var(--acc); color:#fff; font:600 17px -apple-system, system-ui, sans-serif; }
   #copy.show { display:block; }
   #copybox { width:100%; height:160px; margin-top:10px; display:none; background:var(--card); color:var(--ink); border-radius:12px; border:0; padding:10px; font:12px ui-monospace, Menlo, monospace; }
+  #screen { margin: 0 -20px 12px; }
+  #tv { display:block; width:100%; aspect-ratio: 640 / 480; background:#000; image-rendering: pixelated; }
+  #tvinfo { color:var(--dim); font-size:12px; text-align:center; margin:4px 0 0; min-height:1.2em; }
+  #pad { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; gap:10px; padding:10px 14px 0; user-select:none; -webkit-user-select:none; touch-action:none; }
+  .stick { width:132px; height:132px; border-radius:50%; background:#24203a; position:relative; touch-action:none; }
+  .stick i { position:absolute; left:50%; top:50%; width:58px; height:58px; margin:-29px 0 0 -29px; border-radius:50%; background:#5a5480; }
+  .face { position:relative; width:150px; height:132px; justify-self:end; }
+  .face button, .mid button, .shoulders button { border:0; color:#fff; font:700 17px -apple-system, system-ui, sans-serif; touch-action:none; }
+  .face button { position:absolute; border-radius:50%; }
+  .fa { width:68px; height:68px; right:30px; top:34px; background:#1aa060; font-size:22px !important; }
+  .fb { width:44px; height:44px; left:6px; top:70px; background:#d8344a; }
+  .fx { width:44px; height:44px; right:0; top:0; background:#6f6a8c; }
+  .fy { width:44px; height:44px; left:30px; top:4px; background:#6f6a8c; }
+  .mid { display:flex; flex-direction:column; gap:10px; align-items:center; }
+  .mid button { width:64px; height:32px; border-radius:16px; background:#3a3558; font-size:13px; }
+  .shoulders { display:flex; justify-content:space-between; padding:6px 14px 0; gap:10px; }
+  .shoulders button { flex:1; height:40px; border-radius:12px; background:#3a3558; }
+  .pressed { filter: brightness(1.6); }
 </style>
 </head>
 <body>
+<div id="banner" hidden style="position:fixed;left:0;right:0;top:0;z-index:99;padding:22px 16px calc(22px + env(safe-area-inset-top)) 16px;padding-top:calc(22px + env(safe-area-inset-top));font:700 26px/1.25 -apple-system,system-ui,sans-serif;text-align:center;white-space:pre-line;color:#fff;background:#1f6feb;box-shadow:0 4px 18px rgba(0,0,0,.35)"></div>
 <main>
+  <section id="screen" hidden>
+    <canvas id="tv" width="320" height="240"></canvas>
+    <p id="tvinfo"></p>
+    <div class="shoulders"><button data-b="64">L</button><button data-b="16">Z</button><button data-b="32">R</button></div>
+    <div id="pad">
+      <div class="stick" id="stick"><i></i></div>
+      <div class="mid"><button data-b="4096">START</button><button id="cmode">C-stick</button></div>
+      <div class="face"><button class="fy" data-b="2048">Y</button><button class="fx" data-b="1024">X</button><button class="fb" data-b="512">B</button><button class="fa" data-b="256">A</button></div>
+    </div>
+  </section>
   <h1>GC Recomp</h1>
   <p class="lead"><small style="opacity:.6">build __BUILD__</small><br>Pick your own GameCube disc image (.iso / .gcm / .ciso) or a .dol. It is saved on this device so later runs start by themselves. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
   <label class="drop"><input id="file" type="file"><strong>Choose a game file</strong><span>.iso, .gcm, .ciso or .dol</span></label>
@@ -158,7 +187,62 @@
     });
   }
 
-  const CAPTURE_V = '4'; // bump to ask the phone for a new captured frame
+  const CAPTURE_V = '6'; // bump to ask the phone for a new captured frame
+  // Big banner for the frame capture, so it's obvious when the page can be closed
+  let bannerTimer = null;
+  function banner(text, color = '#1f6feb') { const b = $('#banner'); b.hidden = !text; b.textContent = text || ''; b.style.background = color; }
+  function captureCountdown(start) {
+    clearInterval(bannerTimer);
+    bannerTimer = setInterval(() => { const s = Math.round((Date.now() - start) / 1000); banner(`📸 Capturing a frame… ${s} s\nKeep this page open`); }, 1000);
+  }
+  // ---- controller: touch buttons + stick, keyboard, Bluetooth gamepads -> port 1 (sent to the game threads) ----
+  let curWorker = null;
+  const pad = { touch: 0, keys: 0, sx: 0x80, sy: 0x80, cx: 0x80, cy: 0x80, cmode: false };
+  let lastSent = '';
+  function sendPad() {
+    let b = pad.touch | pad.keys, sx = pad.sx, sy = pad.sy, cx = pad.cx, cy = pad.cy, l = b & 64 ? 255 : 0, r = b & 32 ? 255 : 0;
+    const k = pad.keys; if (k & 0x10000) sx = 0; if (k & 0x20000) sx = 255; if (k & 0x40000) sy = 255; if (k & 0x80000) sy = 0;
+    for (const gp of navigator.getGamepads?.() ?? []) {
+      if (!gp || !gp.connected) continue;
+      const B = (i) => gp.buttons[i]?.pressed, ax = (i) => Math.round(128 + 127 * Math.max(-1, Math.min(1, gp.axes[i] ?? 0)));
+      if (B(0)) b |= 256; if (B(1)) b |= 512; if (B(2)) b |= 1024; if (B(3)) b |= 2048; if (B(4)) b |= 16; if (B(5)) b |= 16; if (B(9)) b |= 4096;
+      if (B(12)) b |= 8; if (B(13)) b |= 4; if (B(14)) b |= 1; if (B(15)) b |= 2;
+      const lt = gp.buttons[6]?.value ?? 0, rt = gp.buttons[7]?.value ?? 0; if (lt > 0.1) { l = Math.round(lt * 255); if (lt > 0.9) b |= 64; } if (rt > 0.1) { r = Math.round(rt * 255); if (rt > 0.9) b |= 32; }
+      if (Math.abs(gp.axes[0] ?? 0) > 0.15 || Math.abs(gp.axes[1] ?? 0) > 0.15) { sx = ax(0); sy = 255 - ax(1); }
+      if (Math.abs(gp.axes[2] ?? 0) > 0.15 || Math.abs(gp.axes[3] ?? 0) > 0.15) { cx = ax(2); cy = 255 - ax(3); }
+    }
+    const v = [b & 0x1f7f, sx, sy, cx, cy, l, r], key = v.join();
+    if (key !== lastSent && curWorker) { lastSent = key; curWorker.postMessage({ pad: v }); }
+  }
+  (function loop() { sendPad(); requestAnimationFrame(loop); })();
+  for (const el of document.querySelectorAll('#screen [data-b]')) {
+    const bit = +el.dataset.b;
+    const on = (e) => { e.preventDefault(); pad.touch |= bit; el.classList.add('pressed'); };
+    const off = (e) => { e.preventDefault(); pad.touch &= ~bit; el.classList.remove('pressed'); };
+    el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+  }
+  { const st = $('#stick'), knob = st.querySelector('i'); let id = null;
+    const move = (e) => { const r = st.getBoundingClientRect(), R = r.width / 2; let dx = (e.clientX - r.left - R) / R, dy = (e.clientY - r.top - R) / R;
+      const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
+      knob.style.transform = `translate(${dx * R * 0.6}px, ${dy * R * 0.6}px)`;
+      const x = Math.round(128 + 127 * dx), y = Math.round(128 - 127 * dy);
+      if (pad.cmode) { pad.cx = x; pad.cy = y; } else { pad.sx = x; pad.sy = y; } };
+    st.addEventListener('pointerdown', (e) => { e.preventDefault(); id = e.pointerId; st.setPointerCapture(id); move(e); });
+    st.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e); });
+    const end = (e) => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; pad.sx = pad.sy = pad.cx = pad.cy = 0x80; };
+    st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
+    $('#cmode').addEventListener('click', () => { pad.cmode = !pad.cmode; $('#cmode').textContent = pad.cmode ? 'Main stick' : 'C-stick'; $('#cmode').classList.toggle('pressed', pad.cmode); });
+  }
+  { const K = { ArrowLeft: 0x10000, ArrowRight: 0x20000, ArrowUp: 0x40000, ArrowDown: 0x80000, x: 256, z: 512, s: 1024, a: 2048, Enter: 4096, q: 64, w: 32, e: 16, i: 8, k: 4, j: 1, l: 2 };
+    addEventListener('keydown', (e) => { const b = K[e.key]; if (b) { pad.keys |= b; e.preventDefault(); } });
+    addEventListener('keyup', (e) => { const b = K[e.key]; if (b) pad.keys &= ~b; }); }
+  function startPlay() {
+    $('#screen').hidden = false;
+    const tv = $('#tv');
+    let canvas = null; try { canvas = tv.transferControlToOffscreen(); } catch { $('#tvinfo').textContent = 'This browser cannot draw from a worker (OffscreenCanvas).'; }
+    run({ stored: true, play: true, canvas, scale: 0.5 });
+  }
+
   function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
@@ -169,7 +253,9 @@
         $('#status').className = 'err'; $('#status').textContent = m.error;
         lastReport = `GC Recomp error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
       }
-      if (m.status) $('#status').textContent = m.status;
+      if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}`, m.gpu); }
+      if (m.gpu) { const g = m.gpu; $('#tvinfo').textContent = g.error ? 'Renderer error: ' + g.error : `${g.fps} fps · ${g.draws.toLocaleString()} draws · ${g.tris.toLocaleString()} triangles (software renderer, half resolution)`; }
+      if (m.status) { $('#status').textContent = m.status; if (/captured frame/i.test(m.status)) { clearInterval(bannerTimer); banner('📤 Sending the captured frame…\nKeep this page open', '#bf8700'); } }
       if (m.done) {
         const s = m.stats;
         $('#status').className = 'ok';
@@ -190,13 +276,15 @@
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
           </div>`;
         lastReport = reportText(m); $('#copy').classList.add('show');
-        if (m.probe?.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} note(`Captured frame sent to your private storage ✓ (${(m.probe.captured.ramGz / 1048576).toFixed(1)} MB)`); }
+        if (m.probe?.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} note(`Captured frame sent to your private storage ✓ (${(m.probe.captured.ramGz / 1048576).toFixed(1)} MB)`); clearInterval(bannerTimer); banner('✅ Captured frame sent!\nYou can close this page now', '#1a7f37'); }
+        else if (bannerTimer) { clearInterval(bannerTimer); bannerTimer = null; banner('⚠️ Run ended without a captured frame\nYou can close this page', '#cf222e'); }
         sendReport('probe', lastReport, { probe: m.probe, stats: m.stats });
         if (!msg.file) w.terminate();
       }
     };
     w.onerror = (e) => { $('#status').className = 'err'; $('#status').textContent = 'Worker error: ' + (e.message || 'unknown'); sendReport('error', 'Worker error: ' + (e.message || 'unknown'), null); };
-    w.postMessage(msg);
+    curWorker = w;
+    w.postMessage(msg, msg.canvas ? [msg.canvas] : []);
   }
 
   $('#file').addEventListener('change', (ev) => ev.target.files[0] && run({ file: ev.target.files[0] }));
@@ -232,7 +320,8 @@
         $('#autoinfo').textContent = `Hands-free: the saved game (${(m.stored / 1048576).toFixed(0)} MB) runs on open and after every deploy, and reports go to Claude. Keep this page open; the screen stays on.`;
         $('#status').textContent = 'Running the lab tests on this device…';
         let wantCapture = false; try { wantCapture = localStorage.getItem('captureV') !== CAPTURE_V; } catch {}
-        quietLab().then(sendCodeOnce).then(() => run({ stored: true, capture: wantCapture }));
+        if (q.has('probe')) quietLab().then(sendCodeOnce).then(() => { if (wantCapture) captureCountdown(Date.now()); run({ stored: true, capture: wantCapture }); });
+        else quietLab().then(sendCodeOnce).then(startPlay);   // default: play the saved game on screen
       }
     };
     w.postMessage({ check: true });

@@ -15,7 +15,12 @@ export class GX {
     this.bp = new Uint32Array(m.buffer, m.byteOffset + 0x400, 256);
     this.xf = new Uint32Array(m.buffer, m.byteOffset + 0x800, 0x1100);
     this.cap = new Int32Array(m.buffer, m.byteOffset + 0xA000, 4);
-    this.capMax = m.byteLength - 0xA010;
+    this.capMax = Math.min(m.byteLength, 0x220000) - 0xA010;
+    // live frames for the on-screen renderer @0x220000: header Int32 [state 0 idle/1 recording/2 ready (renderer busy), length, seq, enabled],
+    // snapshot of cp/bp/xf at the frame's start @+0x10, FIFO bytes @+0x5000
+    this.liveOk = m.byteLength >= 0x440000;
+    this.live = this.liveOk ? new Int32Array(m.buffer, m.byteOffset + 0x220000, 4) : new Int32Array(4);
+    this.liveMax = 0x220000 - 0x5000;
     this.q = []; this.skip = 0;
     this.stats = { bytes: 0, draws: 0, vertices: 0, bp: 0, cp: 0, xf: 0, lists: 0, drawDone: 0, tokens: 0, bad: 0, badOps: [] };
     this.onBP = null;            // (reg, value) => void
@@ -30,6 +35,11 @@ export class GX {
   }
   armCapture(skipFrames) { this.cap[0] = 1; this.cap[1] = 0; this.cap[2] = skipFrames; this.cap[3] = 0; }
   frameDone() {
+    const L = this.live;
+    if (this.liveOk && L[3]) {                         // on-screen renderer: publish the finished frame, record the next one
+      if (L[0] === 1) { L[0] = 2; Atomics.add(L, 2, 1); Atomics.notify(L, 2); }
+      else if (L[0] === 0) { this.mem.copyWithin(0x220010, 0, 0x4c00); L[1] = 0; L[0] = 1; }
+    }
     const c = this.cap; if (c[0] === 0 || c[0] === 3) return;
     c[3]++;
     if (c[0] === 1 && c[3] >= c[2]) { this.mem.copyWithin(0x5000, 0, 0x4c00); c[0] = 2; c[1] = 0; }
@@ -43,6 +53,7 @@ export class GX {
     for (let i = size - 1; i >= 0; i--) {
       const b = (v >>> (i * 8)) & 0xff;
       if (c[0] === 2) { if (c[1] < this.capMax) this.mem[0xA010 + c[1]++] = b; else c[0] = 3; }
+      const L = this.live; if (L[0] === 1) { if (L[1] < this.liveMax) this.mem[0x225000 + L[1]++] = b; else L[0] = 0; }
       if (this.skip > 0) { this.skip--; continue; }
       this.q.push(b);
       this.step(this.q, false);

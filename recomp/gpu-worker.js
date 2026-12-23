@@ -1,0 +1,38 @@
+// On-screen renderer (first version: software). The game threads publish one finished frame at a time into the
+// live slot of the GX shared area (see src/gx.js); this worker replays it with GXRaster against the live guest RAM
+// and draws the EFB->XFB copy onto the page's canvas. While it renders, the game skips recording frames.
+import { GXRaster } from './src/gx-raster.js';
+import { RAM_BASE, GXS_BASE } from './src/ppc.js';
+
+self.onmessage = ({ data }) => {
+  const { memory, canvas, scale = 0.5 } = data;
+  const buf = memory.buffer, ctx = canvas.getContext('2d');
+  const ram = new Uint8Array(buf, RAM_BASE, 0x1800000);
+  const L = new Int32Array(buf, GXS_BASE + 0x220000, 4);
+  const u8 = new Uint8Array(buf);
+  let seq = Atomics.load(L, 2), frames = 0, t0 = performance.now(), g = null;
+  Atomics.store(L, 0, 0); Atomics.store(L, 3, 1);                 // enable: the game starts recording frames
+  for (;;) {
+    Atomics.wait(L, 2, seq, 1000);
+    const now = Atomics.load(L, 2);
+    if (now === seq || Atomics.load(L, 0) !== 2) continue;
+    seq = now;
+    const len = L[1];
+    const state = u8.slice(GXS_BASE + 0x220010, GXS_BASE + 0x220010 + 0x4c00);
+    const fifo = u8.slice(GXS_BASE + 0x225000, GXS_BASE + 0x225000 + len);
+    Atomics.store(L, 0, 0);                                       // copied: the game may record the next frame
+    try {
+      g ??= new GXRaster(ram, state, { scale });
+      g.reset(state);
+      g.run(fifo);
+      const f = g.frames[g.frames.length - 1];
+      if (f) {
+        if (canvas.width !== f.w || canvas.height !== f.h) { canvas.width = f.w; canvas.height = f.h; }
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(f.img.buffer, f.img.byteOffset, f.w * f.h * 4), f.w, f.h), 0, 0);
+      }
+      frames++;
+      const dt = performance.now() - t0;
+      if (dt > 2000) { self.postMessage({ fps: +(frames * 1000 / dt).toFixed(1), draws: g.stats.draws, tris: g.stats.tris }); frames = 0; t0 = performance.now(); }
+    } catch (e) { self.postMessage({ error: String(e.message ?? e) }); }
+  }
+};

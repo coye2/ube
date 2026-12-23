@@ -60,6 +60,7 @@ export class Hardware {
     else if (r === 0xcc005014) w |= 1;                               // AR_MODE (0x5016) bit 0: ARAM controller ready
     else if (r === 0xcc005004) w = this.dspMailFull ? this.dspMail : 0; // DSP->CPU mailbox (hi|lo)
     else if (r === 0xcc005000) w = 0;                                // CPU->DSP mailbox: DSP always ready
+    if (r === 0xcc006404) { const sr = this.word(0xcc006438); this.setWord(0xcc006438, sr & ~0x20000000); this.siRdstUpdate(); } // reading port 1's input clears RDST0
     const v = extract(w, a, size);
     if (r === 0xcc005004 && (size === 4 || (size === 2 && (a & 2)))) { this.dspMailFull = false; this.dspNext(); } // reading the low half pops the mail
     return v;
@@ -80,7 +81,56 @@ export class Hardware {
     else if (r === 0xcc00601c) this.diWrite(nw);
     else if (r === 0xcc006000) this.setWord(r, (old & ~(nw & 0x54)) | (nw & 0x2a)); // DISR: ack (w1c) interrupt bits, keep masks
     else if (r === 0xcc005008) this.dspCrWrite(a, size, v, old);
-    else if (r === 0xcc005028 && (size === 4 || (a & 2))) this.aramDma(nw); // starts on the low-half write (the SDK writes 0x5028 then 0x502A)
+    else if (r === 0xcc005028 && (size === 4 || (a & 2))) this.aramDma(nw);
+    else if (r === 0xcc006434) this.siComcsr(nw, old);
+    else if (r === 0xcc006438) this.setWord(r, old & ~(nw & 0x0f0f0f0f));            // SISR error bits are write-1-to-clear // starts on the low-half write (the SDK writes 0x5028 then 0x502A)
+  }
+
+  // ---- SI: controller port 1 has a standard controller (state from the page, shared memory GXS_PAD); ports 2-4 are empty ----
+  pad() {
+    const g = this.gx.mem, P = g.byteLength > 0x9f20 ? new Int32Array(g.buffer, g.byteOffset + 0x9f00, 7) : null;
+    return P ? { b: P[0] & 0x1f7f, sx: P[1] || 0x80, sy: P[2] || 0x80, cx: P[3] || 0x80, cy: P[4] || 0x80, l: P[5], r: P[6] } : { b: 0, sx: 0x80, sy: 0x80, cx: 0x80, cy: 0x80, l: 0, r: 0 };
+  }
+  siComcsr(nw, old) {
+    let v = (nw & ~0x80000000) | (old & 0x80000000 & ~nw);           // TCINT write-1-to-clear
+    if (nw & 1) {                                                       // TSTART: command bytes in the I/O buffer at 0x6480
+      const ch = (nw >>> 1) & 3, inLen = ((nw >>> 8) & 0x7f) || 128;
+      const io = (k) => (this.word(0xcc006480 + (k & ~3)) >>> (24 - 8 * (k & 3))) & 0xff;
+      const cmd = io(0), p = this.pad(), out = [];
+      if (ch === 0) {
+        if (cmd === 0x00 || cmd === 0xff) out.push(0x09, 0x00, 0x00);  // ID: standard controller
+        else if (cmd === 0x41 || cmd === 0x42) out.push(0x00, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00, 0x00, 0x00); // origin / calibrate
+        else if (cmd === 0x40) { const w = this.siPoll(p); for (const x of w) for (let k = 0; k < 4; k++) out.push((x >>> (24 - 8 * k)) & 0xff); }
+      }
+      if (out.length) {
+        for (let k = 0; k < Math.min(inLen, 128); k += 4) {
+          let wv = 0; for (let j = 0; j < 4; j++) wv |= (out[k + j] ?? 0) << (24 - 8 * j);
+          this.setWord(0xcc006480 + k, wv >>> 0);
+        }
+        v &= ~0x08000000;                                               // no COMERR
+      } else {
+        v |= 0x08000000;                                                // COMERR: nobody answered
+        this.setWord(0xcc006438, this.word(0xcc006438) | (0x08000000 >>> (8 * ch))); // NOREPn
+      }
+      v = (v & ~1) | 0x80000000;                                        // transfer done: TCINT
+    }
+    this.setWord(0xcc006434, v >>> 0);
+    this.siRdstUpdate();
+  }
+  // Response to polling command 0x40 (analog mode 3): buttons | 0x80 ("origin"), stick X/Y, C-stick X/Y, L, R
+  siPoll(p) { return [(((p.b | 0x80) << 16) | (p.sx << 8) | p.sy) >>> 0, ((p.cx << 24) | (p.cy << 16) | (p.l << 8) | p.r) >>> 0]; }
+  siVblank() {
+    const poll = this.word(0xcc006430);
+    if (!(poll & 0x80)) return;                                         // EN0: polling port 1
+    const [hi, lo] = this.siPoll(this.pad());
+    this.setWord(0xcc006404, hi); this.setWord(0xcc006408, lo);
+    this.setWord(0xcc006438, this.word(0xcc006438) | 0x20000000);       // RDST0
+    for (let ch = 1; ch < 4; ch++) if (poll & (0x80 >>> ch)) this.setWord(0xcc006438, this.word(0xcc006438) | (0x08000000 >>> (8 * ch))); // NOREP
+    this.siRdstUpdate();
+  }
+  siRdstUpdate() {                                                      // COMCSR RDSTINT mirrors any channel's RDST
+    const sr = this.word(0xcc006438), cs = this.word(0xcc006434);
+    this.setWord(0xcc006434, ((cs & ~0x20000000) | (sr & 0x20202020 ? 0x20000000 : 0)) >>> 0);
   }
 
   // ---- EXI: channel c at 0xCC006800 + c*0x14: CSR, MAR, LENGTH, CR, DATA ----
@@ -234,6 +284,7 @@ export class Hardware {
     const disr = w(0xcc006000); if (((disr & 0x10) && (disr & 0x8)) || ((disr & 0x4) && (disr & 0x2)) || ((disr & 0x40) && (disr & 0x20))) c |= INT.DI;
     for (let k = 0; k < 3; k++) { const s = w(0xcc006800 + 0x14 * k); if (((s & 2) && (s & 1)) || ((s & 8) && (s & 4)) || ((s & 0x800) && (s & 0x400))) c |= INT.EXI; }
     const aicr = w(0xcc006c00); if ((aicr & 8) && (aicr & 4)) c |= INT.AI;
+    const sic = w(0xcc006434); if (((sic & 0x80000000) && (sic & 0x40000000)) || ((sic & 0x20000000) && (sic & 0x10000000))) c |= INT.SI;
     if ((this.peIsr & 4) && (this.peIsr & 1)) c |= INT.PE_TOKEN;
     if ((this.peIsr & 8) && (this.peIsr & 2)) c |= INT.PE_FINISH;
     const dcr = w(0xcc005008) & 0xffff; if (((dcr & 0x80) && (dcr & 0x100)) || ((dcr & 0x20) && (dcr & 0x40)) || ((dcr & 0x8) && (dcr & 0x10))) c |= INT.DSP;
@@ -249,6 +300,7 @@ export class Hardware {
       const cr = this.word(0xcc006c00);
       if ((cr & 0x10) && this.ai.playing) { const n = this.aiCount(), it = this.word(0xcc006c0c) >>> 0; if (n >= it && !this.ai.fired) { this.ai.fired = true; this.setWord(0xcc006c00, cr | 8); } else if (n < it) this.ai.fired = false; }
       for (let k = 0; k < 4; k++) { const a = 0xcc002030 + 4 * k, d = this.word(a); if (d & 0x10000000) this.setWord(a, d | 0x80000000); }
+      this.siVblank();
     }
   }
   pending() { return this.cause() & this.word(0xcc003004); }
