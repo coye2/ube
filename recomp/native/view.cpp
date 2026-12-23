@@ -283,7 +283,7 @@ int view_frame(uint32_t w, uint32_t h) {
   if (s_frame && s_menu_ok && s_picture) ui_picture(s_picture, s_zoom);
   s_picture = 0;
   if (net.state) { static int was; OnlineState o; net.state(&o); if (o.state != was) { if (o.state == ONLINE_PLAYING) ui_note("Your friend is here: they press Start to join"); else if (was == ONLINE_PLAYING) ui_note(o.message[0] ? o.message : "Your friend left"); if (s_log) s_log(2, ("online: state " + std::to_string(o.state) + " code " + o.code + " " + o.message).c_str()); was = o.state; }
-    static Uint64 next; const Uint64 t = SDL_GetTicks(); if (o.state == ONLINE_PLAYING && t >= next) { next = t + 5000; char m[160]; std::snprintf(m, sizeof m, "online: ping %d ms, %d x %d, %d fps, %d kbit/s, %.1f ms to pack", o.ping_ms, o.width, o.height, o.fps, o.kbps, o.encode_ms); if (s_log) s_log(2, m); } }
+    static Uint64 next; const Uint64 t = SDL_GetTicks(); if (o.state == ONLINE_PLAYING && t >= next) { next = t + 5000; char m[160]; std::snprintf(m, sizeof m, "online: ping %d ms, %d x %d, %d fps (game %.0f), %d kbit/s, %.1f ms to pack", o.ping_ms, o.width, o.height, o.fps, aurora_get_fps(), o.kbps, o.encode_ms); if (s_log) s_log(2, m); } }
   else if (static bool once = false; !once) { once = true; if (std::getenv("MAGMA_HOST")) net_start(); }
   if (s_frame && s_menu_ok) ui_overlay(s_skipping);
   if (s_frame) aurora_end_frame();

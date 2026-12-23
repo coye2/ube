@@ -163,7 +163,7 @@ static void to_yuv(const Pic &p, vpx_image_t *im) {
   }
 }
 static void encoding() {
-  static const int SIZE[][2] = {{1280, 720}, {960, 540}, {640, 360}}; int size = 0; vpx_codec_ctx_t enc{}; bool open = false; vpx_codec_enc_cfg_t cfg{}; vpx_image_t *im = nullptr; Pic p; uint32_t rate = 0, slow = 0, count = 0, bytes = 0; double t0 = now_ms(), avg = 0, since = t0; const double epoch = now_ms(); std::shared_ptr<Guest> last;
+  static const int SIZE[][2] = {{1280, 720}, {960, 540}, {640, 360}}; int size = 0; vpx_codec_ctx_t enc{}; bool open = false; vpx_codec_enc_cfg_t cfg{}; vpx_image_t *im = nullptr; Pic p; int speed = 9; uint32_t since_speed = 0; uint32_t rate = 0, slow = 0, count = 0, bytes = 0; double t0 = now_ms(), avg = 0, since = t0; const double epoch = now_ms(); std::shared_ptr<Guest> last;
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
   while (s_run) {
     { std::unique_lock<std::mutex> l(s_m); s_cv.wait_for(l, std::chrono::milliseconds(200), [] { return s_have || !s_run; }); if (!s_have) continue; std::swap(p, s_next[0]); std::swap(s_next[0], s_next[1]); s_have--; } s_busy = false;                  /* the next picture may already come while this one is packed */
@@ -174,7 +174,7 @@ static void encoding() {
       vpx_codec_enc_config_default(vpx_codec_vp8_cx(), &cfg, 0); cfg.g_w = SIZE[size][0]; cfg.g_h = SIZE[size][1]; cfg.g_timebase = {1, 90000}; cfg.g_threads = (unsigned)std::clamp((int)std::thread::hardware_concurrency() / 3, 1, 4); cfg.g_lag_in_frames = 0; cfg.g_error_resilient = 0; cfg.rc_end_usage = VPX_CBR; cfg.rc_target_bitrate = rate = want;
       cfg.rc_min_quantizer = 4; cfg.rc_max_quantizer = 56; cfg.rc_undershoot_pct = 100; cfg.rc_overshoot_pct = 15; cfg.rc_buf_initial_sz = 200; cfg.rc_buf_optimal_sz = 250; cfg.rc_buf_sz = 400; cfg.rc_dropframe_thresh = 0; cfg.kf_mode = VPX_KF_DISABLED;
       if (vpx_codec_enc_init(&enc, vpx_codec_vp8_cx(), &cfg, 0) != VPX_CODEC_OK) { set_state(ONLINE_FAILED, "The video encoder did not start."); s_busy = false; return; }
-      vpx_codec_control(&enc, VP8E_SET_CPUUSED, -10); vpx_codec_control(&enc, VP8E_SET_STATIC_THRESHOLD, 100); vpx_codec_control(&enc, VP8E_SET_TOKEN_PARTITIONS, 2); vpx_codec_control(&enc, VP8E_SET_NOISE_SENSITIVITY, 0); vpx_codec_control(&enc, VP8E_SET_MAX_INTRA_BITRATE_PCT, 600);
+      vpx_codec_control(&enc, VP8E_SET_CPUUSED, -speed); vpx_codec_control(&enc, VP8E_SET_STATIC_THRESHOLD, 100); vpx_codec_control(&enc, VP8E_SET_TOKEN_PARTITIONS, 2); vpx_codec_control(&enc, VP8E_SET_NOISE_SENSITIVITY, 0); vpx_codec_control(&enc, VP8E_SET_MAX_INTRA_BITRATE_PCT, 600);
       if (im) vpx_img_free(im); im = vpx_img_alloc(nullptr, VPX_IMG_FMT_I420, cfg.g_w, cfg.g_h, 32); open = true; s_key = true; avg = 0; slow = 0;
     } else if (want > rate * 21 / 20 || want < rate * 19 / 20) { cfg.rc_target_bitrate = rate = want; vpx_codec_enc_config_set(&enc, &cfg); }
     to_yuv(p, im); const int64_t pts = (int64_t)((p.at - epoch) * 90); static int64_t lastp = -1; const int64_t t = std::max(pts, lastp + 1); lastp = t; const bool key = s_key.exchange(false);
@@ -182,7 +182,10 @@ static void encoding() {
       vpx_codec_iter_t it = nullptr; while (const vpx_codec_cx_pkt_t *k = vpx_codec_get_cx_data(&enc, &it)) if (k->kind == VPX_CODEC_CX_FRAME_PKT) { bytes += (uint32_t)k->data.frame.sz; try { g->video->sendFrame((const std::byte *)k->data.frame.buf, k->data.frame.sz, rtc::FrameInfo((uint32_t)t)); } catch (...) {} }
     }
     const double ms = now_ms() - a; avg += (ms - avg) * 0.05; count++;
-    if (avg > 15 && ++slow > 180 && size < 2) { size++; vpx_codec_destroy(&enc); open = false; } else if (avg <= 15) slow = 0;        /* this PC cannot keep up: a smaller picture */
+    if (++since_speed > 40) {                                               /* a busy PC: pack faster (a little less sharp) before making the picture smaller */
+      const int s = avg > 10 ? std::min(16, speed + (avg > 13 ? 3 : 1)) : avg < 6.5 ? std::max(8, speed - 1) : speed; if (s != speed) { speed = s; vpx_codec_control(&enc, VP8E_SET_CPUUSED, -speed); } since_speed = 0;
+    }
+    if (avg > 15 && speed == 16 && ++slow > 180 && size < 2) { size++; vpx_codec_destroy(&enc); open = false; } else if (avg <= 15) slow = 0;        /* this PC cannot keep up: a smaller picture */
     if (a - since >= 1000) { Lock l(s_m); s_state.fps = (int)std::lround(count * 1000 / (a - since)); s_state.kbps = (int)(bytes * 8 / (a - since)); s_state.encode_ms = (float)avg; s_state.width = (int)cfg.g_w; s_state.height = (int)cfg.g_h; count = bytes = 0; since = a; }
   }
   if (open) vpx_codec_destroy(&enc); if (im) vpx_img_free(im);
