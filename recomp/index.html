@@ -36,6 +36,7 @@
 </style>
 </head>
 <body>
+<div id="banner" hidden style="position:fixed;left:0;right:0;top:0;z-index:99;padding:22px 16px calc(22px + env(safe-area-inset-top)) 16px;padding-top:calc(22px + env(safe-area-inset-top));font:700 26px/1.25 -apple-system,system-ui,sans-serif;text-align:center;white-space:pre-line;color:#fff;background:#1f6feb;box-shadow:0 4px 18px rgba(0,0,0,.35)"></div>
 <main>
   <h1>GC Recomp</h1>
   <p class="lead"><small style="opacity:.6">build __BUILD__</small><br>Pick your own GameCube disc image (.iso / .gcm / .ciso) or a .dol. It is saved on this device so later runs start by themselves. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
@@ -159,6 +160,13 @@
   }
 
   const CAPTURE_V = '6'; // bump to ask the phone for a new captured frame
+  // Big banner for the frame capture, so it's obvious when the page can be closed
+  let bannerTimer = null;
+  function banner(text, color = '#1f6feb') { const b = $('#banner'); b.hidden = !text; b.textContent = text || ''; b.style.background = color; }
+  function captureCountdown(start) {
+    clearInterval(bannerTimer);
+    bannerTimer = setInterval(() => { const s = Math.round((Date.now() - start) / 1000); banner(`📸 Capturing a frame… ${s} s\nKeep this page open`); }, 1000);
+  }
   function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
@@ -169,7 +177,7 @@
         $('#status').className = 'err'; $('#status').textContent = m.error;
         lastReport = `GC Recomp error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
       }
-      if (m.status) $('#status').textContent = m.status;
+      if (m.status) { $('#status').textContent = m.status; if (/captured frame/i.test(m.status)) { clearInterval(bannerTimer); banner('📤 Sending the captured frame…\nKeep this page open', '#bf8700'); } }
       if (m.done) {
         const s = m.stats;
         $('#status').className = 'ok';
@@ -190,7 +198,8 @@
             <table>${s.unimplemented.map(([op, n]) => `<tr><td>${op}</td><td>${n.toLocaleString()}</td></tr>`).join('')}</table>
           </div>`;
         lastReport = reportText(m); $('#copy').classList.add('show');
-        if (m.probe?.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} note(`Captured frame sent to your private storage ✓ (${(m.probe.captured.ramGz / 1048576).toFixed(1)} MB)`); }
+        if (m.probe?.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} note(`Captured frame sent to your private storage ✓ (${(m.probe.captured.ramGz / 1048576).toFixed(1)} MB)`); clearInterval(bannerTimer); banner('✅ Captured frame sent!\nYou can close this page now', '#1a7f37'); }
+        else if (bannerTimer) { clearInterval(bannerTimer); bannerTimer = null; banner('⚠️ Run ended without a captured frame\nYou can close this page', '#cf222e'); }
         sendReport('probe', lastReport, { probe: m.probe, stats: m.stats });
         if (!msg.file) w.terminate();
       }
@@ -232,7 +241,7 @@
         $('#autoinfo').textContent = `Hands-free: the saved game (${(m.stored / 1048576).toFixed(0)} MB) runs on open and after every deploy, and reports go to Claude. Keep this page open; the screen stays on.`;
         $('#status').textContent = 'Running the lab tests on this device…';
         let wantCapture = false; try { wantCapture = localStorage.getItem('captureV') !== CAPTURE_V; } catch {}
-        quietLab().then(sendCodeOnce).then(() => run({ stored: true, capture: wantCapture }));
+        quietLab().then(sendCodeOnce).then(() => { if (wantCapture) captureCountdown(Date.now()); run({ stored: true, capture: wantCapture }); });
       }
     };
     w.postMessage({ check: true });
