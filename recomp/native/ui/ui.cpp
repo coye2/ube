@@ -89,7 +89,7 @@ void ui_fonts() {
   const auto col = [&](ImGuiCol i, ImU32 v) { s.Colors[i] = ImGui::ColorConvertU32ToFloat4(v); };
   col(ImGuiCol_Text, FOAM); col(ImGuiCol_TextDisabled, MIST); col(ImGuiCol_WindowBg, 0); col(ImGuiCol_ChildBg, 0); col(ImGuiCol_PopupBg, IM_COL32(16, 46, 58, 250)); col(ImGuiCol_FrameBg, IM_COL32(8, 28, 37, 255)); col(ImGuiCol_FrameBgHovered, IM_COL32(18, 58, 70, 255)); col(ImGuiCol_FrameBgActive, IM_COL32(24, 72, 86, 255));
   col(ImGuiCol_Button, IM_COL32(8, 28, 37, 255)); col(ImGuiCol_ButtonHovered, IM_COL32(30, 84, 98, 255)); col(ImGuiCol_ButtonActive, IM_COL32(40, 104, 118, 255)); col(ImGuiCol_Header, IM_COL32(30, 84, 98, 255)); col(ImGuiCol_HeaderHovered, IM_COL32(36, 96, 110, 255)); col(ImGuiCol_HeaderActive, IM_COL32(40, 104, 118, 255));
-  col(ImGuiCol_CheckMark, LAMP); col(ImGuiCol_SliderGrab, LAMP); col(ImGuiCol_SliderGrabActive, IM_COL32(255, 206, 130, 255)); col(ImGuiCol_NavCursor, LAMP); col(ImGuiCol_Separator, IM_COL32(60, 104, 114, 255)); col(ImGuiCol_ScrollbarBg, 0); col(ImGuiCol_ScrollbarGrab, IM_COL32(60, 104, 114, 255));
+  col(ImGuiCol_CheckMark, LAMP); col(ImGuiCol_SliderGrab, LAMP); col(ImGuiCol_SliderGrabActive, IM_COL32(255, 206, 130, 255)); col(ImGuiCol_NavCursor, LAMP); col(ImGuiCol_Separator, IM_COL32(60, 104, 114, 255)); col(ImGuiCol_ScrollbarBg, 0); col(ImGuiCol_ScrollbarGrab, s_magma ? IM_COL32(110, 62, 48, 255) : IM_COL32(60, 104, 114, 255));
   if (s_magma) {
     const ImU32 deep = IM_COL32(20, 13, 18, 255), mid = IM_COL32(88, 44, 38, 255), hot = IM_COL32(116, 56, 42, 255);
     col(ImGuiCol_PopupBg, IM_COL32(32, 20, 26, 250)); col(ImGuiCol_FrameBg, deep); col(ImGuiCol_FrameBgHovered, mid); col(ImGuiCol_FrameBgActive, hot); col(ImGuiCol_Button, deep); col(ImGuiCol_ButtonHovered, mid); col(ImGuiCol_ButtonActive, hot);
@@ -266,7 +266,7 @@ static void page_about() {
   if (s_magma) {
     para("Magma is a native PC port by CoyeLabs, made by recompiling the game from your own disc. It contains no game files and is not connected to Nickelodeon, THQ or Nintendo.");
     para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT), libdatachannel and libjuice (MPL 2), libsrtp and usrsctp (BSD), Mbed TLS (GPL 2 or later), libvpx and Opus (BSD), QR Code generator by Project Nayuki (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). HD textures: Real-ESRGAN (BSD). Font: Zen Maru Gothic (SIL Open Font License).");
-    para("Magma is free software under the GNU GPL, version 2 or later."); return;
+    para("Magma is free software under the GNU GPL, version 2 or later: github.com/coye2/magma"); return;
   }
   para("Nagi (\u51ea) is the calm when the wind drops. It is a native PC port made by recompiling the game from your own disc. It contains no game files and is not connected to Nintendo.");
   para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). Function names come from the zeldaret/tww decompilation. Font: Zen Maru Gothic (SIL Open Font License).");
@@ -286,11 +286,11 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize(s); ImGui::Begin("nagi", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
   const float left = 48 * U, colw = 236 * U; ImDrawList *d = ImGui::GetWindowDrawList();
   text(d, s_title, 78, {left - 3 * U, 34 * U}, FOAM, s_magma ? "Magma" : "Nagi"); if (!s_magma) text(d, s_title, 34, {left + 122 * U, 72 * U}, LAMP, "\u51ea");
-  ImGui::SetCursorPos({left, 168 * U}); ImGui::BeginChild("nav", {colw, s.y - 190 * U}, ImGuiChildFlags_NavFlattened);
+  ImGui::SetCursorPos({left, (s_magma ? 150 : 168) * U}); ImGui::BeginChild("nav", {colw, s.y - (s_magma ? 176 : 190) * U}, ImGuiChildFlags_NavFlattened);
   const bool ready = !launcher || !set.disc.empty() || s_client; if (s_focus) { ImGui::SetKeyboardFocusHere(); s_focus = false; }
   if (nav(!ready ? "Choose disc" : s_client && launcher ? "Join a friend" : launcher ? "Play" : "Resume", false, true, {colw, 62 * U})) { if (s_client && launcher) s_page = ONLINE; else if (!ready) pick_disc(); else if (launcher) *play = true; else ui_open = false; }
-  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i >= ONLINE) && !(s_client && (i == TEXTURES || i == GAME || (launcher && i == ONLINE))) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
-  if (nav("Quit", false, false, {colw, 42 * U})) ui_quit = true;
+  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i >= ONLINE) && !(s_client && (i == TEXTURES || i == GAME || (launcher && i == ONLINE))) && nav(PAGE[i], s_page == i, false, {colw, (s_magma ? 38 : 42) * U})) s_page = s_page == i ? HOME : i;
+  if (nav("Quit", false, false, {colw, (s_magma ? 38 : 42) * U})) ui_quit = true;
   ImGui::EndChild();
   if (s_page != HOME) {
     const float x = left + colw + 34 * U, w = std::min(s.x - x - 40 * U, 720 * U); const ImVec2 a{x, 44 * U}, b{x + w, s.y - 40 * U}; d->AddRectFilled(a, b, s_magma ? IM_COL32(38, 24, 30, 244) : SHELF, 16 * U); text(d, s_title, 34, {a.x + 30 * U, a.y + 16 * U}, FOAM, PAGE[s_page]);
