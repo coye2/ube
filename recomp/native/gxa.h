@@ -15,4 +15,5 @@ void gxa_flush(void);
  * menus keep their shape; what covers the full width (fades, bars, copies of the picture) stays full. gxa_edge: narrow towards the nearer
  * side instead of the middle (hearts, buttons, map). The 3D view is the game's own business: it gets its camera ratio from main.c. */
 extern float gxa_wide; extern int gxa_edge;
+extern int gxa_3d;                                   /* 1 = 3D drawing on the whole screen gets the wider view here too (the game's own camera stays 4:3) */
 extern int gxa_skip;                                                    /* 1 = leave out all drawing (fast forward); state and copies still go through */

@@ -165,7 +165,7 @@ static void bp_write(uint32_t v) {
 }
 
 /* ---- widescreen ---- */
-float gxa_wide = 1; int gxa_edge;
+float gxa_wide = 1; int gxa_edge, gxa_3d;
 static float flat_wide;                               /* 0 = registers as the game set them, 1 = narrowed to the middle, 2 = left, 3 = right */
 static float xff(uint32_t a) { float f; memcpy(&f, &xf[a], 4); return f; }
 static void pf(float f) { uint32_t v; memcpy(&v, &f, 4); p32(v); }
@@ -180,6 +180,7 @@ static void flat_set(int mode) {
 }
 /* which of them a draw needs: looks at where its corners land on the screen */
 static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo, uint32_t A) {
+  if (gxa_3d && xf[0x1026] == 0 && fabsf(xff(0x101a)) >= 300) return 1;      /* the game's camera is still 4:3: the wider view is made here */
   if (xf[0x1026] != 1 || fabsf(xff(0x101a)) < 300) return 0;                /* 3D, or a small off-screen picture */
   const uint32_t ty = lo >> 9 & 3, ct = A >> 1 & 7, sz = ct == 4 ? 4 : ct >= 2 ? 2 : 1, dim = (A & 1) ? 3 : 2; if (!ty || ct > 4) return 0;
   uint32_t o = 0; for (int k = 0; k < 9; k++) o += lo >> k & 1;

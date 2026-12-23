@@ -38,6 +38,7 @@ typedef struct GX {
   void *user;
 } GX;
 void gx_push(GX *g, int size, uint32_t v);
+extern void (*gx_on_projection)(const uint32_t *p);
 uint32_t gx_vertex_size(const GX *g, int fmt);
 
 /* ---- hw.c: registers at 0xCC000000 ---- */
@@ -113,6 +114,7 @@ void rt_run(uint32_t entry);                                            /* retur
 void rt_stop(const char *fmt, ...);                                     /* from guest context: ends rt_run, does not return */
 int rt_rel_loaded(const char *name);                                    /* is this module linked right now */
 void rt_report(FILE *f);
+void rt_projections(int on);                                            /* collect how the game sets its camera, for the report */
 void rt_where(const void *p, char *out, size_t n);
 double rt_clock(void);                                                 /* guest time, ms */
 double rt_host(void);                                                  /* real time since the start, ms */

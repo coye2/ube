@@ -345,6 +345,31 @@ void rt_run(uint32_t entry) {
   cur = t; fiber_switch(host, t->fib);
 }
 
+/* ---- how a new game sets its camera (for the widescreen work) ----
+ * The first few different places that load a 3D projection, with the calls that led there and where the game keeps the numbers. */
+static struct { uint32_t key, n, lr[10], reg[8]; float p[7]; double at; } cams[6];
+static float fbits(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
+static void note_projection(const uint32_t *w) {
+  if (w[6] != 0) return;
+  uint32_t lr[10] = { cpu.lr }, key = cpu.lr; int n = 1; for (uint32_t sp = cpu.r[1]; n < 10 && is_ram(sp); n++) { const uint32_t nx = LD32(sp); if (!is_ram(nx) || nx <= sp) break; lr[n] = LD32(nx + 4); if (n < 6) key = key * 31 + lr[n]; sp = nx; }
+  for (int k = 0; k < 6; k++) { if (cams[k].n && cams[k].key != key) continue; if (!cams[k].n) { cams[k].key = key; memcpy(cams[k].lr, lr, sizeof lr); } cams[k].n++; cams[k].at = hw.now; for (int j = 0; j < 6; j++) cams[k].p[j] = fbits(w[j]); memcpy(cams[k].reg, cpu.r + 24, 32); return; }
+}
+static void report_cameras(FILE *f) {
+  uint32_t done[24]; int nd = 0;
+  for (int k = 0; k < 6 && cams[k].n; k++) {
+    fprintf(f, "camera %d: x%u, last at %.0f ms, matrix", k, cams[k].n, cams[k].at); for (int j = 0; j < 6; j++) fprintf(f, " %g", cams[k].p[j]);
+    fprintf(f, "; calls"); for (int j = 0; j < 10 && cams[k].lr[j]; j++) fprintf(f, " %08x", cams[k].lr[j]); fprintf(f, "\n");
+    /* its scale in screen units, looked for in memory as consecutive numbers x, y */
+    int hits = 0; for (uint32_t a = 0; a + 32 < 0x01800000 && hits < 12; a += 4) { uint32_t v; memcpy(&v, ppc_mem + a, 4); v = __builtin_bswap32(v); if ((v >> 23 & 0xff) < 100 || (v >> 23 & 0xff) > 145) continue; const float x = fbits(v), want[3] = { cams[k].p[0], cams[k].p[0] * 320, 1 / cams[k].p[0] };
+      for (int j = 0; j < 3; j++) if (fabsf(x - want[j]) < fabsf(want[j]) * 1e-5f) { fprintf(f, "  %08x:", 0x80000000u + a - 12); for (int i = -3; i < 7; i++) fprintf(f, " %g", (int)a + 4 * i < 0 ? 0 : fbits(LD32(0x80000000u + a + 4 * i))); fprintf(f, "\n"); hits++; break; } }
+    for (int j = 0; j < 7 && cams[k].lr[j] && nd < 14; j++) {              /* the functions on the way, from their start */
+      uint32_t s = 0, e = 0; for (int i = 0; i < ppc_dol_fn_count; i++) { const uint32_t a = ppc_dol_fns[i].addr; if (a < cams[k].lr[j]) { if (a > s) s = a; } else if (!e || a < e) e = a; }
+      int seen = 0; for (int i = 0; i < nd; i++) seen |= done[i] == s; if (seen || !s) continue; done[nd++] = s;
+      fprintf(f, "function %08x:", s); for (uint32_t a = s; a < e && a < s + 4 * 150; a += 4) fprintf(f, " %x", LD32(a)); fprintf(f, "\n");
+    }
+  }
+}
+
 /* ---- diagnostics ---- */
 /* name a host code address: the recompiled function it is in ("guest 80306338+1c") or the nearest runtime function */
 void rt_where(const void *p, char *out, size_t n) {
@@ -358,6 +383,7 @@ void rt_where(const void *p, char *out, size_t n) {
   const char *o = NULL; for (size_t k = 0; k < sizeof own / sizeof *own; k++) if (own[k].a <= a && own[k].a > best) { best = own[k].a; o = own[k].n; }
   if (o) snprintf(out, n, "%s+%llx", o, (unsigned long long)(a - best)); else if (best) snprintf(out, n, "guest %s%s%08x (host +%llx)", nm ? nm : "", nm ? ":" : "", g, (unsigned long long)(a - best)); else snprintf(out, n, "%p", p);
 }
+void rt_projections(int on) { gx_on_projection = on ? note_projection : NULL; }
 void rt_report(FILE *f) {
   fprintf(f, "stopped: %s\n", rt.reason);
   fprintf(f, "guest time %.0f ms, %llu polls (%llu idle), %u interrupts (%u timer), %u thread switches, %u threads, %u lossy, %u rfi jumps, %llu interpreted calls, %llu stray accesses\n",
@@ -382,6 +408,7 @@ void rt_report(FILE *f) {
   fprintf(f, "\n");
   if (rt.interp_calls) { fprintf(f, "entries missed:"); for (int k = 0; k < 40; k++) { int b = 0; for (int j = 1; j < 1024; j++) if (missed[j].n > missed[b].n) b = j; if (!missed[b].n) break; fprintf(f, " %08x x%llu", missed[b].pc, (unsigned long long)missed[b].n); missed[b].n = 0; } fprintf(f, "\n"); }
   if (!sound_info.zelda) { fprintf(f, "sound programs started: %u", sound_info.boots); for (uint32_t k = 0; k < sound_info.boots && k < 8; k++) fprintf(f, " %08x/%x", sound_info.crc[k], sound_info.len[k]); fprintf(f, "; %u command lists, %u other messages", sound_info.lists, sound_info.nother); for (uint32_t k = 0; k < sound_info.nother && k < 8; k++) fprintf(f, " %08x", sound_info.other[k]); fprintf(f, "\n"); }
+  if (!sound_info.zelda) report_cameras(f);
   int guard = 0;                                                     /* OSThread: state @0x2C8, priority @0x2D0, queue @0x2DC, next @0x2FC */
   for (uint32_t t = ram32(OS_THREADS); is_ram(t) && guard++ < 64; t = LD32(t + 0x2fc)) {
     const uint32_t st = LD16(t + 0x2c8);

@@ -1,6 +1,7 @@
 /* Graphics FIFO: follows the command stream (port of src/gx.js) and hands whole commands to a renderer (gxa.c). */
 #include "runtime.h"
 #include <stdlib.h>
+void (*gx_on_projection)(const uint32_t *p);                          /* a new projection (7 words), while the game is still in the call that set it */
 static const uint8_t COMP[8] = { 1, 1, 2, 2, 4, 0, 0, 0 }, COLOR[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
 static uint32_t idx(uint32_t t) { return t == 2 ? 1 : t == 3 ? 2 : 0; }
 static uint32_t u32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
@@ -37,6 +38,7 @@ static void exec(GX *g, const uint8_t *q, size_t len, int in_list) {
   if (op == 0x10) {
     const uint32_t cnt = (q[1] << 8 | q[2]) + 1, a = q[3] << 8 | q[4];
     for (uint32_t k = 0; k < cnt && a + k < 0x1100; k++) g->xf[a + k] = u32(q + 5 + 4 * k);
+    if (gx_on_projection && a <= 0x1020 && a + cnt > 0x1026) gx_on_projection(&g->xf[0x1020]);
     g->stats.xf++; return;
   }
   if (op >= 0x20 && op < 0x40 && !(op & 7)) return;                          /* indexed XF load: needed by the renderer, not modelled yet */

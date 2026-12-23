@@ -158,7 +158,7 @@ static void collect() {
 namespace aurora::gfx { void shutdown_pipeline_cache(); namespace render_worker { void synchronize(); } }
 extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
-  ui_brand(!std::strcmp(title, "Magma")); if (!std::strcmp(title, "Magma") && !set.shape) set.shape = 1;                  /* no wider view in Magma yet */
+  ui_brand(!std::strcmp(title, "Magma"));
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
   AuroraConfig c{}; c.appName = title; c.logCallback = log_cb; c.logLevel = LOG_INFO; c.emulateXfb = true; c.gxProcessingMode = GX_PROCESSING_DRAIN;
   c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = !headless && set.vsync; c.msaa = !headless && set.msaa ? 4 : 1; c.maxTextureAnisotropy = headless ? 1 : (uint16_t)set.aniso; c.startFullscreen = !headless && set.fullscreen; c.imGuiInitCallback = headless ? nullptr : [](const AuroraWindowSize *) { ui_fonts(); }; c.allowCpuAdapter = headless != 0 || std::getenv("VIEW_CPU") != nullptr;   /* VIEW_CPU=1: tests in a window on a machine with no GPU */
