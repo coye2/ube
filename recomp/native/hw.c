@@ -38,17 +38,17 @@ static void dsp_next(void) {
 static void dsp_send(uint32_t mail, int irq) { const unsigned k = hw.dsp.tail++ & 255; hw.dsp.q[k].mail = mail; hw.dsp.q[k].irq = irq; if (!hw.dsp_full) dsp_next(); }
 void hw_dsp_mail(uint32_t mail, int irq) { dsp_send(mail, irq); }
 static void dsp_reply(uint32_t mail) { dsp_send(0xdcd10004, 1); dsp_send(mail, 0); }
-/* Games other than Wind Waker: the sound program is told apart by its checksum in the report. Nintendo's standard one (AX) gets its
- * answers here, without making sound yet: "started", and "list done" for every command list. */
+/* Games other than Wind Waker: the sound program is told apart by its checksum in the report. Nintendo's standard one (AX) is
+ * mixed by ax_ucode.c; its answers are "started", and "list done" for every command list. */
 struct SoundInfo sound_info = { 1 };
 static void ucode_started(uint32_t at, uint32_t len) {
   uint32_t crc = ~0u; for (uint32_t k = 0; k < len && k < 0x4000; k++) { crc ^= ppc_mem[(at + k) & RAM_MASK]; for (int b = 0; b < 8; b++) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0); }
-  const uint32_t k = sound_info.boots++ & 7; sound_info.crc[k] = ~crc; sound_info.len[k] = len; hw.dsp.ax = 0; dsp_send(0xdcd10000, 1);
+  const uint32_t k = sound_info.boots++ & 7; sound_info.crc[k] = ~crc; sound_info.len[k] = len; hw.dsp.ax = 0; ax_reset(); dsp_send(0xdcd10000, 1);
 }
 static void ax_mail(uint32_t m) {
   if (hw.dsp.setup) { if (hw.dsp.setup == 1) hw.dsp.up[0] = m; else if (hw.dsp.setup == 2) hw.dsp.up[1] = m; if (hw.dsp.setup++ == 10) { hw.dsp.setup = 0; ucode_started(hw.dsp.up[0], hw.dsp.up[1]); } return; }   /* a task switch: ten words describe the next program */
-  if (hw.dsp.ax) { hw.dsp.ax = 0; sound_info.lists++; dsp_send(0xdcd10002, 1); return; }                 /* the list's address */
-  if (m >> 16 == 0xbabe) hw.dsp.ax = 1;
+  if (hw.dsp.ax) { hw.dsp.ax = 0; sound_info.lists++; if (hw.snd) ax_list(m, hw.dsp.ax_words); dsp_send(0xdcd10002, 1); return; }                 /* the list's address */
+  if (m >> 16 == 0xbabe) { hw.dsp.ax = 1; hw.dsp.ax_words = m & 0xffff; }
   else if (m == 0xcdd10000) dsp_send(0xdcd10001, 1);
   else if (m == 0xcdd10001) hw.dsp.setup = 1;
   else if (m == 0xcdd10002) { hw.dsp.running = 0; hw.dsp.prev = 0; hw.dsp.up[0] = hw.dsp.up[1] = 0; dsp_send(0x8071feed, 0); }

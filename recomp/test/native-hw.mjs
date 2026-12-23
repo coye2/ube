@@ -52,7 +52,7 @@ int main(int c, char **v) { char e[200]; ppc_mem = calloc(1, RAM_MASK + 65); FIL
   uint32_t st[] = { hw.gx.stats.draws, hw.gx.stats.vertices, hw.gx.stats.bp, hw.gx.stats.cp, hw.gx.stats.xf, hw.gx.stats.lists, hw.gx.stats.draw_done, hw.gx.stats.tokens, hw.gx.stats.xfb_copies, hw.gx.stats.bad, hw.retraces };
   fwrite(st, 4, 11, o); fwrite(hw.gx.cp, 4, 256, o); fwrite(hw.gx.bp, 4, 256, o); fwrite(hw.gx.xf, 4, 0x1100, o); fwrite(ppc_mem, 1, 1 << 20, o); fclose(o); return 0; }`);
 execFileSync('node', ['-e', `import('${root}src/recomp-c.js').then(m=>require('fs').writeFileSync('${dir}ppc_rt.h',m.RT_H))`]);
-execFileSync('gcc', ['-O1', '-g', '-w', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-I' + dir, '-I' + root + 'native', '-o', dir + 't', dir + 'main.c', ...['hw.c', 'card.c', 'zelda_ucode.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((x) => root + 'native/' + x), '-lm'], { stdio: 'inherit' });
+execFileSync('gcc', ['-O1', '-g', '-w', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined', '-I' + dir, '-I' + root + 'native', '-o', dir + 't', dir + 'main.c', ...['hw.c', 'card.c', 'zelda_ucode.c', 'ax_ucode.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((x) => root + 'native/' + x), '-lm'], { stdio: 'inherit' });
 execFileSync(dir + 't', ['ops.bin', 'ram.bin', 'disc.iso', 'out.bin'].map((x) => dir + x), { stdio: 'inherit', env: { ...process.env, ASAN_OPTIONS: 'detect_leaks=0' } });
 const out = readFileSync(dir + 'out.bin'), u = (k) => out.readUInt32LE(4 * k); let bad = 0;
 const fail = (m) => { if (bad++ < 5) console.log('native-hw WRONG:', m); };

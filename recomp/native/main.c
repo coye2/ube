@@ -135,7 +135,7 @@ static int poll(void) {
   const double t = clk();
   if (t >= next_line * 1000.0) {
     if (viewing) { fprintf(stderr, "%3d s: %u frames shown, slowest %.0f ms | ", next_line, shown, worst_ms); worst_ms = 0; }
-    if (hw.snd) { fprintf(stderr, "sound %.0f peak %d clipped %u, %llu voices | ", snd.n ? sqrt(snd.sum / (double)snd.n) : 0, snd.peak, snd.clipped, (unsigned long long)zelda_stats.voices); memset(&snd, 0, sizeof snd); zelda_stats.voices = 0; }
+    if (hw.snd) { fprintf(stderr, "sound %.0f peak %d clipped %u, %llu voices | ", snd.n ? sqrt(snd.sum / (double)snd.n) : 0, snd.peak, snd.clipped, (unsigned long long)(zelda_stats.voices + ax_stats.voices)); memset(&snd, 0, sizeof snd); zelda_stats.voices = ax_stats.voices = 0; }
     if (ppc_game_info) fprintf(stderr, "event %d scene %d x%d %.8s | ", event_mode(), scene(), speed_now, (const char *)ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK));
     fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
@@ -149,6 +149,7 @@ static void finish(int code) {
   if (video_frames) fprintf(stderr, "video frames shown from display memory: %u\n", video_frames);
   if (skipped) fprintf(stderr, "cutscene frames skipped through: %u\n", skipped);
   if (hw.snd) fprintf(stderr, "sound: %llu frames, %u buffers, sources %llx, %u unknown, halted by %08x, %u early, %u gaps\n", (unsigned long long)zelda_stats.frames, hw.dma.buffers, (unsigned long long)zelda_stats.sources, zelda_stats.unknown, zelda_stats.halted, zelda_stats.early, viewing ? view.audio_gaps() : 0);
+  if (ax_stats.lists) fprintf(stderr, "standard sound program: %llu lists, %u with an unknown command (last %x), sample formats %x, resamplers %x\n", (unsigned long long)ax_stats.lists, ax_stats.unknown, ax_stats.last_unknown, ax_stats.formats, ax_stats.sources);
   if (card_stats.on) fprintf(stderr, "memory card: %u pages read, %u written, %u sectors erased, %u file errors\n", card_stats.reads, card_stats.writes, card_stats.erases, card_stats.failed);
   fprintf(stderr, "last disc commands:\n");
   for (unsigned k = ndi > 24 ? ndi - 24 : 0; k < ndi; k++) fprintf(stderr, "  %08x offset %llx length %x -> %08x\n", di[k % 24].cmd, (unsigned long long)di[k % 24].off, di[k % 24].len, di[k % 24].mar);

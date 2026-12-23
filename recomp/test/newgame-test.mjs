@@ -36,6 +36,6 @@ int main(void) { ppc_mem = calloc(1, RAM_MASK + 65); hw_init(NULL); sound_info.z
   mail(0xcdd10001); for (int k = 0; k < 10; k++) mail(k == 0 ? 0x1000 : k == 1 ? 9 : 0); want(0xdcd10000, 1);
   mail(0xcdd10002); want(0x8071feed, 0); for (int k = 0; k < 10; k++) mail(boot[k]); want(0xdcd10000, 1);
   if (sound_info.lists != 3 || sound_info.boots != 3 || sound_info.nother) { puts("counts"); return 1; } return 0; }`);
-execFileSync('gcc', ['-O1', '-w', '-I' + dir, '-I' + root + 'native', '-o', dir + 't', dir + 'main.c', ...['hw.c', 'card.c', 'zelda_ucode.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((f) => root + 'native/' + f), '-lm']);
+execFileSync('gcc', ['-O1', '-w', '-I' + dir, '-I' + root + 'native', '-o', dir + 't', dir + 'main.c', ...['hw.c', 'card.c', 'zelda_ucode.c', 'ax_ucode.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((f) => root + 'native/' + f), '-lm']);
 execFileSync(dir + 't', { stdio: 'inherit' });
 console.log('new game test OK');

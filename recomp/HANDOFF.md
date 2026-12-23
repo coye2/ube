@@ -212,5 +212,6 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 ## Magma (second game: Nicktoons: Battle for Volcano Island, GU6E78), started 2026-12-23
 - PC test: `pc-run.ps1 -Title Volcano -Watch` (folder `port-test`, reports run `test ...`, kind recomp-pc). No decomp symbols: `native-gen.mjs` guesses functions, finds `vmtext.bin`'s address (0x7F004000) and translates it.
 - Runs at 59 fps: warning, autosave notice, copyright, memory card check, first level (Summoner's Rock). Videos (Bink) are decoded into display memory: `on_retrace` in `main.c` shows them.
-- Sound: `hw.c` only answers AX (ucode crc d9d066ea); no mixer yet. The game uses FMOD on AX.
+- Sound: `ax_ucode.c`, Nintendo's standard program (AX, ucode crc d9d066ea), ported from Dolphin; the game uses FMOD on it. Test: `test/ax-test.mjs`.
+- Wanted by the owner: everything Nagi has, HD textures with Real-ESRGAN, online co-op through Cloudflare (host streams, guest in a browser). They have one controller: player 2 = keyboard or a remote phone.
 - `test/native-hw.mjs` differs from `src/hw.js` since c5d58f6 (phone sound changes); not a PC fault.

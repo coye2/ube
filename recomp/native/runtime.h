@@ -49,7 +49,7 @@ typedef struct HW {
   uint8_t sram[64], *aram;
   struct { int dev; uint32_t cursor, cmd; } exi[3];
   uint32_t vi_flips; double vi_flip_at; uint32_t vi_line, pe_isr, pe_token, dsp_mail; int dsp_full;
-  struct { int running; uint32_t prev, cmd0, got, up[4]; int setup, ax; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
+  struct { int running; uint32_t prev, cmd0, got, up[4]; int setup, ax; uint32_t ax_words; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
   struct { double base, start; int playing, fired; } ai;
   double next_vi; int vi_on, pal; uint32_t retraces;
   struct { uint32_t b, sx, sy, cx, cy, l, r; int motor; } pad;                     /* controller 1: PAD button bits, sticks 0-255 (128 = centre), triggers */
@@ -78,6 +78,11 @@ typedef struct { uint64_t frames, voices, sources; uint32_t unknown, halted, ear
 extern ZeldaStats zelda_stats;
 void zelda_reset(void);
 void zelda_mail(uint32_t mail);
+/* ---- ax_ucode.c: Nintendo's standard one ---- */
+typedef struct { uint64_t lists, voices; uint32_t unknown, last_unknown, formats, sources; } AxStats;
+extern AxStats ax_stats;
+void ax_reset(void);
+void ax_list(uint32_t addr, uint32_t words);
 
 /* ---- card.c: memory card in slot A ---- */
 typedef struct { int on; uint32_t reads, writes, erases, failed; } CardStats;
