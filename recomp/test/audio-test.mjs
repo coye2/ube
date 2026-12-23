@@ -46,3 +46,17 @@ assert.deepEqual([ring[0], ring[1], ring[2], ring[3]], [0, 100, -1, 101], 'L,R o
 assert.ok(hw.word(0xcc005008) & 8, 'AIDINT raised');
 hw.update(hw.aiNow() + 20); assert.equal(H[0], 1120, 'next block latched after its 17.5 ms');
 console.log('audio tests OK');
+// reverb send produces a decaying tail after the voice stops
+{
+  const b = new AudioDSP(gx, aram); b.setup(ram, [0x81000040, 0x80000000 | TBL, 0, 0, 0]);
+  for (let v = 0; v < 4; v++) dv.setUint16(TBL + v * 0x180, 0);
+  voice(0, { end: 400 }); const o = TBL; dv.setUint16(o + 0x10, 0x0e80); dv.setUint16(o + 0x18, 0x0ee0);
+  b.frame(ram, 560, 0x80200000, 0x80201000, 0x1000); dv.setUint16(TBL, 0);
+  b.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+  let e = 0; for (let i = 0; i < 560; i++) e += Math.abs(dv.getInt16(0x200000 + 2 * i));
+  assert.ok(e / 560 > 5, 'reverb tail ' + e / 560);
+  for (let f = 0; f < 200; f++) b.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+  e = 0; for (let i = 0; i < 560; i++) e += Math.abs(dv.getInt16(0x200000 + 2 * i));
+  assert.ok(e / 560 < 1, 'tail decays ' + e / 560);
+  console.log('reverb OK');
+}
