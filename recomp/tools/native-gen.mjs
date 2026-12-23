@@ -42,6 +42,11 @@ export function vmBase(dol, vm) {
   return { ...best, calls: out.length };
 }
 
+// Functions of a game that the runtime steps into. Checked against the code first: `call` must be a call to `fn`, or the hook is left out.
+// Volcano Island: TRenderContext::SetProjectionParams(this, {centre x, y, scale x, y, near, far}), called for every camera; what is off
+// screen is worked out from the same numbers.
+const HOOKS = { GU6E78: { call: 0x7f17bad4, fn: 0x7f17e114, wrap: 'toshi_projection' } };
+
 export function generate({ dol, vm = null, base = 0x7f000000, out, symbols = null, extra = [], fileInsns = 12000, id = '' }) {
   mkdirSync(out, { recursive: true });
   const info = parseDol(dol); if (vm) { const both = new Uint8Array(dol.length + vm.length); both.set(dol); both.set(vm, dol.length); info.sections.push({ text: true, off: dol.length, addr: base, size: vm.length & ~3 }); dol = both; }
@@ -60,6 +65,7 @@ export function generate({ dol, vm = null, base = 0x7f000000, out, symbols = nul
   const list = [...fns].sort((a, b) => a - b), unimpl = new Map(), files = [];
   let count = 0, hooked = false;
   const project = object('mDoLib_project__FP3VecP3Vec') !== '0' ? fname(parseInt(object('mDoLib_project__FP3VecP3Vec'), 16)) : null;   // its results for flat drawing are adjusted in widescreen
+  const h0 = HOOKS[id], hook = h0 && ((w) => (w >>> 26) === 18 && (w & 3) === 1 && ((h0.call + ((w & 0x3fffffc) << 6 >> 6)) >>> 0) === h0.fn && fns.has(h0.fn))(read(h0.call)) ? { ...h0, name: fname(h0.fn) } : null;
   const range = (n) => { const m = symbols?.match(new RegExp(`^${n} = \\.text:0x([0-9A-F]{8}); // type:function size:0x([0-9A-F]+)`, 'm')); return m ? `{0x${m[1]}u,0x${m[2]}u},` : ''; };
   const sizeOf = (k) => ((list[k + 1] ?? list[k] + 4) - list[k]) / 4;
   for (let k = 0; k < list.length;) {
@@ -67,6 +73,7 @@ export function generate({ dol, vm = null, base = 0x7f000000, out, symbols = nul
     while (k < list.length && (!part.length || n + sizeOf(k) <= fileInsns)) { n += Math.min(sizeOf(k), 1e5); part.push(list[k++]); }
     const r = emitC(part, read, { unimpl, inText, externs: fns, labels }), f = `dol_${String(files.length).padStart(3, '0')}.c`;
     if (project && r.code.includes(`void ${project}(CPU *c) {`)) { r.code = r.code.replace(`void ${project}(CPU *c) {`, `void ${project}_game(CPU *c) {`); hooked = true; }
+    if (hook && r.code.includes(`void ${hook.name}(CPU *c) {`)) r.code = r.code.replace(`void ${hook.name}(CPU *c) {`, `void ${hook.name}_game(CPU *c) {`);
     writeFileSync(join(out, f), r.code); files.push(f); count += r.count;
   }
   writeFileSync(join(out, 'dol_entries.txt'), list.map((e) => `f = .text:0x${e.toString(16).padStart(8, '0')}; // type:function`).join('\n') + '\n');   // for tools/rel-c.mjs
@@ -75,7 +82,7 @@ export function generate({ dol, vm = null, base = 0x7f000000, out, symbols = nul
     writeFileSync(join(out, 'dol_vm.c'), `#include "runtime.h"\nconst uint32_t ppc_vm_base = 0x${base.toString(16)}u, ppc_vm_size = ${4 * w.length}u;\nconst uint32_t ppc_vm_words[] = {${w.join(',') || 0}};\n`); }
   writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\nconst uint32_t ppc_hook_write = 0x${symbols?.match(/^__FileWrite = \.text:0x([0-9A-F]{8});/m)?.[1] ?? '0'}u;\nconst uint32_t ppc_game_info = 0x${object('g_dComIfG_gameInfo')}u, ppc_button_white = 0x${object('fopMsgM_buttonW')}u, ppc_hook_opening = 0x${object('dScnOpen_Execute__FP10dScnOpen_c')}u, ppc_game_hio = 0x${object('g_HIO')}u, ppc_menu_flag = 0x${object('dMenu_menuFlag')}u;\nconst uint32_t ppc_flat_callers[][2] = {${['dMeter_zakoEnemyMove__FP15sub_meter_class', 'dMeter_flyGaugeMove__FP15sub_meter_classUcss', 'dMsg_ScreenDataValueInitTalk__FP13sub_msg_class', 'dMsg_mesgOutPos__FP13sub_msg_class', 'melodyShow__12dMetronome_cFv'].map(range).join('')}{0,0}};
 const uint32_t ppc_hud_draws[] = {${['draw__16dDlst_2DMETER1_cFv', 'draw__16dDlst_2DMETER2_cFv', 'draw__11dMap_2DSQ_cFv', 'draw__18dMap_2DMtMapSpcl_cFv', 'draw__12dMap_2DTri_cFv', 'draw__14dMap_2DPoint_cFv', 'draw__11dMap_2DT2_cFv', 'draw__11dDlst_2DT_cFv', 'draw__12dDlst_2DT2_cFv'].map((n) => `0x${object(n)}u,`).join('')}0xffffffffu};
-${hooked ? `void ${project}_game(CPU *c); void ${project}(CPU *c) { ww_project(c, ${project}_game); }` : ''}\nconst char ppc_game_id[8] = "${id.replace(/[^A-Z0-9]/g, '')}";\n`);
+${hooked ? `void ${project}_game(CPU *c); void ${project}(CPU *c) { ww_project(c, ${project}_game); }` : ''}\n${hook ? `void ${hook.name}_game(CPU *c); void ${hook.name}(CPU *c) { ${hook.wrap}(c, ${hook.name}_game); }\n` : ''}const int ppc_camera_hook = ${hook ? 1 : 0};\nconst char ppc_game_id[8] = "${id.replace(/[^A-Z0-9]/g, '')}";\n`);
   if (!existsSync(join(out, 'rels_table.c'))) writeFileSync(join(out, 'rels_table.c'), '#include "runtime.h"\nconst RelModule ppc_rel_modules[1] = { { 0 } };\nconst int ppc_rel_module_count = 0;\n');
   return { files, functions: list.length, count, unimpl, labels: labels.size };
 }

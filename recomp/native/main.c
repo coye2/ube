@@ -45,7 +45,9 @@ static int scene(void) {
   return rt_rel_loaded("d_a_title") ? 0 : m == 2 ? 1 : 2;               /* the title screen's flight over the island is an event too */
 }
 static void steer(void) {
-  const int sc = scene(); view.state(sc, &st); gxa_3d = !ppc_game_hio && st.wide > 1.001f;       /* without the game's own setting */ if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
+  const int sc = scene(); view.state(sc, &st); gxa_3d = !ppc_game_hio && !ppc_camera_hook && st.wide > 1.001f;       /* no way into the game's camera */
+  if (ppc_camera_hook) { cam_wide = st.wide; const float z = gxa_backdrop && st.wide > 1.001f ? st.wide : 1; gxa_zoom = cam_zoom; cam_zoom = z; }
+  if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
   if (force_fast > 1) st.speed = force_fast;
   if (force_skip > 1 && sc == 1) { st.speed = force_skip; st.press_a = 1; }
   if (st.speed != speed_now) { speed_now = st.speed; rt_speed(speed_now); }

@@ -121,11 +121,11 @@ static void tlut_load(uint32_t v) {
 }
 
 /* ---- copies out of the frame buffer ---- */
-static void flat_set(int mode); extern float gxa_wide;
+static void flat_set(int mode), backdrop_frame(void); extern float gxa_wide;
 static void efb_copy(uint32_t v) {
   const uint32_t x = bp[0x49] & 0x3ff, y = bp[0x49] >> 10 & 0x3ff, w = (bp[0x4a] & 0x3ff) + 1, h = (bp[0x4a] >> 10 & 0x3ff) + 1;
   if (v & 0x4000) {
-    gxa_flush(); if (sink.before_copy) sink.before_copy();
+    backdrop_frame(); gxa_flush(); if (sink.before_copy) sink.before_copy();
     ext(A_DISP_SRC); p32(x); p32(y); p32(w); p32(h); p8(0x61); p32(0x52000000 | (v & 0xffffff));
     gxa_flush(); sink.sync(); copy_w = w; copy_h = h; sink.frame(w, h);
     tex_gen++; tex_dirty = 0xff; memset(sent, 0, sizeof sent);
@@ -178,12 +178,21 @@ static void flat_set(int mode) {
   p8(0x61); p32(0x20000000 | (bp[0x20] & 0x7ff) | (uint32_t)((x0 + 342) & 0x7ff) << 12); p8(0x61); p32(0x21000000 | (bp[0x21] & 0x7ff) | (uint32_t)((x1 + 342 - 1) & 0x7ff) << 12);
   flat_mode = mode; flat_wide = gxa_wide;
 }
+/* 3D drawing of a frame, seen as a whole: does it stay clear of the sides? Then it is a backdrop made for 4:3 */
+int gxa_backdrop; float gxa_zoom = 1; static float bd_l, bd_r; static int bd_any, bd_done;
+static void backdrop_frame(void) {
+  static int run; const int is = bd_any && !bd_done; if (!bd_any) return;                /* nothing 3D: as before */
+  if (is == gxa_backdrop) run = 0; else if (++run >= (is ? 2 : 6)) { gxa_backdrop = is; run = 0; }
+  bd_any = bd_done = 0; bd_l = bd_r = 0;
+}
 /* which of them a draw needs: looks at where its corners land on the screen */
 static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo, uint32_t A) {
   if (gxa_3d && xf[0x1026] == 0 && fabsf(xff(0x101a)) >= 300) return 1;      /* the game's camera is still 4:3: the wider view is made here */
-  if (xf[0x1026] != 1 || fabsf(xff(0x101a)) < 300) return 0;                /* 3D, or a small off-screen picture */
+  const int solid = xf[0x1026] == 0; if (solid && bd_done) return 0;
+  if (fabsf(xff(0x101a)) < 300) return 0;                /* 3D, or a small off-screen picture */
   const uint32_t ty = lo >> 9 & 3, ct = A >> 1 & 7, sz = ct == 4 ? 4 : ct >= 2 ? 2 : 1, dim = (A & 1) ? 3 : 2; if (!ty || ct > 4) return 0;
   uint32_t o = 0; for (int k = 0; k < 9; k++) o += lo >> k & 1;
+  float cx[4], cy[4]; if (solid) bd_any = 1;
   const float sc = ct == 4 ? 1 : 1.0f / (float)(1u << (A >> 4 & 31)); float l = 1e9f, r = -1e9f, t = 1e9f, b = -1e9f; const uint8_t *v = q + 3;
   for (uint32_t n = 0; n < count; n++, v += vs) {
     const uint8_t *p = v + o;
@@ -192,9 +201,19 @@ static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo,
     for (uint32_t k = 0; k < dim; k++, p += sz) { if (ct == 4) { const uint32_t w = be32(p); memcpy(&c[k], &w, 4); } else c[k] = sc * (ct == 0 ? p[0] : ct == 1 ? (int8_t)p[0] : ct == 2 ? p[0] << 8 | p[1] : (int16_t)(p[0] << 8 | p[1])); }
     const uint32_t m = ((lo & 1) ? v[0] & 63 : cp[0x30] & 63) * 4; if (m > 0xf4) return 0;
     const float x = xff(m) * c[0] + xff(m + 1) * c[1] + xff(m + 2) * c[2] + xff(m + 3), y = xff(m + 4) * c[0] + xff(m + 5) * c[1] + xff(m + 6) * c[2] + xff(m + 7);
+    if (solid) {
+      const float z = xff(m + 8) * c[0] + xff(m + 9) * c[1] + xff(m + 10) * c[2] + xff(m + 11); if (z > -0.01f) { bd_done = 1; return 0; }
+      const float X = (xff(0x1020) * x + xff(0x1021) * z) / -z / gxa_zoom; if (X < bd_l) bd_l = X; if (X > bd_r) bd_r = X; if (bd_l < -1.02f && bd_r > 1.02f) { bd_done = 1; return 0; } continue;
+    }
     const float X = xff(0x1020) * x + xff(0x1021), Y = xff(0x1022) * y + xff(0x1023); if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y;
+    if (n < 4) { cx[n] = X; cy[n] = Y; }
   }
-  if (l <= -0.97f && r >= 0.97f) return 0;
+  if (solid) return 0;
+  if (l <= -0.97f && r >= 0.97f) {                                          /* full width stays; a tilted panel is not a backdrop */
+    const float ex = (r - l) * 0.03f, ey = (b - t) * 0.03f; int straight = 1;
+    if (count <= 4) for (uint32_t n = 0; n < count; n++) straight &= (cx[n] - l < ex || r - cx[n] < ex) && (cy[n] - t < ey || b - cy[n] < ey);
+    return !straight;
+  }
   if (t <= -0.95f && b >= 0.95f && r - l >= 1.2f) return 0;                  /* a large piece of a backdrop, higher than the screen (the pause menu's turning leaves) */
   if (gxa_edge) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.3f) { if (x < -0.25f) return 2; if (x > 0.25f) return 3; } }
   return 1;

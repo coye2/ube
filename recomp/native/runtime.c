@@ -120,6 +120,12 @@ int rt_rel_loaded(const char *name) {
   return 0;
 }
 float ww_wide = 1; int *ww_hud;
+float cam_wide = 1, cam_zoom = 1;
+void toshi_projection(CPU *c, void (*game)(CPU *)) {
+  const uint32_t p = c->r[4]; if (cam_wide <= 1.001f || !is_ram(p)) { game(c); return; }
+  const uint32_t x = LD32(p + 8), y = LD32(p + 12); float fx, fy; memcpy(&fx, &x, 4); memcpy(&fy, &y, 4); fx *= cam_zoom / cam_wide; fy *= cam_zoom;
+  uint32_t v; memcpy(&v, &fx, 4); ST32(p + 8, v); memcpy(&v, &fy, 4); ST32(p + 12, v); game(c); ST32(p + 8, x); ST32(p + 12, y);
+}
 void ww_project(CPU *c, void (*game)(CPU *)) {
   const uint32_t out = c->r[4], lr = c->lr; game(c); if (ww_wide <= 1.001f || !is_ram(out)) return;
   for (const uint32_t (*r)[2] = ppc_flat_callers; (*r)[0]; r++) if (lr - (*r)[0] < (*r)[1]) {      /* the flat picture is narrowed later: place the point where it ends up right */
