@@ -19,7 +19,7 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 static struct { int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
-static struct { double at; const char *file; } shots[16]; static int nshots;
+static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
@@ -38,6 +38,7 @@ static void on_frame(uint32_t w, uint32_t h) {
   for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
   if (!view.frame(w, h)) rt_stop("window closed");
   uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
+  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) hw.pad.b |= n % 3 ? 0x100 : 0x1000; }   /* tests: taps Start, A, A, ... */
 }
 
 static int next_line;
@@ -87,6 +88,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--window")) viewing = 1;
     else if (!strcmp(argv[k], "--headless")) viewing = 2;
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
+    else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
     else path = argv[k];
   }
   if (!path) { fprintf(stderr, "usage: %s <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]\n", argv[0]); return 2; }
@@ -102,5 +104,8 @@ int main(int argc, char **argv) {
   }
   rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
   finish(0);
+#ifdef _WIN32
+  if (viewing) TerminateProcess(GetCurrentProcess(), 0);   /* skip the DLLs' exit code: Dawn stops on an assertion when its device goes away */
+#endif
   return 0;
 }

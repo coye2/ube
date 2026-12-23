@@ -20,7 +20,7 @@ void hw_init(Disc *disc) {
   hw.disc = disc; hw.aram = calloc(1, ARAM_SIZE); hw.gx.on_bp = on_bp; hw.gx.need = 1; hw.dsp.need = -1;
   for (int k = 0; k < 3; k++) hw.exi[k].dev = -1;
   /* SRAM with valid checksums: English, stereo, no offsets */
-  uint8_t *s = hw.sram; s[0x12] = 0x04; s[0x13] = 0x2c;
+  uint8_t *s = hw.sram; s[0x12] = 0; s[0x13] = 0x2c;   /* language: 0 English, 1 German, 2 French, 3 Spanish, 4 Italian, 5 Dutch */
   uint32_t sum = 0, inv = 0;
   for (int i = 0x0c; i < 0x14; i += 2) { uint32_t w = s[i] << 8 | s[i + 1]; sum += w; inv += ~w & 0xffff; }
   s[0] = (uint8_t)(sum >> 8); s[1] = (uint8_t)sum; s[2] = (uint8_t)(inv >> 8); s[3] = (uint8_t)inv;

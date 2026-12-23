@@ -47,6 +47,7 @@ static void collect() {
     s_pending.erase(s_pending.begin() + k);
   }
 }
+namespace aurora::gfx { void shutdown_pipeline_cache(); namespace render_worker { void synchronize(); } }
 extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
@@ -107,5 +108,11 @@ void view_pad(uint32_t p[7]) {
 }
 void view_close(void) {
   for (int k = 0; k < 600 && s_open && !s_closed && !s_pending.empty(); k++) { if (!view_frame(s_w, s_h)) break; std::this_thread::sleep_for(std::chrono::milliseconds(5)); }   /* let screenshots arrive */
-  if (s_open) { if (s_frame) aurora_end_frame(); s_open = false; aurora_shutdown(); } }
+  if (s_open) { if (s_frame) aurora_end_frame(); s_open = false;
+#ifdef _WIN32
+    aurora::gfx::render_worker::synchronize(); aurora::gfx::shutdown_pipeline_cache();   /* keep the shaders; main ends the process without taking the GPU device down */
+#else
+    aurora_shutdown();
+#endif
+  } }
 }

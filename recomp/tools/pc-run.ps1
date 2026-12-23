@@ -2,14 +2,15 @@
 # sends the report to your Cloudflare database (ube-reports, kind recomp-pc), the same place the phone page reports to.
 # Start it (Takumi or any PowerShell):
 #   irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex
-# With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 60 -Watch
+# With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 180 -Watch
 #   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for Wind Waker (USA, Europe, Japan)
 #   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 4 hours (off by default)
 # Everything goes in  <your user folder>\ww-port ; delete that folder to remove it. Nothing is installed system-wide.
 # The disc image is only read. No game files leave the PC: only text (progress, errors, the run report) and a few small
 # screenshots of the game window.
 # To just play: double-click  play.cmd  in the ww-port folder once a build has finished.
-param([string]$Disc = '', [int]$Seconds = 60, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
+param([string]$Disc = '', [int]$Seconds = 120, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
+if ($Worker -and $Seconds -eq 60) { $Seconds = 120 }   # 60 was the default; a watcher started then passes it on
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if (-not $Work) { $Work = Join-Path $env:USERPROFILE 'ww-port' }
@@ -114,8 +115,8 @@ function One-Run {
   if ($r -ne 0) { throw "building failed (exit $r):`n$(Tail $o 5)`n$(Tail "$o.err" 80)" }
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
   Set-Content -Encoding Default "$Work/play.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window`r`nif errorlevel 1 pause"
-  $shots = 8, 20, 35, 50 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
-  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
+  $shots = 20, 32, 42, 52, 62, 72, 82, 92, 102, 112 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
+  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }
 }
