@@ -58,7 +58,9 @@ static const RelModule *rel_by_id[4096];
 static struct { uint32_t secs; } rel_cache[4096];
 static int rel_dirty;
 
+static Fn *vm_fns; static int is_vm(uint32_t a) { return a - ppc_vm_base < ppc_vm_size; }
 static void map_fn(uint32_t a, Fn f) {
+  if (is_vm(a)) { if (!vm_fns && !(vm_fns = calloc(ppc_vm_size / 4 + 1, sizeof(Fn)))) abort(); vm_fns[(a - ppc_vm_base) >> 2] = f; return; }
   const uint32_t p = (a & RAM_MASK) >> 12; if (p >= sizeof page / sizeof *page) return;
   if (!page[p] && !(page[p] = calloc(1024, sizeof(Fn)))) abort();
   page[p][(a >> 2) & 1023] = f;
@@ -87,6 +89,7 @@ uint32_t ppc_relbase(uint32_t module, uint32_t section) {
   return s ? LD32(s + 8 * section) & ~1u : 0;
 }
 static Fn lookup(uint32_t a) {
+  if (is_vm(a)) return vm_fns ? vm_fns[(a - ppc_vm_base) >> 2] : NULL;
   if (is_ram(a)) {
     Fn *p = page[(a & RAM_MASK) >> 12], f;
     if (p && (f = p[(a >> 2) & 1023])) return f;
@@ -136,7 +139,7 @@ void ppc_call(CPU *c, uint32_t target) {
   if (f) { f(c); return; }
   /* REL code reached by its generated address in the middle of a function: interpret it where it is loaded */
   if (a >= 0xa0000000 && a < 0xc0000000) { const uint32_t id = (a - 0xa0000000) >> 20; const RelModule *r = rel_by_id[id]; const uint32_t b = r ? ppc_relbase(id, r->text_section) : 0; if (b) a = b + (a & 0xfffff); }
-  if (!is_ram(a) || (a & 3)) rt_stop("jump to non-code address %08x (lr %08x)", target, c->lr);
+  if ((!is_ram(a) && !is_vm(a)) || (a & 3)) rt_stop("jump to non-code address %08x (lr %08x)", target, c->lr);
   rt.interp_calls++; { const unsigned k = a >> 2 & 1023; if (missed[k].pc != a) { if (missed[k].n) missed[k].n--; else missed[k].pc = a; } if (missed[k].pc == a) missed[k].n++; }
   ppc_interp(c, a);
 }
@@ -145,12 +148,15 @@ void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { rt_stop("unsupported instruct
 /* ---- memory outside RAM ---- */
 static unsigned stray;
 uint32_t ppc_slow_r(uint32_t a, int size) {
+  if (a < 0x02000000) { const uint8_t *p = ppc_mem + a; return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }   /* physical */
+  if (is_vm(a)) { const uint32_t w = ppc_vm_words[(a - ppc_vm_base) >> 2]; return size == 4 ? w : size == 2 ? w >> (16 - 8 * (a & 2)) & 0xffff : w >> (24 - 8 * (a & 3)) & 0xff; }
   if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); return hw_read(a, size); }
   if (a >> 24 == 0xe0) { const uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }
   if (a >> 26 != 0x32 && stray++ < 8) fprintf(stderr, "[rt] stray read%d %08x lr %08x\n", size * 8, a, cpu.lr);  /* 0xC8: EFB peeks */
   return 0;
 }
 void ppc_slow_w(uint32_t a, int size, uint32_t v) {
+  if (a < 0x02000000) { for (int k = 0; k < size; k++) ppc_mem[a + k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
   if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); hw_write(a, size, v); return; }
   if (a >> 24 == 0xe0) { uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); for (int k = 0; k < size; k++) p[k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
   if (a >> 26 != 0x32 && stray++ < 8) fprintf(stderr, "[rt] stray write%d %08x lr %08x\n", size * 8, a, cpu.lr);
@@ -282,7 +288,7 @@ void rt_init(void) {
   for (int k = 0; k < ppc_dol_fn_count; k++) {
     const uint32_t a = ppc_dol_fns[k].addr; map_fn(a, ppc_dol_fns[k].fn);
     if (a < dol_lo) dol_lo = a;
-    if (a + 4 > dol_hi) dol_hi = a + 4;
+    if (!is_vm(a) && a + 4 > dol_hi) dol_hi = a + 4;
   }
   for (int k = 0; k < ppc_rel_module_count; k++) if (ppc_rel_modules[k].id < 512) rel_by_id[ppc_rel_modules[k].id] = &ppc_rel_modules[k];
 }

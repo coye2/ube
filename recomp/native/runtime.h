@@ -12,6 +12,7 @@ extern const uint32_t ppc_hook_write;                                     /* add
 extern const uint32_t ppc_flat_callers[][2], ppc_hud_draws[];             /* functions that place flat things over 3D ones; draw functions of the on-screen display */
 void ww_project(CPU *c, void (*game)(CPU *));                            /* wraps mDoLib_project */
 extern float ww_wide; extern int *ww_hud;                                /* widescreen factor; set to 1 while the display draws */
+extern const uint32_t ppc_vm_base, ppc_vm_size, ppc_vm_words[];          /* code at virtual addresses (vmtext.bin), size 0 = none */
 extern const char ppc_game_id[8];                                         /* the disc this code was made from */
 extern const uint32_t ppc_game_info, ppc_button_white, ppc_hook_opening, ppc_game_hio, ppc_menu_flag;                    /* Wind Waker's g_dComIfG_gameInfo, fopMsgM_buttonW; 0 = unknown */
 typedef struct { uint32_t off; void (*fn)(CPU *); } RelFn;

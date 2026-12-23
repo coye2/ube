@@ -26,7 +26,12 @@ void ppc_lcdma(CPU *c);                        /* locked cache DMA (mtspr DMAL) 
 uint32_t ppc_slow_r(uint32_t a, int size);     /* hardware registers (0xCC......) and locked cache (0xE000....) */
 void ppc_slow_w(uint32_t a, int size, uint32_t v);
 /* RAM through any mirror (physical, cached 0x8, uncached 0xC0) is one compare; everything above goes out of line */
+/* a game that keeps code at 0x7F000000 (paged in from ARAM on the console) needs the addresses below 0x80000000 told apart */
+#ifdef PPC_VM
+#define FAST(a) __builtin_expect((a) - 0x80000000u < 0x48000000u, 1)
+#else
 #define FAST(a) __builtin_expect((a) < 0xc8000000u, 1)
+#endif
 static inline uint32_t PHYS(uint32_t a) { return a & RAM_MASK; }
 static inline uint32_t LD32(uint32_t a) { if (!FAST(a)) return ppc_slow_r(a, 4); uint32_t v; memcpy(&v, ppc_mem + PHYS(a), 4); return __builtin_bswap32(v); }
 static inline uint32_t LD16(uint32_t a) { if (!FAST(a)) return ppc_slow_r(a, 2); uint16_t v; memcpy(&v, ppc_mem + PHYS(a), 2); return __builtin_bswap16(v); }

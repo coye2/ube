@@ -34,9 +34,9 @@ function makeDol(sections, entry) {        // sections: [addr, Uint8Array | word
   for (const [a, b, isText] of parts) { const k = isText ? t++ : n++; d.setUint32(4 * k, off); d.setUint32(0x48 + 4 * k, a); d.setUint32(0x90 + 4 * k, b.length); dol.set(b, off); off += b.length; }
   d.setUint32(0xe0, entry); return dol;
 }
-function run(name, { dol, extra = [], args = [], ciso = false, prepare }, check) {
+function run(name, { dol, vm = null, extra = [], args = [], ciso = false, prepare }, check) {
   const dir = work + name + '/'; rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
-  prepare?.(dir); generate({ dol, out: dir, extra });
+  prepare?.(dir); generate({ dol, vm, out: dir, extra });
   const disc = new Uint8Array(0x20000 + dol.length), d = new DataView(disc.buffer);
   disc.set(new TextEncoder().encode('GTST01')); d.setUint32(0x1c, 0xc2339f3d); d.setUint32(0x420, 0x20000); disc.set(dol, 0x20000);
   let img = disc;
@@ -60,6 +60,14 @@ const poke = (words, base) => words.map((w, k) => `w${x(base + 4 * k)}=${x(w)}`)
     .label('f1').li(3, 1).label('fout').lwz(31, 12, 1).addi(1, 1, 16).lwz(0, 4, 1).mtlr(0).blr();
   const dol = makeDol([[A.base, A.words(), true]], A.base);
   for (const ciso of [false, true]) run(ciso ? 'boot-ciso' : 'boot', { dol, ciso, args: ['p80000028'] }, (r) => r.reason === 'guest entry function returned' && r.r3 === 3628800 && r.mem[0] === 0x01800000 && r.interp === 0);
+}
+{ // code at 0x7F000000 (vmtext.bin): calls in and out, a constant read from the code, and physical addresses still mean RAM
+  const A = new Asm(0x80003100), V = new Asm(0x7f000000);
+  V.mflr(0).stw(0, 4, 1).stwu(1, -16, 1).w(((18 << 26) | ((0x80003200 - 0x7f00000c) & 0x3fffffc) | 1) >>> 0).li32(5, 0x7f000040).lwz(4, 0, 5).add(3, 3, 4).li32(5, 0x00001000).stw(3, 0, 5).addi(1, 1, 16).lwz(0, 4, 1).mtlr(0).blr();
+  const vw = V.words(); while (vw.length < 16) vw.push(0); vw.push(0x1234); const vb = new Uint8Array(4 * vw.length); vw.forEach((w, k) => new DataView(vb.buffer).setUint32(4 * k, w));
+  A.mflr(0).stw(0, 4, 1).stwu(1, -16, 1).w(((18 << 26) | ((0x7f000000 - 0x8000310c) & 0x3fffffc) | 1) >>> 0).addi(1, 1, 16).lwz(0, 4, 1).mtlr(0).blr();
+  const C = new Asm(0x80003200); C.li(3, 1).blr();
+  run('vmtext', { dol: makeDol([[A.base, A.words(), true], [C.base, C.words(), true]], A.base), vm: vb, args: ['p80001000'] }, (r) => r.reason === 'guest entry function returned' && r.r3 === 0x1235 && r.mem[0] === 0x1235 && r.interp === 0);
 }
 { // interrupts: vector in RAM (interpreted) rfi-jumps into the handler; the handler's rfi (in a callee) returns to the loop
   const V = new Asm(0x80000500); V.X(339, 22, 26, 0).li32(20, 0x80003400).X(467, 20, 26, 0).XL(50, 0, 0, 0);
