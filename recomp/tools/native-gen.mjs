@@ -26,17 +26,22 @@ export function generate({ dol, out, symbols = null, extra = [], fileInsns = 120
   for (const s of info.sections) if (!s.text) for (let k = 0; k + 4 <= s.size; k += 4) { const v = dv.getUint32(s.off + k); if (!(v & 3) && inText(v) && !fns.has(v)) labels.add(v); }
   const object = (n) => symbols?.match(new RegExp(`^${n} = \\.\\w+:0x([0-9A-F]{8});`, 'm'))?.[1] ?? '0';
   const list = [...fns].sort((a, b) => a - b), unimpl = new Map(), files = [];
-  let count = 0;
+  let count = 0, hooked = false;
+  const project = object('mDoLib_project__FP3VecP3Vec') !== '0' ? fname(parseInt(object('mDoLib_project__FP3VecP3Vec'), 16)) : null;   // its results for flat drawing are adjusted in widescreen
+  const range = (n) => { const m = symbols?.match(new RegExp(`^${n} = \\.text:0x([0-9A-F]{8}); // type:function size:0x([0-9A-F]+)`, 'm')); return m ? `{0x${m[1]}u,0x${m[2]}u},` : ''; };
   const sizeOf = (k) => ((list[k + 1] ?? list[k] + 4) - list[k]) / 4;
   for (let k = 0; k < list.length;) {
     let n = 0; const part = [];
     while (k < list.length && (!part.length || n + sizeOf(k) <= fileInsns)) { n += Math.min(sizeOf(k), 1e5); part.push(list[k++]); }
     const r = emitC(part, read, { unimpl, inText, externs: fns, labels }), f = `dol_${String(files.length).padStart(3, '0')}.c`;
+    if (project && r.code.includes(`void ${project}(CPU *c) {`)) { r.code = r.code.replace(`void ${project}(CPU *c) {`, `void ${project}_game(CPU *c) {`); hooked = true; }
     writeFileSync(join(out, f), r.code); files.push(f); count += r.count;
   }
   writeFileSync(join(out, 'dol_entries.txt'), list.map((e) => `f = .text:0x${e.toString(16).padStart(8, '0')}; // type:function`).join('\n') + '\n');   // for tools/rel-c.mjs
   writeFileSync(join(out, 'ppc_rt.h'), RT_H);
-  writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\nconst uint32_t ppc_hook_write = 0x${symbols?.match(/^__FileWrite = \.text:0x([0-9A-F]{8});/m)?.[1] ?? '0'}u;\nconst uint32_t ppc_game_info = 0x${object('g_dComIfG_gameInfo')}u, ppc_button_white = 0x${object('fopMsgM_buttonW')}u, ppc_hook_opening = 0x${object('dScnOpen_Execute__FP10dScnOpen_c')}u;\nconst char ppc_game_id[8] = "${id.replace(/[^A-Z0-9]/g, '')}";\n`);
+  writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\nconst uint32_t ppc_hook_write = 0x${symbols?.match(/^__FileWrite = \.text:0x([0-9A-F]{8});/m)?.[1] ?? '0'}u;\nconst uint32_t ppc_game_info = 0x${object('g_dComIfG_gameInfo')}u, ppc_button_white = 0x${object('fopMsgM_buttonW')}u, ppc_hook_opening = 0x${object('dScnOpen_Execute__FP10dScnOpen_c')}u, ppc_game_hio = 0x${object('g_HIO')}u, ppc_menu_flag = 0x${object('dMenu_menuFlag')}u;\nconst uint32_t ppc_flat_callers[][2] = {${['dMeter_zakoEnemyMove__FP15sub_meter_class', 'dMeter_flyGaugeMove__FP15sub_meter_classUcss', 'dMsg_ScreenDataValueInitTalk__FP13sub_msg_class', 'dMsg_mesgOutPos__FP13sub_msg_class', 'melodyShow__12dMetronome_cFv'].map(range).join('')}{0,0}};
+const uint32_t ppc_hud_draws[] = {${['draw__16dDlst_2DMETER1_cFv', 'draw__16dDlst_2DMETER2_cFv', 'draw__11dMap_2DSQ_cFv', 'draw__18dMap_2DMtMapSpcl_cFv', 'draw__12dMap_2DTri_cFv', 'draw__14dMap_2DPoint_cFv', 'draw__11dMap_2DT2_cFv', 'draw__11dDlst_2DT_cFv', 'draw__12dDlst_2DT2_cFv'].map((n) => `0x${object(n)}u,`).join('')}0xffffffffu};
+${hooked ? `void ${project}_game(CPU *c); void ${project}(CPU *c) { ww_project(c, ${project}_game); }` : ''}\nconst char ppc_game_id[8] = "${id.replace(/[^A-Z0-9]/g, '')}";\n`);
   if (!existsSync(join(out, 'rels_table.c'))) writeFileSync(join(out, 'rels_table.c'), '#include "runtime.h"\nconst RelModule ppc_rel_modules[1] = { { 0 } };\nconst int ppc_rel_module_count = 0;\n');
   return { files, functions: list.length, count, unimpl, labels: labels.size };
 }

@@ -4,6 +4,7 @@
 #include "runtime.h"
 #include "gxa.h"
 #include "view.h"
+#include <math.h>
 #include <stdlib.h>
 #include <time.h>
 #ifdef _WIN32
@@ -48,6 +49,10 @@ static void steer(void) {
   if (force_skip > 1 && sc == 1) { st.speed = force_skip; st.press_a = 1; }
   if (st.speed != speed_now) { speed_now = st.speed; rt_speed(speed_now); }
   if (speed_now > 1) skipped++;
+  if (st.wide != ww_wide) {                               /* fapGm_HIO_c::mAspectRatio, 0.96 on a 4:3 screen: the camera and its culling follow it */
+    const float f = 0.96f * st.wide; uint32_t v; memcpy(&v, &f, 4); v = __builtin_bswap32(v); if (ppc_game_hio) memcpy(ppc_mem + ((ppc_game_hio + 0xc) & RAM_MASK), &v, 4); gxa_wide = ww_wide = st.wide;
+  }
+  ww_hud = st.hud_edge && ww_wide > 1.001f && sc == 0 && !(ppc_menu_flag && ppc_mem[ppc_menu_flag & RAM_MASK]) ? &gxa_edge : NULL; if (!ww_hud) gxa_edge = 0;
   static uint8_t kept[0x60]; static int plain;                            /* our button pictures have their own colours: the game's tint for them becomes white */
   if (ppc_button_white && st.plain_icons != plain) { uint8_t *p = ppc_mem + (ppc_button_white & RAM_MASK); if (st.plain_icons) { memcpy(kept, p, sizeof kept); memset(p, 0xff, 0x28); memset(p + 0x38, 0xff, 0x1c); } else memcpy(p, kept, sizeof kept); plain = st.plain_icons; }
   view.rumble(hw.pad.motor);
@@ -62,8 +67,14 @@ static void on_frame(uint32_t w, uint32_t h) {
   if (!view.frame(w, h)) rt_stop("window closed");
   steer();
   uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
+  static double world; const int walking = ppc_game_info && !memcmp(ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK), "sea", 4) && scene() == 0 && !rt_rel_loaded("d_a_title");
+  if (autoplay > 0 && walking) {                                          /* tests: 20 s of walking and looking about, then 6 s of the item menu, and so on */
+    if (!world) world = t; const double w = fmod(t - world, 26000); hw.pad.b = 0;
+    if (w < 20000) { hw.pad.sy = w < 9000 ? 215 : 128; hw.pad.sx = w > 9000 && w < 14000 ? 200 : 128; hw.pad.cx = w > 14000 ? 190 : 128; } else if (w < 20200 || w > 25800) hw.pad.b = 0x1000;
+    return;
+  }
   if (speed_now > 1 && st.press_a && shown % 12 < 3) hw.pad.b |= 0x100;                       /* turns the pages of what is said */
-  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) switch (n % 4) { case 0: hw.pad.b |= 0x1000; break; case 2: hw.pad.sx = 28; break; default: hw.pad.b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
+  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) if (n % 4 || !walking) switch (n % 4) { case 0: hw.pad.b |= 0x1000; break; case 2: hw.pad.sx = 28; break; default: hw.pad.b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
 }
 
 /* ---- sound ---- */
@@ -134,7 +145,7 @@ static int check_disc(const char *path, char *msg, int n) {
   snprintf(msg, n, "Disc image found."); return 1;
 }
 int main(int argc, char **argv) {
-  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL; int sound = 1, menu = 0; char err[256]; uint32_t entry;
+  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL; int sound = 1, menu = 0; uint32_t win_w = 1280, win_h = 0; char err[256]; uint32_t entry;
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--seconds") && k + 1 < argc) rt.limit_ms = atof(argv[++k]) * 1000;
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
@@ -145,16 +156,18 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--no-sound")) sound = 0;
     else if (!strcmp(argv[k], "--settings") && k + 1 < argc) settings = argv[++k];
     else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];
+    else if (!strcmp(argv[k], "--size") && k + 1 < argc) sscanf(argv[++k], "%ux%u", &win_w, &win_h);
     else if (!strcmp(argv[k], "--menu")) menu = 1;
     else if (!strcmp(argv[k], "--fast") && k + 1 < argc) force_fast = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--skip") && k + 1 < argc) force_skip = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
     else path = argv[k];
   }
+  if (!win_h) win_h = viewing == 2 ? 960 : 720;
   if (viewing) {
     if (!view_load()) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     else { view.settings(settings, folder); path = view.disc(path); hw_language = view.language(); if (!*path) path = NULL; }
-    if (viewing && !view.open("Nagi", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    if (viewing && !view.open("Nagi", win_w, win_h, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     if (viewing == 1 && menu) { if (!view.launcher(check_disc)) { view.close(); done(); return 0; } path = view.disc(NULL); hw_language = view.language(); }
   }
   if (!path) { fprintf(stderr, "usage: %s <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]\n", argv[0]); return 2; }

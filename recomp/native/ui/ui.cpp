@@ -24,7 +24,7 @@ Settings::Settings() {
   for (int i = 0; i < A_COUNT; i++) { key[i] = k[i]; pad[i] = p[i]; }
 }
 struct Num { const char *n; int Settings::*v; int lo, hi; };
-static const Num NUMS[] = {{"fullscreen", &Settings::fullscreen, 0, 1}, {"scale", &Settings::scale, 0, 8}, {"msaa", &Settings::msaa, 0, 1}, {"anisotropy", &Settings::aniso, 1, 16}, {"vsync", &Settings::vsync, 0, 1}, {"stretch", &Settings::stretch, 0, 1}, {"fps", &Settings::fps, 0, 1},
+static const Num NUMS[] = {{"fullscreen", &Settings::fullscreen, 0, 1}, {"scale", &Settings::scale, 0, 8}, {"msaa", &Settings::msaa, 0, 1}, {"anisotropy", &Settings::aniso, 1, 16}, {"vsync", &Settings::vsync, 0, 1}, {"shape", &Settings::shape, 0, 2}, {"hud_edge", &Settings::hud_edge, 0, 1}, {"fps", &Settings::fps, 0, 1},
   {"volume", &Settings::volume, 0, 100}, {"quiet_background", &Settings::quiet_background, 0, 1}, {"buttons", &Settings::style, 0, 4}, {"rumble", &Settings::rumble, 0, 1}, {"deadzone", &Settings::deadzone, 0, 50}, {"invert_x", &Settings::invert_x, 0, 1}, {"invert_y", &Settings::invert_y, 0, 1},
   {"textures", &Settings::textures, 0, 1}, {"cutscenes", &Settings::cutscenes, 0, 2}, {"skip_speed", &Settings::skip_speed, 2, 16}, {"language", &Settings::language, 0, 4}};
 void settings_file(const char *path) {
@@ -110,9 +110,9 @@ static void take_disc(int (*check)(const char *, char *, int)) {
 enum { HOME, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT, PAGES }; static const char *PAGE[PAGES] = {"", "Picture", "Sound", "Controls", "Cutscenes", "HD textures", "Game", "About"}; static int s_page = HOME; static bool s_focus = true;
 void ui_open_page(int p) { s_page = std::clamp(p, 0, PAGES - 1); s_focus = true; }
 static void page_video() {
-  static const char *const scale[] = {"As sharp as the window", "1x   640 x 480 (original)", "2x   1280 x 960", "3x   1920 x 1440", "4x   2560 x 1920", "5x   3200 x 2400", "6x   3840 x 2880"}, *const shape[] = {"4:3, as made", "Stretch to the window"}, *const aa[] = {"Off", "4x"}, *const an[] = {"Off", "2x", "4x", "8x", "16x"};
+  static const char *const scale[] = {"As sharp as the window", "1x   640 x 480 (original)", "2x   1280 x 960", "3x   1920 x 1440", "4x   2560 x 1920", "5x   3200 x 2400", "6x   3840 x 2880"}, *const shape[] = {"Widescreen (fills the window)", "4:3, as made", "4:3 stretched"}, *const aa[] = {"Off", "4x"}, *const an[] = {"Off", "2x", "4x", "8x", "16x"};
   bool ch = false; int a = set.aniso >= 16 ? 4 : set.aniso >= 8 ? 3 : set.aniso >= 4 ? 2 : set.aniso >= 2 ? 1 : 0; if (!begin_rows()) return;
-  ch |= toggle("Full screen", &set.fullscreen, "Alt + Enter does the same"); ch |= choice("Resolution", &set.scale, scale, 7, "How many pixels the game is drawn with"); ch |= choice("Shape", &set.stretch, shape, 2);
+  ch |= toggle("Full screen", &set.fullscreen, "Alt + Enter does the same"); ch |= choice("Resolution", &set.scale, scale, 7, "How many pixels the game is drawn with"); ch |= choice("Shape", &set.shape, shape, 3, "Widescreen shows more of the world to the left and right"); if (!set.shape) ch |= toggle("Hearts, buttons and map at the edges", &set.hud_edge);
   ch |= toggle("Wait for the screen (VSync)", &set.vsync, "No tearing, a little more delay"); const bool r1 = choice("Smooth edges", &set.msaa, aa, 2, "Takes effect the next time you start Nagi"); if (choice("Texture sharpness at an angle", &a, an, 5, "Takes effect the next time you start Nagi")) { set.aniso = 1 << a; settings_save(); }
   ch |= toggle("Show frame rate", &set.fps); ImGui::EndTable(); if (ch || r1) { apply_video(); settings_save(); }
 }

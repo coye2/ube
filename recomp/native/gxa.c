@@ -1,4 +1,5 @@
 #include "gxa.h"
+#include <math.h>
 #include <stdlib.h>
 /* Aurora's extension commands (include/dolphin/gx/GXAurora.h): 0x50, u16 id, big-endian payload */
 enum { A_ARRAYBASE = 0x10, A_TEXOBJ = 0x30, A_TLUT = 0x31, A_DESTROY_COPY = 0x34, A_COPY_SRC = 0x35, A_COPY_DST = 0x36, A_COPY_DEST = 0x37, A_DISP_SRC = 0x3b };
@@ -41,8 +42,10 @@ static uint64_t cached_hash(uint32_t a, uint32_t n) {                       /* v
 static uint32_t id32(uint64_t h) { const uint32_t v = (uint32_t)(h ^ h >> 32); return v ? v : 1; }
 
 /* ---- XF: Aurora takes whole matrices / register blocks, the hardware any range ---- */
+static int flat_mode;
 static uint32_t shift2(uint32_t v) { float f; memcpy(&f, &v, 4); f -= 2.0f; memcpy(&v, &f, 4); return v; }
 static void xf_block(uint32_t a, uint32_t n) {
+  if (a == 0x1020) flat_mode = 0;
   if (a == 0x101a) {                                                        /* viewport centre: screen (0,0) is 342 on the console, 340 in Aurora */
     p8(0x10); p32((n - 1) << 16 | a); for (uint32_t k = 0; k < n; k++) p32(k == 3 || k == 4 ? shift2(xf[a + k]) : xf[a + k]);
     return;
@@ -118,6 +121,7 @@ static void tlut_load(uint32_t v) {
 }
 
 /* ---- copies out of the frame buffer ---- */
+static void flat_set(int mode); extern float gxa_wide;
 static void efb_copy(uint32_t v) {
   const uint32_t x = bp[0x49] & 0x3ff, y = bp[0x49] >> 10 & 0x3ff, w = (bp[0x4a] & 0x3ff) + 1, h = (bp[0x4a] >> 10 & 0x3ff) + 1;
   if (v & 0x4000) {
@@ -151,12 +155,47 @@ static void bp_write(uint32_t v) {
   if ((r >= 0x80 && r < 0x9c) || (r >= 0xa0 && r < 0xbc)) { tex_dirty |= 1u << ((r & 3) + (r >= 0xa0 ? 4 : 0)); return; }
   switch (r) {
     case 0x45: case 0x47: case 0x48: case 0x64: case 0x49: case 0x4a: case 0x4b: case 0x4d: case 0x4e: case 0x53: case 0x54: return;   /* sync tokens; copy and palette setup */
+    case 0x20: case 0x21: if (flat_mode) flat_mode = -1; p8(0x61); p32(r << 24 | v); return;
     case 0x65: tlut_load(v); return;
     case 0x66: tex_gen++; tex_dirty = 0xff; return;                        /* texture cache invalidate */
     case 0x59: p8(0x61); p32(0x59000000 | (-(v & 0x3ff) & 0x3ff) | (-(v >> 10 & 0x3ff) & 0x3ff) << 10); return;   /* scissor offset: Aurora adds it, the console subtracts */
     case 0x52: efb_copy(v); return;
     default: p8(0x61); p32(r << 24 | v);
   }
+}
+
+/* ---- widescreen ---- */
+float gxa_wide = 1; int gxa_edge;
+static float flat_wide;                               /* 0 = registers as the game set them, 1 = narrowed to the middle, 2 = left, 3 = right */
+static float xff(uint32_t a) { float f; memcpy(&f, &xf[a], 4); return f; }
+static void pf(float f) { uint32_t v; memcpy(&v, &f, 4); p32(v); }
+static void flat_set(int mode) {
+  if (mode == flat_mode && (!mode || flat_wide == gxa_wide)) return;
+  const float s = mode ? 1 / gxa_wide : 1, d = mode == 2 ? s - 1 : mode == 3 ? 1 - s : 0;
+  p8(0x10); p32(6 << 16 | 0x1020); pf(xff(0x1020) * s); pf(xff(0x1021) * s + d); for (uint32_t k = 2; k < 7; k++) p32(xf[0x1020 + k]);
+  int x0 = (int)(bp[0x20] >> 12 & 0x7ff) - 342, x1 = (int)(bp[0x21] >> 12 & 0x7ff) - 342 + 1;
+  if (mode && !(x0 <= 0 && x1 >= 640)) { x0 = (int)floorf(320 + (x0 - 320) * s + d * 320); x1 = (int)ceilf(320 + (x1 - 320) * s + d * 320); }
+  p8(0x61); p32(0x20000000 | (bp[0x20] & 0x7ff) | (uint32_t)((x0 + 342) & 0x7ff) << 12); p8(0x61); p32(0x21000000 | (bp[0x21] & 0x7ff) | (uint32_t)((x1 + 342 - 1) & 0x7ff) << 12);
+  flat_mode = mode; flat_wide = gxa_wide;
+}
+/* which of them a draw needs: looks at where its corners land on the screen */
+static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo, uint32_t A) {
+  if (xf[0x1026] != 1 || fabsf(xff(0x101a)) < 300) return 0;                /* 3D, or a small off-screen picture */
+  const uint32_t ty = lo >> 9 & 3, ct = A >> 1 & 7, sz = ct == 4 ? 4 : ct >= 2 ? 2 : 1, dim = (A & 1) ? 3 : 2; if (!ty || ct > 4) return 0;
+  uint32_t o = 0; for (int k = 0; k < 9; k++) o += lo >> k & 1;
+  const float sc = ct == 4 ? 1 : 1.0f / (float)(1u << (A >> 4 & 31)); float l = 1e9f, r = -1e9f, t = 1e9f, b = -1e9f; const uint8_t *v = q + 3;
+  for (uint32_t n = 0; n < count; n++, v += vs) {
+    const uint8_t *p = v + o;
+    if (ty > 1) { const uint32_t i = ty == 3 ? p[0] << 8 | p[1] : p[0], a = (cp[0xa0] + i * (cp[0xb0] & 0xff)) & RAM_MASK; if (i == (ty == 3 ? 0xffffu : 0xffu)) continue; p = ppc_mem + a; }
+    float c[3] = { 0, 0, 0 };
+    for (uint32_t k = 0; k < dim; k++, p += sz) { if (ct == 4) { const uint32_t w = be32(p); memcpy(&c[k], &w, 4); } else c[k] = sc * (ct == 0 ? p[0] : ct == 1 ? (int8_t)p[0] : ct == 2 ? p[0] << 8 | p[1] : (int16_t)(p[0] << 8 | p[1])); }
+    const uint32_t m = ((lo & 1) ? v[0] & 63 : cp[0x30] & 63) * 4; if (m > 0xf4) return 0;
+    const float x = xff(m) * c[0] + xff(m + 1) * c[1] + xff(m + 2) * c[2] + xff(m + 3), y = xff(m + 4) * c[0] + xff(m + 5) * c[1] + xff(m + 6) * c[2] + xff(m + 7);
+    const float X = xff(0x1020) * x + xff(0x1021), Y = xff(0x1022) * y + xff(0x1023); if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y;
+  }
+  if (l <= -0.97f && r >= 0.97f) return 0;
+  if (gxa_edge) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.3f) { if (x < -0.25f) return 2; if (x > 0.25f) return 3; } }
+  return 1;
 }
 
 /* ---- draws ---- */
@@ -166,6 +205,7 @@ static void draw(const GX *g, const uint8_t *q, size_t len) {
   static const uint8_t comp[8] = { 1, 1, 2, 2, 4, 0, 0, 0 }, color[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
   const int f = q[0] & 7; const uint32_t count = q[1] << 8 | q[2], vs = gx_vertex_size(g, f), lo = cp[0x50], hi = cp[0x60], A = cp[0x70 + f], B = cp[0x80 + f], C = cp[0x90 + f];
   if (!count || !vs) return;
+  if (gxa_wide > 1.001f) flat_set(flat_kind(q, count, vs, lo, A)); else if (flat_mode) flat_set(0);
   bind_textures();
   /* find the highest index used per array: Aurora uploads arrays, so it has to know how long they are */
   struct { uint8_t arr, off, wide; } ix[24]; int nx = 0; uint32_t o = 0;

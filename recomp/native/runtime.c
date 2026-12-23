@@ -115,6 +115,13 @@ int rt_rel_loaded(const char *name) {
   if (id >= 0) for (uint32_t m = ram32(OS_MODULES); is_ram(m) && guard++ < 1024; m = LD32(m + 4)) if ((int)LD32(m) == id) return 1;
   return 0;
 }
+float ww_wide = 1; int *ww_hud;
+void ww_project(CPU *c, void (*game)(CPU *)) {
+  const uint32_t out = c->r[4], lr = c->lr; game(c); if (ww_wide <= 1.001f || !is_ram(out)) return;
+  for (const uint32_t (*r)[2] = ppc_flat_callers; (*r)[0]; r++) if (lr - (*r)[0] < (*r)[1]) {      /* the flat picture is narrowed later: place the point where it ends up right */
+    uint32_t v = LD32(out); float x; memcpy(&x, &v, 4); x = 320 + (x - 320) * ww_wide; memcpy(&v, &x, 4); ST32(out, v); return;
+  }
+}
 static uint32_t trail[16]; static unsigned ntrail;
 void ppc_call(CPU *c, uint32_t target) {
   uint32_t a = norm(target);
@@ -124,6 +131,7 @@ void ppc_call(CPU *c, uint32_t target) {
   }
   if (a == ppc_hook_opening && a) rt.opening_at = hw.now;
   const Fn f = lookup(a);
+  if (f && ww_hud) for (const uint32_t *h = ppc_hud_draws; *h != 0xffffffffu; h++) if (*h == a && a) { *ww_hud = 1; f(c); *ww_hud = 0; return; }
   if (f) { f(c); return; }
   /* REL code reached by its generated address in the middle of a function: interpret it where it is loaded */
   if (a >= 0xa0000000 && a < 0xc0000000) { const uint32_t id = (a - 0xa0000000) >> 20; const RelModule *r = rel_by_id[id]; const uint32_t b = r ? ppc_relbase(id, r->text_section) : 0; if (b) a = b + (a & 0xfffff); }

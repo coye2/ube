@@ -67,10 +67,10 @@ function Get-File([string]$url, [string]$to, [string]$sha = '') {
   if ($sha -and (Get-FileHash $to -Algorithm SHA256).Hash -ne $sha) { Remove-Item $to; throw "download of $url is damaged (checksum differs)" }
 }
 $Tar = 'tar'; if ($env:SystemRoot -and (Test-Path "$env:SystemRoot\System32\tar.exe")) { $Tar = "$env:SystemRoot\System32\tar.exe" }
-function Send-Shot([string]$bmp, [string]$text) {                             # 640x480 JPEG small enough for one report row
+function Send-Shot([string]$bmp, [string]$text) {                             # 640 wide, JPEG small enough for one report row
   if (-not (Test-Path $bmp)) { return }
   Add-Type -AssemblyName System.Drawing
-  $src = [Drawing.Image]::FromFile($bmp); $dst = New-Object Drawing.Bitmap 640, 480; $g = [Drawing.Graphics]::FromImage($dst); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($src, 0, 0, 640, 480); $g.Dispose(); $src.Dispose()
+  $src = [Drawing.Image]::FromFile($bmp); $hh = [int](640 * $src.Height / $src.Width); $dst = New-Object Drawing.Bitmap 640, $hh; $g = [Drawing.Graphics]::FromImage($dst); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($src, 0, 0, 640, $hh); $g.Dispose(); $src.Dispose()
   $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
   foreach ($q in 85, 70, 55, 40, 25) {
     $p = New-Object Drawing.Imaging.EncoderParameters 1; $p.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]$q)
@@ -127,7 +127,7 @@ function One-Run {
   if (Test-Path "$Work/play.cmd") { Remove-Item "$Work/play.cmd" }
   New-Item -ItemType Directory -Force "$Work/textures", "$Work/saves" | Out-Null
   Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause"
-  $shots = 20, 40, 60, 75, 90, 100, 110, 120, 130, 140, 150, 160, 170 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
+  $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
   $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work, '--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }

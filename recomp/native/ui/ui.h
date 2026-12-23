@@ -6,7 +6,7 @@ enum Act { A_A, A_B, A_X, A_Y, A_Z, A_L, A_R, A_START, A_DU, A_DD, A_DL, A_DR, A
 enum { TRIGGER = 100 };                                                    /* pad binding: SDL button, or TRIGGER + axis */
 struct Settings {
   std::string disc;
-  int fullscreen = 0, scale = 0, msaa = 0, aniso = 16, vsync = 0, stretch = 0, fps = 0;       /* scale 0 = as sharp as the window */
+  int fullscreen = 0, scale = 0, msaa = 0, aniso = 16, vsync = 0, shape = 0, hud_edge = 1, fps = 0;       /* scale 0 = as sharp as the window */
   int volume = 80, quiet_background = 1;
   int style = 0;                                                           /* button pictures: 0 automatic, 1 Xbox, 2 PlayStation, 3 keyboard, 4 GameCube */
   int rumble = 1, deadzone = 15, invert_x = 0, invert_y = 0;

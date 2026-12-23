@@ -11,4 +11,8 @@ typedef struct {
 void gxa_init(GX *g, const GxaSink *sink);
 void gxa_load_state(const uint32_t *cp, const uint32_t *bp, const uint32_t *xf);   /* start in the middle of a run (captured frames) */
 void gxa_flush(void);
+/* widescreen: how much wider than 4:3 the picture is (1 = not). Flat (orthographic) drawing on the whole screen is narrowed by it, so text and
+ * menus keep their shape; what covers the full width (fades, bars, copies of the picture) stays full. gxa_edge: narrow towards the nearer
+ * side instead of the middle (hearts, buttons, map). The 3D view is the game's own business: it gets its camera ratio from main.c. */
+extern float gxa_wide; extern int gxa_edge;
 extern int gxa_skip;                                                    /* 1 = leave out all drawing (fast forward); state and copies still go through */

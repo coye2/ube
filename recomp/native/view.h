@@ -14,7 +14,7 @@ VIEW_API const char *view_disc(const char *use);                          /* the
 VIEW_API int view_language(void);
 VIEW_API int view_launcher(int (*check)(const char *path, char *message, int n));   /* start screen; 1 = play, 0 = quit */
 /* every frame: whether the game is in a cutscene (1), a talk (2) or neither -> what it should do */
-typedef struct { double paused_ms; int speed, press_a, plain_icons, rumble_ok; } ViewState;
+typedef struct { double paused_ms; int speed, press_a, plain_icons, rumble_ok; float wide; int hud_edge; } ViewState;   /* wide: the window's shape, 1 = 4:3, 1.33 = 16:9 */
 VIEW_API void view_state(int scene, ViewState *out);
 VIEW_API void view_rumble(int on);
 VIEW_API int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int level, const char *text));   /* 1 = ready */

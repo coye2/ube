@@ -99,7 +99,7 @@ void reload_textures() {
 }
 void apply_video() {
   if (!s_menu_ok) return;
-  VISetWindowFullscreen(set.fullscreen != 0); VISetFrameBufferScale((float)set.scale); aurora_enable_vsync(set.vsync != 0); AuroraSetViewportPolicy(set.stretch ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
+  VISetWindowFullscreen(set.fullscreen != 0); VISetFrameBufferScale((float)set.scale); aurora_enable_vsync(set.vsync != 0); AuroraSetViewportPolicy(set.shape == 1 ? AURORA_VIEWPORT_FIT : AURORA_VIEWPORT_STRETCH);
 }
 
 static bool events() {
@@ -161,7 +161,7 @@ int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*lo
   s_stream = AuroraReadbackCreateStream();
   if (!events() || !begin()) return 0;
   if (std::getenv("VIEW_WAIT") ? std::getenv("VIEW_WAIT")[0] == (char)49 : headless) { const uint8_t wait[] = {0x50, 0, 0x42, 1}; GXCallDisplayList(wait, sizeof wait); }   /* tests: draws wait for their shaders */
-  if (!headless) { s_menu_ok = true; reload_textures(); apply_icons(); if (!s_folder.empty()) apply_video(); if (const char *p = std::getenv("NAGI_PAGE")) { ui_open_page(std::atoi(p)); ui_open = true; } }
+  if (!headless) { s_menu_ok = true; reload_textures(); apply_icons(); apply_video(); if (const char *p = std::getenv("NAGI_PAGE")) { ui_open_page(std::atoi(p)); ui_open = true; } }
   return 1;
 }
 void view_commands(const void *data, uint32_t n) { if (s_frame) GXCallDisplayList(data, n); }
@@ -204,6 +204,7 @@ static bool held(int act) {
 void view_state(int scene, ViewState *o) {
   const bool go = s_menu_ok && ((set.cutscenes == 2 && scene == 1) || (set.cutscenes >= 1 && scene && held(A_SKIP)));
   s_skipping = go; o->speed = go ? set.skip_speed : 1; o->press_a = go && scene == 1; o->paused_ms = s_paused_ms; s_paused_ms = 0; o->plain_icons = s_menu_ok && !s_icons.registrations.empty(); o->rumble_ok = set.rumble;
+  o->wide = 1; o->hud_edge = set.hud_edge; if (s_menu_ok && !set.shape) { const AuroraWindowSize z = aurora_get_window_size(); if (z.width && z.height) o->wide = std::clamp((float)z.width / (float)z.height * 0.75f, 1.0f, 2.7f); }
 }
 void view_rumble(int on) { static int was; on = on && set.rumble; static Uint64 at; const Uint64 t = SDL_GetTicks(); if (!s_pad || (on == was && !(on && t - at > 400))) return; was = on; at = t; SDL_RumbleGamepad(s_pad, on ? 0x6000 : 0, on ? 0x9000 : 0, on ? 600 : 0); }
 int view_frame(uint32_t w, uint32_t h) {
