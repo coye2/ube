@@ -247,4 +247,5 @@ void hw_update(void) {
   if ((cr & 0x10) && hw.ai.playing) { const uint32_t n = ai_count(), it = R(0x6c0c); if (n >= it && !hw.ai.fired) { hw.ai.fired = 1; R(0x6c00) = cr | 8; } else if (n < it) hw.ai.fired = 0; }
   for (int k = 0; k < 4; k++) if (R(0x2030 + 4 * k) & 0x10000000) R(0x2030 + 4 * k) |= 0x80000000;
   si_vblank();
+  if (hw.on_retrace) hw.on_retrace();
 }

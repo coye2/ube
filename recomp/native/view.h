@@ -22,6 +22,8 @@ VIEW_API int view_open(const char *title, uint32_t w, uint32_t h, int headless, 
 VIEW_API void view_commands(const void *data, uint32_t n);
 VIEW_API void view_sync(void);
 VIEW_API int view_frame(uint32_t w, uint32_t h);                          /* present and start the next frame; 0 = the user closed the window */
+VIEW_API void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h);  /* the next view_frame shows this over everything: videos the game writes to display memory itself */
+VIEW_API int view_idle(void);                                            /* no new picture for a while: keeps the window alive; 0 = closed */
 VIEW_API void view_before_copy(void);
 VIEW_API int view_shot(const char *path);                                 /* saves the next presented frame as .ppm or .bmp */
 VIEW_API void view_pad(uint32_t pad[7]);                                  /* controller 1 from keyboard + first gamepad: buttons, stick x y, C-stick x y, L, R */

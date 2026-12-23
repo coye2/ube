@@ -57,6 +57,7 @@ typedef struct HW {
   struct { int on; uint32_t at, blocks; double end; uint32_t buffers; } dma;   /* AI DMA: the buffer being played and when it ends */
   void (*on_audio)(const uint8_t *be, uint32_t frames, uint32_t rate);  /* every buffer as it starts: big-endian 16-bit pairs, right then left */
   uint64_t fifo_bytes; uint32_t di_reads; uint64_t di_bytes;
+  void (*on_retrace)(void);                                             /* after every video retrace */
   void (*on_console)(char ch);
   void (*on_di)(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar);
   Disc *disc; GX gx;

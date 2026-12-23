@@ -16,6 +16,7 @@
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
+unsigned long long picture_texture(uint32_t w, uint32_t h, const uint8_t *rgba);   /* view/picture.cpp */
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -222,8 +223,13 @@ void view_state(int scene, ViewState *o) {
   o->wide = 1; o->hud_edge = set.hud_edge; if (s_menu_ok && !set.shape) { const AuroraWindowSize z = aurora_get_window_size(); if (z.width && z.height) o->wide = std::clamp((float)z.width / (float)z.height * 0.75f, 1.0f, 2.7f); }
 }
 void view_rumble(int on) { static int was; on = on && set.rumble; static Uint64 at; const Uint64 t = SDL_GetTicks(); if (!s_pad || (on == was && !(on && t - at > 400))) return; was = on; at = t; SDL_RumbleGamepad(s_pad, on ? 0x6000 : 0, on ? 0x9000 : 0, on ? 600 : 0); }
+static unsigned long long s_picture;
+void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h) { if (s_open && s_menu_ok) s_picture = picture_texture(w, h, rgba); }
+int view_idle(void) { return s_open && events() ? 1 : 0; }
 int view_frame(uint32_t w, uint32_t h) {
   if (!s_open || s_closed) return 0;
+  if (s_frame && s_menu_ok && s_picture) ui_picture(s_picture);
+  s_picture = 0;
   if (s_frame && s_menu_ok) ui_overlay(s_skipping);
   if (s_frame) aurora_end_frame();
   s_frame = false; collect(); size(w, h);

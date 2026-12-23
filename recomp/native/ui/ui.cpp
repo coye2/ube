@@ -195,6 +195,10 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::End();
   if (!ui_capture && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) { if (s_page != HOME) { s_page = HOME; s_focus = true; } else if (!launcher) ui_open = false; }
 }
+void ui_picture(unsigned long long t) {
+  const ImVec2 s = ImGui::GetIO().DisplaySize; const float h = std::min(s.y, s.x * 0.75f), w = h / 0.75f; ImDrawList *d = ImGui::GetBackgroundDrawList();
+  d->AddRectFilled({0, 0}, s, IM_COL32(0, 0, 0, 255)); d->AddImage((ImTextureID)t, {(s.x - w) / 2, (s.y - h) / 2}, {(s.x + w) / 2, (s.y + h) / 2});
+}
 bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {
   static const double IN = 0.6, HOLD = 1.7, OUT = 0.6; static double gone; static bool leaving; if (at < 0.02) leaving = false;
   if (!leaving && (at > IN + HOLD || (cut && at > 0.3))) { leaving = true; gone = at; }

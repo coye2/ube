@@ -208,3 +208,9 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - iPhone: Web Audio is muted by the silent switch unless the page asks for media playback; the page sets `navigator.audioSession.type = 'playback'` and loops a silent <audio> after the first tap.
 - The music is "direct PCM" (DSP source type 33): JAIStreamMgr streams the BGM from disc (0x1680-byte reads), decodes it on the CPU into a PCM16 ring in main RAM (0x118 base, 0x114 = ring samples << 16), and reads the DSP's progress from 0x6c (samples left before the ring wraps, 16.16) and 0x74 (samples left in total). audio.js plays and reports these.
 - "An error has occurred" was the SDK DVD library's 10 s timeout firing: our drive completed commands inside the register write, so TCINT could be taken before DVDLowRead armed its timeout alarm. In play mode the DI now completes 0.4 ms later (hw.diAt, finished in update()).
+
+## Magma (second game: Nicktoons: Battle for Volcano Island, GU6E78), started 2026-12-23
+- PC test: `pc-run.ps1 -Title Volcano -Watch` (folder `port-test`, reports run `test ...`, kind recomp-pc). No decomp symbols: `native-gen.mjs` guesses functions, finds `vmtext.bin`'s address (0x7F004000) and translates it.
+- Runs at 59 fps: warning, autosave notice, copyright, memory card check, first level (Summoner's Rock). Videos (Bink) are decoded into display memory: `on_retrace` in `main.c` shows them.
+- Sound: `hw.c` only answers AX (ucode crc d9d066ea); no mixer yet. The game uses FMOD on AX.
+- `test/native-hw.mjs` differs from `src/hw.js` since c5d58f6 (phone sound changes); not a PC fault.

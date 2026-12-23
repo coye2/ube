@@ -18,19 +18,19 @@ static struct { uint32_t cmd, len, mar; uint64_t off; } di[24]; static unsigned 
 static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { const unsigned k = ndi++ % 24; di[k].cmd = cmd; di[k].off = off; di[k].len = len; di[k].mar = mar; }
 
 /* ---- picture and input ---- */
-static struct { void (*splash)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
+static struct { void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
 static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
-  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.settings = view_settings; view.disc = view_disc; view.language = view_language; view.launcher = view_launcher; view.splash = view_splash; view.state = view_state; view.rumble = view_rumble; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
+  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.settings = view_settings; view.disc = view_disc; view.language = view_language; view.launcher = view_launcher; view.splash = view_splash; view.picture = view_picture; view.idle = view_idle; view.state = view_state; view.rumble = view_rumble; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
 #elif defined _WIN32
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
   GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(settings) GET(disc) GET(language) GET(launcher) GET(state) GET(rumble) GET(audio) GET(audio_gaps) GET(pad) GET(close)
-  view.splash = (void *)GetProcAddress(m, "view_splash"); return 1;                /* newer than the rest */
+  view.splash = (void *)GetProcAddress(m, "view_splash"); view.picture = (void *)GetProcAddress(m, "view_picture"); view.idle = (void *)GetProcAddress(m, "view_idle"); return 1;                /* newer than the rest */
 #else
   return 0;
 #endif
@@ -59,13 +59,19 @@ static void steer(void) {
   view.rumble(hw.pad.motor);
 }
 static void steer_light(void) { skipped++; if (st.press_a) { if (shown % 12 < 3) hw.pad.b |= 0x100; else hw.pad.b &= ~0x100u; } }
+static unsigned quiet;                                                    /* retraces since the last picture came through the graphics chip */
+static void input(double t);
 static void on_frame(uint32_t w, uint32_t h) {
+  quiet = 0;
   const double t = clk(); if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
   last_frame = t; shown++;
   const int left_out = gxa_skip; gxa_skip = speed_now > 1 && shown % 4 != 3;                  /* fast forward draws and shows one frame in four */
   if (!gxa_skip) for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
   if (left_out) { steer_light(); return; }
   if (!view.frame(w, h)) rt_stop("window closed");
+  input(t);
+}
+static void input(double t) {
   steer();
   uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
   static double world; const int walking = ppc_game_info && !memcmp(ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK), "sea", 4) && scene() == 0 && !rt_rel_loaded("d_a_title");
@@ -76,6 +82,41 @@ static void on_frame(uint32_t w, uint32_t h) {
   }
   if (speed_now > 1 && st.press_a && shown % 12 < 3) hw.pad.b |= 0x100;                       /* turns the pages of what is said */
   if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) if (n % 4 || !walking) switch (n % 4) { case 0: hw.pad.b |= 0x1000; break; case 2: hw.pad.sx = 28; break; default: hw.pad.b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
+}
+
+/* Videos: the game decodes them straight into display memory (YUV, two pixels in four bytes) and only turns the pages. When no picture has
+ * come through the graphics chip for a few retraces and what is on display changes, it is shown from there. */
+static void save_bmp(const char *file, const uint8_t *px, uint32_t w, uint32_t h) {
+  FILE *f = fopen(file, "wb"); if (!f) return; const uint32_t row = (w * 3 + 3) & ~3u, n = row * h; uint8_t hd[54] = { 'B', 'M' }; const uint32_t at[] = { 2, 54 + n, 10, 54, 14, 40, 18, w, 22, h, 34, n };
+  for (int k = 0; k < 12; k += 2) for (int b = 0; b < 4; b++) hd[at[k] + b] = (uint8_t)(at[k + 1] >> 8 * b); hd[26] = 1; hd[28] = 24; fwrite(hd, 1, 54, f);
+  static uint8_t line[3 * 1024 + 4]; for (uint32_t y = h; y--;) { for (uint32_t x = 0; x < w; x++) for (int c = 0; c < 3; c++) line[3 * x + c] = px[4 * (y * w + x) + 2 - c]; fwrite(line, 1, row, f); } fclose(f);
+}
+static unsigned video_frames;
+static void on_retrace(void) {
+  static struct { uint32_t at, hash; } first[4]; static int nfirst, active; static uint32_t shown_hash; static uint8_t *rgba;
+  if (!viewing || !view.picture) return;
+  if (++quiet < 4) { nfirst = active = 0; return; }
+  const uint32_t top = hw.regs[0x201c >> 2], bot = hw.regs[0x2024 >> 2], sw = hw.regs[0x2048 >> 2] >> 16, lines = hw.regs[0x2000 >> 2] >> 20 & 0x3ff, w = (sw >> 8 & 0x7f) * 16;
+  const uint32_t a = ((top & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, b = ((bot & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, two = a != b, step = (sw & 0xff) * 32 / (two ? 2 : 1), h = lines * (two ? 2 : 1);
+  if (w && w <= 1024 && h && h <= 640 && step >= w * 2 && a && a + step * h <= 0x01800000) {
+    uint32_t hash = 0; for (uint32_t y = 0; y < h; y += 6) for (uint32_t x = (y / 6 % 8) * 4; x + 4 <= w * 2; x += 32) { uint32_t v; memcpy(&v, ppc_mem + a + y * step + x, 4); hash = (hash ^ v) * 0x01000193u + 1; }
+    int k = 0; while (k < nfirst && first[k].at != a) k++;
+    if (k < nfirst) active |= first[k].hash != hash; else if (nfirst < 4) { first[nfirst].at = a; first[nfirst++].hash = hash; }
+    if (active) {
+      if (hash != shown_hash || !rgba) {
+        shown_hash = hash; if (!rgba && !(rgba = malloc(1024 * 640 * 4))) return;
+#define C8(v) (uint8_t)((v) < 0 ? 0 : (v) > 255 ? 255 : (v))
+        for (uint32_t y = 0; y < h; y++) { const uint8_t *s = ppc_mem + a + y * step; uint8_t *d = rgba + (size_t)y * w * 4;
+          for (uint32_t x = 0; x < w; x += 2, s += 4) { const int u = s[1] - 128, v = s[3] - 128, r = (409 * v + 128) >> 8, g = (100 * u + 208 * v + 128) >> 8, bl = (516 * u + 128) >> 8;
+            for (int i = 0; i < 2; i++, d += 4) { const int l = (298 * (s[2 * i] - 16) + 128) >> 8; d[0] = C8(l + r); d[1] = C8(l - g); d[2] = C8(l + bl); d[3] = 255; } } }
+        video_frames++;
+      }
+      const double t = clk(); for (int i = 0; i < nshots; i++) if (shots[i].file && t >= shots[i].at * 1000) { save_bmp(shots[i].file, rgba, w, h); shots[i].file = NULL; break; }
+      if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
+      last_frame = t; shown++; view.picture(rgba, w, h); if (!view.frame(w, h)) rt_stop("window closed"); input(t); return;
+    }
+  }
+  if (quiet % 6 == 0 && !view.idle()) rt_stop("window closed");
 }
 
 /* ---- sound ---- */
@@ -105,6 +146,7 @@ static int poll(void) {
 static void finish(int code) {
   static int once; if (once++) return;
   fflush(stdout); rt_report(stderr);
+  if (video_frames) fprintf(stderr, "video frames shown from display memory: %u\n", video_frames);
   if (skipped) fprintf(stderr, "cutscene frames skipped through: %u\n", skipped);
   if (hw.snd) fprintf(stderr, "sound: %llu frames, %u buffers, sources %llx, %u unknown, halted by %08x, %u early, %u gaps\n", (unsigned long long)zelda_stats.frames, hw.dma.buffers, (unsigned long long)zelda_stats.sources, zelda_stats.unknown, zelda_stats.halted, zelda_stats.early, viewing ? view.audio_gaps() : 0);
   if (card_stats.on) fprintf(stderr, "memory card: %u pages read, %u written, %u sectors erased, %u file errors\n", card_stats.reads, card_stats.writes, card_stats.erases, card_stats.failed);
@@ -168,7 +210,7 @@ int main(int argc, char **argv) {
   if (viewing) {
     if (!view_load()) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     else { view.settings(settings, folder); path = view.disc(path); hw_language = view.language(); if (!*path) path = NULL; }
-    if (viewing && !view.open("Nagi", win_w, win_h, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    if (viewing && !view.open(!strncmp(ppc_game_id, "GU6", 3) ? "Magma" : "Nagi", win_w, win_h, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     if (viewing == 1 && view.splash) view.splash();
     if (viewing == 1 && menu) { if (!view.launcher(check_disc)) { view.close(); done(); return 0; } path = view.disc(NULL); hw_language = view.language(); }
   }
@@ -176,7 +218,7 @@ int main(int argc, char **argv) {
   Disc *d = disc_open(path, err, sizeof err);
   if (!d) { fprintf(stderr, "%s\n", err); return 1; }
   sound_info.zelda = !ppc_game_id[0] || !strncmp(ppc_game_id, "GZL", 3) || !strcmp(ppc_game_id, "D44J01");
-  rt_init(); hw_init(d); hw.on_console = console; hw.on_di = on_di; rt.on_poll = poll;
+  rt_init(); hw_init(d); hw.on_console = console; hw.on_di = on_di; hw.on_retrace = on_retrace; rt.on_poll = poll;
   hw.snd = sound; hw.on_audio = on_audio; if (card) card_open(card, ((uint64_t)time(NULL) - 946684800u) * 40500000u);
   if (!rt_boot(d, &entry, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
