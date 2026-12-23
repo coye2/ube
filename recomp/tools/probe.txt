@@ -1,16 +1,12 @@
 only
-names APropSpawnPoint|ADanny|ABob|ATimmy|ASam|APatrick|ASandy|AMainMenuState|AInGameState|ACheatsMenuState|AProp"
-fn 7f130f58 60
-refs 800ad8f8
-calls 7f0b070c
-fn 7f0b070c 120
-fn 7f150914 160
-calls 7f150914
-fn 7f047e6c 60
-fn 7f0ff248 60
-refs 800cde80
-refs 800cb7f8
-fn 7f10be30 40
-fn 7f18bbf0 30
-refs 800d39a0
-refs 80066e00 4000
+table AProp,APropSpawnPoint,APropCheckpoint,APropTeleport,APropTriggerVO,APropPlayerTeleport,APropWalkTo,APlayerEntity,ABob,ADanny,AChoosePlayersState,AInGameState,AMainMenuState,ACheatsMenuState,TInputGCInterface,TInputGCDeviceController,TInputInterface
+data 80069d30 40
+asm 7f130f58 64
+calls 7f128c84
+asm APlayerEntity 200
+asm AChoosePlayersState 120
+asm 7f03c508 160
+asm 7f1514e8 60
+asm 7f154248 200
+refs 80135554 4
+refs 8013552c 4
