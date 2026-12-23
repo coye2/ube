@@ -115,7 +115,7 @@ static void on_retrace(void) {
   if (++quiet < 4) { nfirst = active = 0; bar = -1; return; }
   const uint32_t top = hw.regs[0x201c >> 2], bot = hw.regs[0x2024 >> 2], sw = hw.regs[0x2048 >> 2] >> 16, lines = hw.regs[0x2000 >> 2] >> 20 & 0x3ff, w = (sw >> 8 & 0x7f) * 16;
   const uint32_t a = ((top & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, b = ((bot & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, two = a != b, step = (sw & 0xff) * 32 / (two ? 2 : 1), h = lines * (two ? 2 : 1);
-  if (w && w <= 1024 && h && h <= 640 && step >= w * 2 && a && a + step * h <= 0x01800000) {
+  if (w && w <= 1024 && h && h <= 640 && step >= w * 2 && a && a + step * h <= 0x02000000) {
     uint32_t hash = 0; for (uint32_t y = 0; y < h; y += 6) for (uint32_t x = (y / 6 % 8) * 4; x + 4 <= w * 2; x += 32) { uint32_t v; memcpy(&v, ppc_mem + a + y * step + x, 4); hash = (hash ^ v) * 0x01000193u + 1; }
     int k = 0; while (k < nfirst && first[k].at != a) k++;
     if (k < nfirst) active |= first[k].hash != hash; else if (nfirst < 4) { first[nfirst].at = a; first[nfirst++].hash = hash; }

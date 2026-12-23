@@ -55,6 +55,7 @@ static uint32_t emit(int dir, const char *name, uint32_t a, uint32_t b) {
 static void extend(uint32_t dir, uint32_t list, uint32_t *loff, uint32_t *lsize, int write) {            /* the added files of one level: first counted into its list, then written as entries */
   static char add[2048]; if (!write) { add[0] = 0; }
   for (int g = 0; g < NGROUP; g++) {
+    int wanted = 0; for (int k = 0; k < 4; k++) wanted |= heroes_pick[k] == GROUP[g].hero; if (!wanted) continue;
     const uint32_t data = child(0, "Data"), src = data ? child(data, GROUP[g].dir) : 0; if (!src || child(dir, GROUP[g].has)) continue;
     char lib[2][40]; snprintf(lib[0], 40, "%s.tkl", GROUP[g].lib); snprintf(lib[1], 40, "%s.ttl", GROUP[g].lib); const uint32_t tk = child(src, lib[0]), tt = child(src, lib[1]); if (!tk || !tt) continue;
     static const char *const ext[2] = { ".tkl", ".ttl" };
@@ -81,7 +82,7 @@ uint32_t heroes_table(Disc *d, const uint8_t *fst, uint32_t size, uint8_t **res)
   cap = size + 0x10000; out = calloc(1, 12 * (nnodes + 2048)); pool = calloc(1, cap); if (!out || !pool) return 0; nout = strs = 0; walk(0, 0);
   if (nout > nnodes + 2048 || strs > cap) return 0;
   uint8_t *r = calloc(1, 12 * nout + strs + 4); if (!r) return 0; memcpy(r, out, 12 * nout); memcpy(r + 12 * nout, pool, strs); *res = r;
-  fprintf(stderr, "heroes: %u files added in the file table, %u kinds, %u bytes more\n", nout - nnodes, nvf, 12 * nout + strs - size); free(out); free(pool); return 12 * nout + strs;
+  fprintf(stderr, "heroes: %u files added in the file table, %u kinds, %u bytes more\n", nout - nnodes, nvf, 12 * nout + strs - size); free(out); free(pool); disc_extra = heroes_read; return 12 * nout + strs;
 }
 
 /* ---- objects ---- */
@@ -90,7 +91,7 @@ static int last_at = 1 << 30, made, more;
 static void gcopy(uint32_t to, uint32_t src, int words) { for (int k = 0; k < words; k++) ST32(to + 4 * k, LD32(src + 4 * k)); }
 static uint32_t callv(CPU *c, uint32_t obj, uint32_t slot, uint32_t a) { const uint32_t t = LD32(obj); c->r[3] = obj + (int16_t)(LD32(t + slot) >> 16); c->r[4] = a; ppc_call(c, LD32(t + slot + 4)); return c->r[3]; }
 static void text_at(uint32_t a, const char *s) { uint32_t w[4] = { 0 }; char b[16] = ""; strncpy(b, s, 15); for (int k = 0; k < 4; k++) { w[k] = be((const uint8_t *)b + 4 * k); ST32(a + 4 * k, w[k]); } }
-static int hero_of(uint32_t a) { char b[16] = ""; if (a < 0x80000000u || a > 0x817ffff0u) return -1; for (int k = 0; k < 15; k++) { b[k] = (char)LD8(a + k); if (!b[k]) break; } for (int k = 0; k < 6; k++) if (!strcmp(b, CLASS[k])) return k; return -1; }
+static int hero_of(uint32_t a) { char b[16] = ""; if (a < 0x80000000u || a > 0x81ffbff0u) return -1; for (int k = 0; k < 15; k++) { b[k] = (char)LD8(a + k); if (!b[k]) break; } for (int k = 0; k < 6; k++) if (!strcmp(b, CLASS[k])) return k; return -1; }
 void magma_create(CPU *c, void (*game)(CPU *)) {                          /* 7f0c521c(entities, class name) */
   const int who = heroes_on && heroes_room && c->lr == 0x7f0c75f8u ? hero_of(c->r[4]) : -1; if (who < 0) { game(c); return; }
   const uint32_t rec = c->r[30], mgr = c->r[3]; const int at = (int)LD32(c->r[29] + 0x10); if (at < last_at) { made = more = 0; } last_at = at;

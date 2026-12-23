@@ -27,6 +27,7 @@ typedef struct Disc Disc;
 Disc *disc_open(const char *path, char *err, size_t errn);
 void disc_close(Disc *d);
 void disc_read(Disc *d, uint64_t off, uint32_t len, uint8_t *dst);   /* past the end / missing blocks read as zeros */
+extern int (*disc_extra)(uint64_t off, uint32_t len, uint8_t *dst);
 
 /* ---- gx.c: graphics FIFO parser ---- */
 typedef struct GX {

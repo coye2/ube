@@ -21,7 +21,7 @@ RT_JUMP_ASM;
 
 typedef void (*Fn)(CPU *);
 enum { SRR0 = 26, SRR1 = 27, DEC = 22, DMAU = 922, DMAL = 923 };
-#define LOCKED 0x01800000u                       /* 16 KiB locked cache lives past the 24 MiB of RAM */
+#define LOCKED 0x01ffc000u                       /* 16 KiB locked cache: the end of the 32 MiB window. A game gets 24 MiB like the console, or up to here (rt_boot) */
 #define OS_CTX 0x800000d4u                       /* OS globals: current context, active thread list, current thread */
 #define OS_THREADS 0x800000dcu
 #define OS_THREAD 0x800000e4u
@@ -53,7 +53,7 @@ uint32_t ppc_mftb(CPU *c, uint32_t spr) {
 }
 
 /* ---- function lookup: 4 KiB pages of function pointers, filled from the DOL table and, on demand, loaded RELs ---- */
-static Fn *page[0x01800000 >> 12];
+static Fn *page[0x02000000 >> 12];
 static uint32_t dol_lo = 0xffffffff, dol_hi;
 static const RelModule *rel_by_id[4096];
 static struct { uint32_t secs; } rel_cache[4096];
@@ -68,8 +68,8 @@ static void map_fn(uint32_t a, Fn f) {
   page[p][(a >> 2) & 1023] = f;
 }
 /* physical (MMU off) and uncached RAM addresses run the same code as 0x8xxxxxxx */
-static uint32_t norm(uint32_t a) { return a < 0x01800000 || (a >= 0xc0000000 && a < 0xc1800000) ? (a & RAM_MASK) | 0x80000000 : a; }
-static int is_ram(uint32_t a) { return a >= 0x80000000 && a < 0x81800000; }
+static uint32_t norm(uint32_t a) { return a < LOCKED || (a >= 0xc0000000 && a < 0xc0000000 + LOCKED) ? (a & RAM_MASK) | 0x80000000 : a; }
+static int is_ram(uint32_t a) { return a >= 0x80000000 && a < 0x80000000 + LOCKED; }
 static uint32_t ram32(uint32_t a) { return is_ram(a) ? LD32(a) : 0; }
 
 static Fn rel_fn(const RelModule *m, uint32_t off) {
@@ -331,10 +331,10 @@ int rt_boot(Disc *disc, uint32_t *entry, char *err, size_t errn) {
   ST32(0x800000f8, 162000000); ST32(0x800000fc, 486000000);             /* bus / CPU clock */
   hw.pal = h[3] == 'P';                                               /* game ID region: European discs boot in PAL */
   ST32(0x800000cc, hw.pal); ST32(0x800000d0, 0x01000000);               /* video mode, 16 MiB ARAM */
-  const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t hi = 0x81800000;
+  const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t top = 0x81800000, hi = top;
   if (fs && room < 0x400000) {
-    uint8_t *t = malloc(fs), *more = NULL; uint32_t n = 0, r = room; if (t) { disc_read(disc, fo, fs, t); if (!strcmp(ppc_game_id, "GU6E78")) n = heroes_table(disc, t, fs, &more); if (n > r) r = n; }
-    hi = (0x81800000 - r - 0x20) & ~31u; if (n) memcpy(ppc_mem + PHYS(hi), more, n); else disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, r); free(t); free(more); if (n) { hi -= 0x100; heroes_room = hi; }
+    uint8_t *t = malloc(fs), *more = NULL; uint32_t n = 0, r = room; if (t) { disc_read(disc, fo, fs, t); if (!strcmp(ppc_game_id, "GU6E78")) n = heroes_table(disc, t, fs, &more); if (n > r) r = n; if (n) top = (0x80000000u + LOCKED) & ~0xffffu; }   /* more heroes than the console had room for: 8 MiB more memory */
+    hi = (top - r - 0x20) & ~31u; if (n) memcpy(ppc_mem + PHYS(hi), more, n); else disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, r); free(t); free(more); if (n) { hi -= 0x100; heroes_room = hi; }
   }
   ST32(0x80000034, hi);
   if (hw.pal) {
@@ -370,7 +370,7 @@ static void report_cameras(FILE *f) {
     fprintf(f, "camera %d: x%u, last at %.0f ms, matrix", k, cams[k].n, cams[k].at); for (int j = 0; j < 6; j++) fprintf(f, " %g", cams[k].p[j]);
     fprintf(f, "; calls"); for (int j = 0; j < 10 && cams[k].lr[j]; j++) fprintf(f, " %08x", cams[k].lr[j]); fprintf(f, "\n");
     /* its scale in screen units, looked for in memory as consecutive numbers x, y */
-    int hits = 0; for (uint32_t a = 0; a + 32 < 0x01800000 && hits < 12; a += 4) { uint32_t v; memcpy(&v, ppc_mem + a, 4); v = __builtin_bswap32(v); if ((v >> 23 & 0xff) < 100 || (v >> 23 & 0xff) > 145) continue; const float x = fbits(v), want[3] = { cams[k].p[0], cams[k].p[0] * 320, 1 / cams[k].p[0] };
+    int hits = 0; for (uint32_t a = 0; a + 32 < LOCKED && hits < 12; a += 4) { uint32_t v; memcpy(&v, ppc_mem + a, 4); v = __builtin_bswap32(v); if ((v >> 23 & 0xff) < 100 || (v >> 23 & 0xff) > 145) continue; const float x = fbits(v), want[3] = { cams[k].p[0], cams[k].p[0] * 320, 1 / cams[k].p[0] };
       for (int j = 0; j < 3; j++) if (fabsf(x - want[j]) < fabsf(want[j]) * 1e-5f) { fprintf(f, "  %08x:", 0x80000000u + a - 12); for (int i = -3; i < 7; i++) fprintf(f, " %g", (int)a + 4 * i < 0 ? 0 : fbits(LD32(0x80000000u + a + 4 * i))); fprintf(f, "\n"); hits++; break; } }
     for (int j = 0; j < 7 && cams[k].lr[j] && nd < 14; j++) {              /* the functions on the way, from their start */
       uint32_t s = 0, e = 0; for (int i = 0; i < ppc_dol_fn_count; i++) { const uint32_t a = ppc_dol_fns[i].addr; if (a < cams[k].lr[j]) { if (a > s) s = a; } else if (!e || a < e) e = a; }
