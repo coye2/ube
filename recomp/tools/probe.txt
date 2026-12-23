@@ -1,9 +1,5 @@
 only
-table ABaseEntity,ACharEntity,APlayerEntity,ABob,AInGameState,AChoosePlayersState,ACheatsMenuState,TInputGCInterface,APropWalkTo
-list 7f10d2a0 7f10f2d4
-asm 7f10d2dc 80
-asm 7f009c40,7f009c90 60
-calls 7f009c40
-list 7f009000 7f00b000
-asm 7f150914 263
-list 7f0fee00 7f0ff800
+list 7f0fd800 7f0fee08
+asm 7f0fe0ac 60
+asm 7f10d3c0,7f10d4f4,7f10d620,7f10d6f8,7f10d81c,7f10dbcc,7f10dcc4,7f10dd24,7f10dd98,7f10de40,7f10dee0,7f10df60,7f10e048,7f10e0e8,7f10e1d4,7f10e2b8,7f10e30c,7f10e378,7f10e400,7f10e410,7f10e480,7f10e4ec,7f10e558,7f10e8cc,7f10e950,7f10ea28,7f10eb48,7f10ebc0,7f10ebf4,7f10ec08 240
+refs 8013558c 1
