@@ -158,7 +158,7 @@
     });
   }
 
-  const CAPTURE_V = '4'; // bump to ask the phone for a new captured frame
+  const CAPTURE_V = '5'; // bump to ask the phone for a new captured frame
   function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
