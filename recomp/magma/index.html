@@ -35,6 +35,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #big{position:absolute;top:8px;right:8px;padding:6px 14px;border:0;border-radius:14px;background:#0008;color:#fff;font-size:14px;cursor:pointer;opacity:1;transition:opacity .4s}#play.idle #big,#play.idle #info{opacity:0}#play.idle{cursor:none}@media(pointer:coarse){#big{top:64px}}
 #info{transition:opacity .4s;position:absolute;top:8px;left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:12px;background:#0008;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 #note{position:absolute;inset:0;display:grid;place-items:center;background:#0009;font-size:22px;font-weight:700}#note[hidden]{display:none}
+#tip{position:absolute;left:50%;bottom:8%;transform:translateX(-50%);width:max-content;max-width:86%;padding:12px 20px;border-radius:14px;background:#120b0ce6;font-size:clamp(15px,2.6vh,26px);text-align:center}#tip[hidden]{display:none}
 #turn{display:none}
 @media (orientation:portrait) and (pointer:coarse){#turn{display:block;position:absolute;left:0;right:0;top:20%;text-align:center;color:var(--glow)}}
 @media (prefers-reduced-motion:no-preference){.t{transition:background .08s}}
@@ -45,7 +46,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 <div id="play" hidden><video id="v" playsinline muted autoplay></video><audio id="a" autoplay></audio>
 <div id="pads"><div id="stick" class="t0"></div><div id="base" class="t" style="width:124px;height:124px"><div id="knob"></div></div>
 <div class="t b" id="A">A</div><div class="t b" id="B">B</div><div class="t b" id="X">X</div><div class="t b" id="Y">Y</div><div class="t b" id="L">L</div><div class="t b" id="R">R</div><div class="t b" id="Z">Z</div><div class="t b" id="S">START</div></div>
-<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div></div>
+<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div><div id="tip" hidden>Controller not found yet. Hold the Menu button (three lines) to switch to game controls, or press any button.</div></div>
 <script>
 'use strict';
 const $=(i)=>document.getElementById(i),BIT={A:0x100,B:0x200,X:0x400,Y:0x800,Z:0x10,R:0x20,L:0x40,S:0x1000};
@@ -53,8 +54,11 @@ let pc,dc,ws,timer,joined=false,rtt=0,seq=0,frozen=false,lastPong=0,test={};
 const say=(t)=>{$('say').textContent=t};
 const code=new URLSearchParams(location.search).get('c')||'';$('code').value=code.toUpperCase().slice(0,6);
 $('code').oninput=()=>{$('code').value=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'')};
-$('card').onsubmit=(e)=>{e.preventDefault();$('code').blur();join($('code').value)};
-function leave(t){clearInterval(timer);clearTimeout(join.late);joined=false;for(const x of[dc,pc,ws])try{x&&x.close()}catch{}pc=dc=ws=null;$('play').hidden=true;$('door').hidden=false;$('door').style.display='';$('go').disabled=false;say(t||'')}
+const XBOX=/Xbox/i.test(navigator.userAgent);
+if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: if the controller only moves a cursor, hold the Menu button (three lines) to switch to game controls. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
+$('card').onsubmit=(e)=>{e.preventDefault();$('code').blur();if($('code').value.length===6)wide();join($('code').value)};
+function leave(t){clearInterval(timer);clearTimeout(join.late);joined=false;for(const x of[dc,pc,ws])try{x&&x.close()}catch{}pc=dc=ws=null;$('play').hidden=true;$('door').hidden=false;$('door').style.display='';$('go').disabled=false;$('tip').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});say(t||'')}
+onpopstate=()=>{if(joined)history.pushState(1,'')};   /* B or Back must not throw the player out */
 async function join(c){
   if(!/^[A-HJKMNP-Z2-9]{6}$/.test(c))return say('The code has 6 letters and numbers, for example ABC234.');
   $('go').disabled=true;say('Looking for the game...');
@@ -103,8 +107,9 @@ for(const[i,l]of[['font',FONTS],['effect',EFFECTS]])l.forEach((t,k)=>$(i).add(ne
 try{const o=JSON.parse(localStorage.getItem('magma-style')||'{}');for(const i of['font','effect','c1','c2'])if(o[i]!==undefined)$(i).value=o[i]}catch{}
 function look(){const y=mine();$('look').textContent=$('name').value.trim()||'Your name';dress($('look'),y);$('c2').hidden=y[1]!==1&&y[1]!==4;try{localStorage.setItem('magma-name',$('name').value);localStorage.setItem('magma-style',JSON.stringify({font:$('font').value,effect:$('effect').value,c1:$('c1').value,c2:$('c2').value}))}catch{}}
 for(const i of['name','font','effect','c1','c2'])$(i).oninput=look;look();
+let seen=false,l3=false;
 function start(){
-  joined=true;clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;wake();$('v').play().catch(()=>{});$('a').play().catch(()=>{});
+  joined=true;history.pushState(1,'');if(XBOX){$('play').classList.add('pad');setTimeout(()=>{$('tip').hidden=seen||!joined},3000)}clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;wake();$('v').play().catch(()=>{});$('a').play().catch(()=>{});
   try{navigator.wakeLock?.request('screen').catch(()=>{})}catch{}let n=0,old=null;
   timer=setInterval(async()=>{
     if(dc?.readyState!=='open')return;const p=read(),b=new Uint8Array(11);seq=(seq+1)&0xffff;b.set([1,seq>>8,seq&255,p.b>>8,p.b&255,...p.s]);dc.send(b);
@@ -123,6 +128,8 @@ st.onpointerdown=(e)=>{if(id!==null)return;e.preventDefault();id=e.pointerId;st.
 st.onpointermove=(e)=>{if(e.pointerId!==id)return;let x=(e.clientX-ox)/52,y=(e.clientY-oy)/52;const r=Math.hypot(x,y);if(r>1){x/=r;y/=r}knob.style.transform=`translate(${x*46}px,${y*46}px)`;const z=r<.12?0:1;sx=x*z;sy=-y*z};
 st.onpointerup=st.onpointercancel=(e)=>{if(e.pointerId!==id)return;id=null;sx=sy=0;knob.style.transform='';base.style.cssText='width:124px;height:124px'}}
 const KEY={Space:'A',ShiftLeft:'B',KeyE:'X',KeyQ:'Y',KeyF:'Z',KeyR:'L',KeyT:'R',Enter:'S'};
+/* full screen from the Join button itself: browsers allow it only right after a press, and a controller may not count as one later */
+function wide(){const d=document,e=d.documentElement;if(d.fullscreenElement||!e.requestFullscreen)return;e.requestFullscreen({navigationUI:'hide'}).then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{})}
 function full(){const d=document,p=$('play');if(d.fullscreenElement||d.webkitFullscreenElement)(d.exitFullscreen||d.webkitExitFullscreen).call(d);else{const f=p.requestFullscreen||p.webkitRequestFullscreen;if(f)Promise.resolve(f.call(p)).catch(()=>{});else $('v').webkitEnterFullscreen?.()}}
 $('big').onclick=(e)=>{full();e.currentTarget.blur()};$('v').ondblclick=full;document.addEventListener('fullscreenchange',()=>{$('big').textContent=document.fullscreenElement?'Leave full screen (G)':'Full screen (G)'});
 let idle;const wake=()=>{$('play').classList.remove('idle');clearTimeout(idle);idle=setTimeout(()=>$('play').classList.add('idle'),2500)};addEventListener('pointermove',wake);addEventListener('pointerdown',wake);
@@ -132,7 +139,7 @@ for(const t of['touchstart','touchmove','gesturestart','dblclick','contextmenu']
 function read(){
   let b=0,x=sx,y=sy,cx=0,cy=0,l=0,r=0;for(const d of down)b|=BIT[d];for(const k of keys)if(KEY[k])b|=BIT[KEY[k]];
   const k=(c)=>keys.has(c)?1:0,kx=k('KeyD')-k('KeyA'),ky=k('KeyW')-k('KeyS');if(kx||ky){const m=kx&&ky?.707:1;x=kx*m;y=ky*m}cx=k('ArrowRight')-k('ArrowLeft');cy=k('ArrowUp')-k('ArrowDown');
-  for(const g of navigator.getGamepads?.()||[]){if(!g||!g.connected||g.buttons.length<10)continue;const p=(i)=>g.buttons[i]?.pressed,M=[[0,'A'],[2,'B'],[1,'X'],[3,'Y'],[5,'Z'],[6,'L'],[7,'R'],[9,'S']];let any=false;for(const[i,n]of M)if(p(i)){b|=BIT[n];any=true}
+  for(const g of navigator.getGamepads?.()||[]){if(!g||!g.connected||g.buttons.length<10)continue;const p=(i)=>g.buttons[i]?.pressed,M=[[0,'A'],[2,'B'],[1,'X'],[3,'Y'],[5,'Z'],[6,'L'],[7,'R'],[9,'S'],[8,'S'],[11,'S']];let any=false;if(!seen){seen=true;$('tip').hidden=true}{const k=!!p(10);if(k&&!l3)full();l3=k}for(const[i,n]of M)if(p(i)){b|=BIT[n];any=true}
     [[14,1],[15,2],[13,4],[12,8]].forEach(([i,v])=>{if(p(i)){b|=v;any=true}});const s=(i)=>{const a=g.axes[i]||0,c=-(g.axes[i+1]||0),q=Math.hypot(a,c);if(q<.15)return null;const m=Math.min(1,(q-.15)/.8)/q;any=true;return[a*m,c*m]},u=s(0),w=s(2);if(u)[x,y]=u;if(w)[cx,cy]=w;if(any)$('play').classList.add('pad');break}
   if(b&0x40)l=255;if(b&0x20)r=255;const c=(v)=>Math.round(128+90*Math.max(-1,Math.min(1,v)));return{b,s:[c(x),c(y),c(cx),c(cy),l,r]};
 }
