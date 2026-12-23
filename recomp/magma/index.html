@@ -68,12 +68,12 @@ async function join(c){
 }
 async function offer(iceServers,sound,picture,sock){
   say('Found it. Connecting...');pc=new RTCPeerConnection({iceServers,bundlePolicy:'max-bundle'});const me=pc;
-  for(const[k,s]of[['video',picture],['audio',sound]]){const t=pc.addTransceiver(k,{direction:'recvonly'});s.addTrack(t.receiver.track);try{t.receiver.jitterBufferTarget=0}catch{}try{t.receiver.playoutDelayHint=0}catch{}}
+  for(const[k,s]of[['video',picture],['audio',sound]]){const t=pc.addTransceiver(k,{direction:'recvonly'});s.addTrack(t.receiver.track);try{t.receiver.jitterBufferTarget=k==='audio'?90:0}catch{}try{t.receiver.playoutDelayHint=k==='audio'?.09:0}catch{}}
   dc=pc.createDataChannel('pad',{ordered:false,maxRetransmits:0});dc.binaryType='arraybuffer';dc.onopen=start;
   dc.onmessage=({data})=>{const b=new DataView(data);if(b.getUint8(0)===2){lastPong=performance.now();const ms=(lastPong|0)-b.getInt32(1);rtt=rtt?rtt*.8+ms*.2:ms;frozen=b.getUint8(5)===1}};
   pc.onconnectionstatechange=()=>{if(me===pc&&pc.connectionState==='failed')leave(joined?'The connection was lost.':'Your two networks would not connect directly. Try another Wi-Fi, or mobile data.')};
   join.late=setTimeout(()=>{if(me===pc&&!joined)leave('Connecting took too long. Try again.')},25000);
-  await pc.setLocalDescription();await new Promise((ok)=>{if(pc.iceGatheringState==='complete')ok();pc.onicegatheringstatechange=()=>{if(me.iceGatheringState==='complete')ok()};setTimeout(ok,2000)});
+  {const o=await pc.createOffer();o.sdp=o.sdp.replace(/(a=fmtp:\d+ minptime=10;useinbandfec=1)/g,'$1;stereo=1;sprop-stereo=1;maxaveragebitrate=256000');await pc.setLocalDescription(o)}await new Promise((ok)=>{if(pc.iceGatheringState==='complete')ok();pc.onicegatheringstatechange=()=>{if(me.iceGatheringState==='complete')ok()};setTimeout(ok,2000)});
   if(sock===ws&&ws.readyState===1)ws.send('offer\n'+pc.localDescription.sdp);
 }
 function start(){

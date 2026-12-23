@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "../third_party/qrcodegen.h"
+#include <imgui_internal.h>
 #include <SDL3/SDL_clipboard.h>
 #include "fonts.h"
 #include <SDL3/SDL_dialog.h>
@@ -50,6 +51,7 @@ void settings_save() {
   const bool ok = !std::ferror(f); std::fclose(f); if (ok) { std::remove(s_file.c_str()); std::rename(tmp.c_str(), s_file.c_str()); }
 }
 
+static bool button(const char *t, ImVec2 size = {0, 0}) { return ImGui::ButtonEx(t, size, ImGuiButtonFlags_PressedOnClick); }      /* at the press, not at the release */
 static bool s_client; void ui_client() { s_client = true; }
 static bool s_magma; void ui_brand(bool magma) { s_magma = magma; }
 /* ---- look: a calm sea at dusk; Magma: a volcano at night ---- */
@@ -106,7 +108,7 @@ static void name(const char *t, const char *help = nullptr) {
   ImGui::TableNextColumn(); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (help ? 8 : 2) * U); ImGui::SetNextItemWidth(-1); ImGui::PopID();
 }
 static bool toggle(const char *t, int *v, const char *help = nullptr) {
-  name(t, help); const float h = 28 * U, w = 54 * U; const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::PushID(t); const bool hit = ImGui::InvisibleButton("t", {w, h}, ImGuiButtonFlags_EnableNav); const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImGui::PopID(); if (hit) *v = !*v;
+  name(t, help); const float h = 28 * U, w = 54 * U; const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::PushID(t); const bool hit = ImGui::InvisibleButton("t", {w, h}, ImGuiButtonFlags_EnableNav | ImGuiButtonFlags_PressedOnClick); const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImGui::PopID(); if (hit) *v = !*v;
   ImDrawList *d = ImGui::GetWindowDrawList(); d->AddRectFilled(p, {p.x + w, p.y + h}, *v ? LAMP : s_magma ? IM_COL32(20, 13, 18, 255) : IM_COL32(8, 28, 37, 255), h / 2); if (hot) d->AddRect({p.x - 2, p.y - 2}, {p.x + w + 2, p.y + h + 2}, FOAM, h / 2 + 2, 0, 2);
   d->AddCircleFilled({*v ? p.x + w - h / 2 : p.x + h / 2, p.y + h / 2}, h / 2 - 4 * U, *v ? DEEP : MIST); return hit;
 }
@@ -142,7 +144,7 @@ static void page_video() {
 static void page_sound() { if (!begin_rows()) return; bool ch = slider("Volume", &set.volume, 0, 100, "%d%%"); ch |= toggle("Silent in the background", &set.quiet_background, "No sound while another window is in front"); ImGui::EndTable(); if (ch) settings_save(); }
 static void bind_cell(int a, bool pad) {
   ImGui::PushID(a * 2 + pad); const bool mine = ui_capture == (pad ? -(a + 1) : a + 1); const ImVec2 p = ImGui::GetCursorScreenPos(); const float w = 116 * U, h = 40 * U;
-  if (ImGui::Button("##b", {w, h}) && !ui_capture) ui_capture = pad ? -(a + 1) : a + 1;
+  if (button("##b", {w, h}) && !ui_capture) ui_capture = pad ? -(a + 1) : a + 1;
   if (mine) text(ImGui::GetWindowDrawList(), s_body, 17, {p.x + 12 * U, p.y + 9 * U}, LAMP, "Press...");
   else { const std::string g = pad ? glyph_pad(set.pad[a], current_style() == 2 ? 2 : 1) : glyph_key(set.key[a]); if (const unsigned long long t = g.empty() ? 0 : icon_texture(g)) ImGui::GetWindowDrawList()->AddImage((ImTextureID)t, {p.x + w / 2 - 18 * U, p.y + 2 * U}, {p.x + w / 2 + 18 * U, p.y + 38 * U});
     if (!pad && g == "key_other") text(ImGui::GetWindowDrawList(), s_body, 14, {p.x + 6 * U, p.y + 2 * U}, FOAM, SDL_GetScancodeName((SDL_Scancode)set.key[a])); }
@@ -161,7 +163,7 @@ static void page_controls() {
     for (int a = 0; a < A_COUNT; a++) { ImGui::TableNextRow(0, 46 * U); ImGui::TableNextColumn(); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 7 * U); { static const char *const plain[] = {"A", "B", "X", "Y", "Z", "L", "R", "Start   pause"}; ImGui::TextUnformatted(s_magma && a <= A_START ? plain[a] : a == A_MENU ? "This menu" : ACT_NAME[a]); } ImGui::TableNextColumn(); bind_cell(a, false); ImGui::TableNextColumn(); if (a < A_SU) bind_cell(a, true); else ImGui::TextDisabled(a < A_CU ? "Left stick" : "Right stick"); }
     ImGui::EndTable();
   }
-  ImGui::Dummy({1, 8 * U}); if (ImGui::Button("Put all buttons back", {260 * U, 40 * U})) { const Settings d; for (int a = 0; a < A_COUNT; a++) { set.key[a] = d.key[a]; set.pad[a] = d.pad[a]; } apply_icons(); ch = true; }
+  ImGui::Dummy({1, 8 * U}); if (button("Put all buttons back", {260 * U, 40 * U})) { const Settings d; for (int a = 0; a < A_COUNT; a++) { set.key[a] = d.key[a]; set.pad[a] = d.pad[a]; } apply_icons(); ch = true; }
   if (ch) settings_save();
 }
 static void page_cutscenes() {
@@ -175,11 +177,11 @@ static void page_textures() {
   std::snprintf(t, sizeof t, "%s\n%s", made ? (std::string("Built-in HD textures are on: ") + std::to_string(made) + " pictures, enlarged from your own disc.").c_str() : set.textures ? "The built-in HD textures have not been made yet. The setup script makes them once, from your own disc." : "HD textures are off.",
     n ? (std::string("Your own pack is used first: ") + std::to_string(n) + " pictures.").c_str() : "You can add a pack made for Dolphin too (PNG or DDS): put it into the textures folder and choose Reload. It is used in place of the built-in pictures."); para(t);
   if (begin_rows()) { if (toggle("Use HD textures", &set.textures)) { reload_textures(); settings_save(); } ImGui::EndTable(); }
-  ImGui::Dummy({1, 6 * U}); if (ImGui::Button("Open the folder", {220 * U, 44 * U})) { std::string u = texture_folder(); std::replace(u.begin(), u.end(), '\\', '/'); SDL_OpenURL(("file:///" + u).c_str()); } ImGui::SameLine(); if (ImGui::Button("Reload", {140 * U, 44 * U})) reload_textures();
+  ImGui::Dummy({1, 6 * U}); if (button("Open the folder", {220 * U, 44 * U})) { std::string u = texture_folder(); std::replace(u.begin(), u.end(), '\\', '/'); SDL_OpenURL(("file:///" + u).c_str()); } ImGui::SameLine(); if (button("Reload", {140 * U, 44 * U})) reload_textures();
 }
 static void page_game(bool launcher) {
   static const char *const lang[] = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano"}; if (begin_rows()) { if (choice("Language", &set.language, lang, 5, launcher ? "European discs only" : "European discs only. Takes effect at the next start")) settings_save(); ImGui::EndTable(); }
-  ImGui::Dummy({1, 8 * U}); para(set.disc.empty() ? "No disc image chosen." : ("Disc image: " + set.disc).c_str()); if (ImGui::Button(launcher ? "Choose another disc image" : "Choose another disc image (next start)", {420 * U, 44 * U})) pick_disc();
+  ImGui::Dummy({1, 8 * U}); para(set.disc.empty() ? "No disc image chosen." : ("Disc image: " + set.disc).c_str()); if (button(launcher ? "Choose another disc image" : "Choose another disc image (next start)", {420 * U, 44 * U})) pick_disc();
   if (!s_msg.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, s_msg_ok ? FOAM : LAMP); ImGui::TextWrapped("%s", s_msg.c_str()); ImGui::PopStyleColor(); }
   para("Saves are on a memory card file in the saves folder. A copy from the last start is kept next to it.");
 }
@@ -188,15 +190,15 @@ static void page_online() {
   if (o.joining && o.state != ONLINE_FAILED && o.state != ONLINE_OFF) {
     if (o.state != ONLINE_PLAYING) para(o.message[0] ? o.message : o.state == ONLINE_CONNECTING ? "Looking for the game..." : "Found it. Connecting to your friend...");
     else { char t[200]; std::snprintf(t, sizeof t, "You are playing as player 2 in your friend's game. In a level, press Start to join in.\n\nDelay: %d ms\nPicture: %d x %d, %d per second, %.1f Mbit/s", o.ping_ms, o.width, o.height, o.fps, o.kbps / 1000.0); para(t); }
-    if (ImGui::Button(o.state == ONLINE_PLAYING ? "Leave the game" : "Stop", {220 * U, 46 * U})) net.stop(); return;
+    if (button(o.state == ONLINE_PLAYING ? "Leave the game" : "Stop", {220 * U, 46 * U})) net.stop(); return;
   }
   if (o.state == ONLINE_OFF || o.state == ONLINE_FAILED) {
     if (!s_client) para("Play together over the internet: the game runs here, and a friend joins as player 2 from their PC, with the Magma launcher or in a browser. They need no copy of the game.");
     if (o.message[0]) para(o.message); if (missing) para("The part for playing online (online.dll) is missing from the game's folder.");
-    if (!s_client && ImGui::Button("Invite a friend", {260 * U, 50 * U})) { if (net.stop) net.stop(); missing = !net_start(); }
+    if (!s_client && button("Invite a friend", {260 * U, 50 * U})) { if (net.stop) net.stop(); missing = !net_start(); }
     if (!s_client) ImGui::Dummy({1, 22 * U}); para(s_client ? "Type the code from your friend's screen. They find it in Magma under Play online, Invite a friend." : "Or join a friend who is hosting: type the code from their screen."); if (s_client && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(); static char code[8]; ImGui::SetNextItemWidth(170 * U);
     const bool enter = ImGui::InputTextWithHint("##code", "ABC234", code, 7, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank | ImGuiInputTextFlags_EnterReturnsTrue); ImGui::SameLine();
-    if ((ImGui::Button("Join a friend", {200 * U, 44 * U}) || enter) && std::strlen(code) == 6) missing = !net_join(code); return;
+    if ((button("Join a friend", {200 * U, 44 * U}) || enter) && std::strlen(code) == 6) missing = !net_join(code); return;
   }
   const std::string link = net_link(o.code);
   para(o.state == ONLINE_CONNECTING ? (o.message[0] ? o.message : "Getting a code...") : o.state == ONLINE_JOINING ? "Your friend is connecting..." : o.state == ONLINE_PLAYING ? "Your friend is connected. In a level, they press Start to join in." : "Send your friend the link, or this code for ube-recomp.pwr97pnmkn.workers.dev/magma. Then go back to the game: they appear by themselves.");
@@ -205,10 +207,10 @@ static void page_online() {
     if (made != link) { uint8_t tmp[sizeof qr]; made = link; good = qrcodegen_encodeText(link.c_str(), tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 10, qrcodegen_Mask_AUTO, true); }
     const ImVec2 p = ImGui::GetCursorScreenPos(); const float size = 250 * U; text(d, s_title, 62, {p.x + size + 34 * U, p.y + 22 * U}, LAMP, o.code); text(d, s_body, 17, {p.x + size + 36 * U, p.y + 4 * U}, MIST, "Code");
     if (good) { const int n = qrcodegen_getSize(qr); const float c = std::floor(size / (n + 8)), m = c * (n + 8); d->AddRectFilled(p, {p.x + m, p.y + m}, IM_COL32(255, 255, 255, 255), 10 * U); for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) if (qrcodegen_getModule(qr, x, y)) d->AddRectFilled({p.x + (x + 4) * c, p.y + (y + 4) * c}, {p.x + (x + 5) * c, p.y + (y + 5) * c}, IM_COL32(20, 10, 10, 255)); }
-    ImGui::SetCursorScreenPos({p.x + size + 34 * U, p.y + 120 * U}); if (ImGui::Button(copied && SDL_GetTicks() - copied < 2500 ? "Copied###copy" : "Copy the link###copy", {200 * U, 44 * U})) { SDL_SetClipboardText(link.c_str()); copied = SDL_GetTicks(); }
+    ImGui::SetCursorScreenPos({p.x + size + 34 * U, p.y + 120 * U}); if (button(copied && SDL_GetTicks() - copied < 2500 ? "Copied###copy" : "Copy the link###copy", {200 * U, 44 * U})) { SDL_SetClipboardText(link.c_str()); copied = SDL_GetTicks(); }
     ImGui::SetCursorScreenPos({p.x, p.y + size + 14 * U}); ImGui::Dummy({1, 1});
   } else if (o.state == ONLINE_PLAYING) { char t[200]; std::snprintf(t, sizeof t, "Delay between you: %d ms%s\nPicture: %d x %d, %d per second, %.1f Mbit/s upload, %.0f ms to pack", o.ping_ms, o.relayed ? " (through a relay)" : "", o.width, o.height, o.fps, o.kbps / 1000.0, o.encode_ms); para(t); }
-  if (ImGui::Button(o.state == ONLINE_PLAYING ? "End the online game" : "Stop inviting", {240 * U, 44 * U})) net.stop();
+  if (button(o.state == ONLINE_PLAYING ? "End the online game" : "Stop inviting", {240 * U, 44 * U})) net.stop();
 }
 static void page_about() {
   if (s_magma) {
@@ -221,7 +223,7 @@ static void page_about() {
   para("Nagi is free software under the GNU GPL, version 2 or later: github.com/coye2/nagi");
 }
 static bool nav(const char *t, bool on, bool big, ImVec2 size) {
-  const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::PushID(t); const bool hit = ImGui::InvisibleButton("n", size, ImGuiButtonFlags_EnableNav); const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImGui::PopID(); ImDrawList *d = ImGui::GetWindowDrawList();
+  const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::PushID(t); const bool hit = ImGui::InvisibleButton("n", size, ImGuiButtonFlags_EnableNav | ImGuiButtonFlags_PressedOnClick); const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImGui::PopID(); ImDrawList *d = ImGui::GetWindowDrawList();
   if (big) { d->AddRectFilled(p, {p.x + size.x, p.y + size.y}, hot ? IM_COL32(255, 206, 130, 255) : LAMP, 10 * U); text(d, s_title, 27, {p.x + 24 * U, p.y + size.y / 2 - 18 * U}, DEEP, t); }
   else { if (on) d->AddRectFilled({p.x, p.y + 9 * U}, {p.x + 4 * U, p.y + size.y - 9 * U}, LAMP, 2 * U); if (hot && !on) d->AddRectFilled(p, {p.x + size.x, p.y + size.y}, IM_COL32(255, 255, 255, 22), 8 * U); text(d, s_body, 22, {p.x + 18 * U, p.y + size.y / 2 - 16 * U}, FOAM, t); }
   return hit;

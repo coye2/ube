@@ -36,7 +36,7 @@ await Promise.all(Array.from({ length: Math.min(jobs, total) }, async () => {
 }));
 if (failed.length) { console.error('compile failed:\n' + failed.join('\n')); process.exit(1); }
 const win = /windows|mingw/.test(ccArg) || process.platform === 'win32', target = join(out, exe + (win ? '.exe' : '')), rsp = join(out, 'link.rsp');
-if (win) { const icon = fileURLToPath(new URL('../native/prebuilt/windows-x64/magma.res', import.meta.url)), table = join(gen, 'dol_table.c'); if (existsSync(icon) && existsSync(table) && /ppc_game_id\[8\] = "GU6/.test(readFileSync(table, 'utf8'))) objs.push(icon); }   // Magma's icon
+if (win) { const icon = fileURLToPath(new URL('../native/prebuilt/windows-x64/magma.res', import.meta.url)), table = join(gen, 'dol_table.c'); if (existsSync(icon) && existsSync(table) && /ppc_game_id\[8\] = "GU6/.test(readFileSync(table, 'utf8'))) { objs.push(icon); cca.push('-Wl,--subsystem,windows'); } }   // Magma's icon; no console window
 writeFileSync(rsp, objs.map((o) => `"${o.replace(/\\/g, '/')}"`).join('\n'));
 const l = spawnSync(cc, [...cca, '-o', target, '@' + rsp, ...(win ? [] : ['-lm'])], { encoding: 'utf8' });
 if (l.status !== 0) { console.error('link failed:\n' + (l.error ?? l.stderr).toString().slice(0, 4000)); process.exit(1); }

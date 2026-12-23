@@ -11,12 +11,14 @@
 #include <dolphin/vi.h>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
+namespace aurora::gfx::readback { extern uint32_t g_colorLimitWidth, g_colorLimitHeight; }    /* view/aurora.patch */
 unsigned long long picture_texture(uint32_t w, uint32_t h, const uint8_t *rgba);   /* view/picture.cpp */
 #include <algorithm>
 #include <chrono>
@@ -28,6 +30,7 @@ unsigned long long picture_texture(uint32_t w, uint32_t h, const uint8_t *rgba);
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -56,7 +59,7 @@ struct Pending { std::string path; uint32_t w, h; uint64_t key; AuroraReadbackSt
 static void log_cb(AuroraLogLevel level, const char *module, const char *message, unsigned int) { if (s_log) { std::string t = std::string(module) + ": " + message; s_log((int)level, t.c_str()); } }
 
 /* ---- controllers and button pictures ---- */
-static std::string s_folder; static bool s_menu_ok, s_last_pad, s_front = true;
+static std::string s_folder; static bool s_magma_game, s_menu_ok, s_last_pad, s_front = true;
 static SDL_Gamepad *s_pad;
 SDL_Gamepad *the_pad() {
   if (s_pad && !SDL_GamepadConnected(s_pad)) { SDL_CloseGamepad(s_pad); s_pad = nullptr; s_last_pad = false; apply_icons(); }
@@ -107,10 +110,33 @@ static bool read_icon(void *file, const char *path, std::vector<uint8_t> &out) {
   if (std::string(path).find("_mip") != std::string::npos) return false;
   std::ifstream f(*(const std::string *)file, std::ios::binary); if (!f) return false; out.assign(std::istreambuf_iterator<char>(f), {}); return !out.empty();
 }
+/* Volcano Island keeps its buttons in a font sheet, between the letters. For every kind of controller there is a copy of the sheet with our
+ * pictures over them (icons/sheet-<style>.png), made from the enlarged one when the program starts or a button is given another job. */
+static const char *const SHEET = "tex1_512x512_c7d5158880532b38_dee0d77cbb3f1f6f_9";
+static const struct { int act; short x, y, w, h; } SHEET_AT[] = {{A_A, 151, 191, 25, 25}, {A_B, 451, 199, 25, 25}, {A_X, 178, 188, 21, 32}, {A_X, 480, 195, 24, 38}, {A_Y, 352, 194, 41, 27}, {A_L, 268, 195, 37, 25}, {A_R, 309, 195, 37, 25}, {A_Z, 1, 218, 49, 17}, {-1, 119, 190, 27, 26}, {-2, 319, 226, 36, 36}, {-3, 239, 226, 30, 30}};
+static std::mutex s_sheet_m; static std::string s_sheet_of[5];
+static bool make_sheet(int style, const std::vector<std::string> &g) {      /* g: our picture for every place */
+  std::string key; for (auto &x : g) key += x + " "; const std::lock_guard<std::mutex> l(s_sheet_m); if (s_sheet_of[style] == key) return true;
+  SDL_Surface *f = SDL_LoadPNG((s_folder + "/textures-made/c7/" + SHEET + ".png").c_str()); if (!f) return false; SDL_Surface *t = SDL_ConvertSurface(f, SDL_PIXELFORMAT_RGBA32); SDL_DestroySurface(f); if (!t) return false; const float k = (float)t->w / 512;
+  for (size_t i = 0; i < g.size(); i++) {
+    if (g[i].empty()) continue; SDL_Surface *p = SDL_LoadPNG(icon_file(g[i]).c_str()); if (!p) continue; SDL_Surface *c = SDL_ConvertSurface(p, SDL_PIXELFORMAT_RGBA32); SDL_DestroySurface(p); if (!c) continue;
+    int x0 = c->w, y0 = c->h, x1 = 0, y1 = 0; for (int y = 0; y < c->h; y++) for (int x = 0; x < c->w; x++) if (((uint8_t *)c->pixels)[y * c->pitch + 4 * x + 3] > 8) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+    const auto &at = SHEET_AT[i]; const SDL_Rect box{(int)(at.x * k), (int)(at.y * k), (int)(at.w * k), (int)(at.h * k)}; SDL_FillSurfaceRect(t, &box, 0);
+    if (x1 > x0 && y1 > y0) { const float z = std::min((float)box.w / (float)(x1 - x0), (float)box.h / (float)(y1 - y0)); const SDL_Rect from{x0, y0, x1 - x0, y1 - y0}; SDL_Rect to{0, 0, (int)((float)from.w * z), (int)((float)from.h * z)}; to.x = box.x + (box.w - to.w) / 2; to.y = box.y + (box.h - to.h) / 2; SDL_SetSurfaceBlendMode(c, SDL_BLENDMODE_NONE); SDL_BlitSurfaceScaled(c, &from, t, &to, SDL_SCALEMODE_LINEAR); }
+    SDL_DestroySurface(c);
+  }
+  const bool ok = SDL_SavePNG(t, (icon_file("sheet-" + std::to_string(style)) + ".new").c_str()); SDL_DestroySurface(t); std::error_code e; if (ok) std::filesystem::rename(icon_file("sheet-" + std::to_string(style)) + ".new", icon_file("sheet-" + std::to_string(style)), e); if (ok && !e) s_sheet_of[style] = key; return ok && !e;
+}
+static std::vector<std::string> sheet_pictures(int style) { std::vector<std::string> g; for (const auto &a : SHEET_AT) g.push_back(a.act >= 0 ? glyph(a.act, style) : a.act == -1 ? "dpad" : a.act == -2 ? (style == 3 ? "key_wasd" : "stick_l") : style == 3 ? "key_arrows" : "stick_r"); return g; }
 void apply_icons() {
   if (!s_open || s_folder.empty()) return;
   static std::vector<std::unique_ptr<std::string>> keep;                                     /* the files' names: used by the loader's threads */
   aurora::texture::unregister_replacements(s_icons); s_icons.registrations.clear(); const int style = s_icon_style = current_style(); if (style == 4) return;
+  if (s_magma_game) {
+    static bool first = true; if (first) { first = false; std::vector<std::string> g[4]; for (int k = 1; k < 4; k++) g[k] = sheet_pictures(k); std::thread([a = g[1], b = g[2], c = g[3]] { make_sheet(1, a); make_sheet(2, b); make_sheet(3, c); }).detach(); }      /* so that switching later takes no time */
+    if (!make_sheet(style, sheet_pictures(style))) return; keep.push_back(std::make_unique<std::string>(icon_file("sheet-" + std::to_string(style)))); aurora::texture::ReplacementOptions o; o.priority = 100;
+    const auto reg = aurora::texture::register_virtual_replacement(std::string(SHEET) + ".png", {read_icon, keep.back().get()}, o); if (reg.id) s_icons.registrations.push_back(reg); return;
+  }
   std::ifstream list(s_folder + "/icons/buttons.txt"); std::string gc, form, name;
   while (list >> gc >> form >> name) {
     static const std::map<std::string, int> act = {{"a", A_A}, {"b", A_B}, {"x", A_X}, {"y", A_Y}, {"z", A_Z}, {"l", A_L}, {"r", A_R}, {"start", A_START}, {"up", A_DU}}; const auto a = act.find(gc);
@@ -186,16 +212,18 @@ static void collect() {
 namespace aurora::gfx { void shutdown_pipeline_cache(); namespace render_worker { void synchronize(); } }
 extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
-  ui_brand(!std::strcmp(title, "Magma"));
+  ui_brand(s_magma_game = !std::strcmp(title, "Magma"));
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
   AuroraConfig c{}; c.appName = title; c.logCallback = log_cb; c.logLevel = LOG_INFO; c.emulateXfb = true; c.gxProcessingMode = GX_PROCESSING_DRAIN;
   c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = !headless && set.vsync; c.msaa = !headless && set.msaa ? 4 : 1; c.maxTextureAnisotropy = headless ? 1 : (uint16_t)set.aniso; c.startFullscreen = !headless && set.fullscreen; c.imGuiInitCallback = headless ? nullptr : [](const AuroraWindowSize *) { ui_fonts(); }; c.allowCpuAdapter = headless != 0 || std::getenv("VIEW_CPU") != nullptr;   /* VIEW_CPU=1: tests in a window on a machine with no GPU */
   if (const char *b = std::getenv("VIEW_BACKEND")) c.desiredBackend = b[0] == 'v' ? BACKEND_VULKAN : b[0] == 'd' ? (std::string(b) == "d3d11" ? BACKEND_D3D11 : BACKEND_D3D12) : BACKEND_AUTO;   /* vulkan, d3d12, d3d11 */
   if (headless) { c.surface.type = AURORA_SURFACE_HEADLESS; c.surface.width = w; c.surface.height = h; }
+  SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");                    /* the click that brings the window to the front counts too */
   aurora_initialize(1, argv, &c); s_open = true; size(640, 480);
   s_stream = AuroraReadbackCreateStream(); for (auto &x : s_live) x = AuroraReadbackCreateStream();
   if (!events() || !begin()) return 0;
   if (std::getenv("VIEW_WAIT") ? std::getenv("VIEW_WAIT")[0] == (char)49 : headless) { const uint8_t wait[] = {0x50, 0, 0x42, 1}; GXCallDisplayList(wait, sizeof wait); }   /* tests: draws wait for their shaders */
+  if (!headless && aurora_get_window()) SDL_RaiseWindow(aurora_get_window());
   if (!headless) { s_menu_ok = true; reload_textures(); apply_icons(); apply_video(); if (const char *p = std::getenv("NAGI_PAGE")) { ui_open_page(std::atoi(p)); ui_open = true; } }
   return 1;
 }
@@ -203,6 +231,7 @@ void view_commands(const void *data, uint32_t n) { if (s_frame) GXCallDisplayLis
 void view_sync(void) { if (s_frame) AuroraGXSync(); }
 /* Sound. The game's clock and the sound card's differ slightly, so the stream is played up to 0.5% faster or slower to keep about 60 ms queued. */
 static SDL_AudioStream *s_audio; static uint32_t s_rate, s_gaps; static bool s_no_audio; 
+static int s_reserve = 60;                                                /* ms of sound kept waiting; more when it comes over a network */
 void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
   if (net.audio && frames) net.audio(lr, frames, rate);
   if (s_no_audio || !frames) return;
@@ -212,9 +241,11 @@ void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO) || !(s_audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr))) { s_no_audio = true; if (s_log) s_log(2, (std::string("no sound: ") + SDL_GetError()).c_str()); return; }
     s_rate = rate; SDL_ResumeAudioStreamDevice(s_audio);
   }
-  const int queued = SDL_GetAudioStreamQueued(s_audio) / 4, want = (int)rate * 60 / 1000;
+  const int queued = SDL_GetAudioStreamQueued(s_audio) / 4, want = (int)rate * s_reserve / 1000;
   if (queued > want * 5) { SDL_ClearAudioStream(s_audio); return; }                           /* far ahead (after a stall): drop */
-  if (!queued) { s_gaps++; const std::vector<int16_t> quiet((size_t)want * 2); SDL_PutAudioStreamData(s_audio, quiet.data(), (int)(quiet.size() * 2)); }
+  if (!queued) { s_gaps++; if (s_reserve > 60) s_reserve = std::min(240, s_reserve + 20); const std::vector<int16_t> quiet((size_t)want * 2); SDL_PutAudioStreamData(s_audio, quiet.data(), (int)(quiet.size() * 2));
+    static std::vector<int16_t> in; in.assign(lr, lr + (size_t)frames * 2); for (uint32_t i = 0, n = std::min(frames, rate / 200); i < n; i++) for (int c = 0; c < 2; c++) in[2 * i + c] = (int16_t)(in[2 * i + c] * (int)i / (int)n);      /* comes in softly, no click */
+    SDL_SetAudioStreamGain(s_audio, !s_front && set.quiet_background ? 0.0f : (float)(set.volume * set.volume) / 10000.0f); SDL_PutAudioStreamData(s_audio, in.data(), (int)(frames * 4)); return; }
   SDL_SetAudioStreamGain(s_audio, !s_front && set.quiet_background ? 0.0f : (float)(set.volume * set.volume) / 10000.0f); SDL_SetAudioStreamFrequencyRatio(s_audio, 1.0f + std::clamp((float)(queued - want) / (float)want * 0.005f, -0.005f, 0.005f));
   SDL_PutAudioStreamData(s_audio, lr, (int)(frames * 4));
 }
@@ -242,7 +273,7 @@ void view_splash(void) {
 static void read_pad(uint32_t p[7], SDL_Gamepad *g, bool keys);
 /* a friend's game on this screen, until one of the two ends it. false = the window was closed */
 static bool client_loop() {
-  unsigned long long pic = 0; float aspect = 16.0f / 9; Uint64 drawn = 0, sent = 0; bool told = false; ui_open = false; static int16_t pcm[9600]; SDL_HideCursor();
+  unsigned long long pic = 0; float aspect = 16.0f / 9; Uint64 drawn = 0, sent = 0; bool told = false; ui_open = false; static int16_t pcm[9600]; SDL_HideCursor(); s_reserve = 100;
   for (;;) {
     OnlineState o; net.state(&o); if (!o.joining || o.state != ONLINE_PLAYING) break; SDL_UpdateGamepads();
     const uint8_t *px; uint32_t w, h; bool fresh = false; if (net.picture(&px, &w, &h)) { pic = picture_texture(w, h, px); aspect = (float)w / (float)h; fresh = true; if (!told) { told = true; ui_note("Press Start to join in. Esc opens the menu"); } }
@@ -253,7 +284,7 @@ static bool client_loop() {
     if (s_frame) { if (pic) ui_picture(pic, 1, aspect); if (ui_open) { SDL_ShowCursor(); ui_draw(false, nullptr, nullptr); } else { SDL_HideCursor(); ui_overlay(false); } aurora_end_frame(); } s_frame = false;
     if (!events() || !begin()) return false; if (ui_quit) return false;
   }
-  SDL_ShowCursor(); return true;
+  SDL_ShowCursor(); s_reserve = 60; return true;
 }
 static bool client_here() { if (!net.state) return false; OnlineState o; net.state(&o); return o.joining && o.state == ONLINE_PLAYING; }
 void view_join(const char *code) {
@@ -303,7 +334,7 @@ VIEW_API void view_before_copy(void) {
   if (!s_frame) return;
   if (net.wants && net.wants()) {                                          /* the picture for the friend, before our own menus and signs go over it */
     int waiting = 0; for (const Pending &p : s_pending) waiting += p.path.empty(); uint32_t w = 0, h = 0;
-    if (waiting < 5) { AuroraGXSync(); const auto from = s_live[s_live_n++ % 6]; if (AuroraReadbackCaptureColor(from, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key, from, SDL_GetTicks()}); }
+    if (waiting < 5) { aurora::gfx::readback::g_colorLimitWidth = 1280; aurora::gfx::readback::g_colorLimitHeight = 720; AuroraGXSync(); const auto from = s_live[s_live_n++ % 6]; if (AuroraReadbackCaptureColor(from, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key, from, SDL_GetTicks()}); aurora::gfx::readback::g_colorLimitWidth = 0; }
   }
   if (s_shot.empty()) return;
   AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key, s_stream, 0});

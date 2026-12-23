@@ -210,7 +210,7 @@ static void joined_message(const string &m) {
     const auto offer = [w] { auto r = w.lock(); if (!r || r->offered.exchange(true)) return; if (auto d = r->pc->localDescription()) to_server("offer\n" + string(*d)); };
     r->pc->onGatheringStateChange([offer](rtc::PeerConnection::GatheringState s) { if (s == rtc::PeerConnection::GatheringState::Complete) offer(); });
     r->pc->onStateChange([w](rtc::PeerConnection::State s) { auto r = w.lock(); if (!r || rx() != r) return; if (s == rtc::PeerConnection::State::Failed) fail(r->up ? "The connection was lost." : "Your two networks would not connect directly."); });
-    rtc::Description::Video v("video", rtc::Description::Direction::RecvOnly); v.addVP8Codec(96); r->video = r->pc->addTrack(v); rtc::Description::Audio a("audio", rtc::Description::Direction::RecvOnly); a.addOpusCodec(111); r->audio = r->pc->addTrack(a);
+    rtc::Description::Video v("video", rtc::Description::Direction::RecvOnly); v.addVP8Codec(96); r->video = r->pc->addTrack(v); rtc::Description::Audio a("audio", rtc::Description::Direction::RecvOnly); a.addOpusCodec(111, "minptime=10;stereo=1;sprop-stereo=1;maxaveragebitrate=256000"); r->audio = r->pc->addTrack(a);
     r->video->onMessage([w](rtc::binary b) { if (auto r = w.lock()) { { Lock l(r->m); if (r->in.size() < 4000) r->in.emplace_back(now_ms(), std::move(b)); } r->cv.notify_one(); } }, [](string) {});
     r->audio->onMessage([w](rtc::binary b) { if (auto r = w.lock()) { Lock l(r->m); if (r->in_audio.size() < 500) r->in_audio.emplace_back(now_ms(), std::move(b)); } }, [](string) {});
     rtc::DataChannelInit di; di.reliability.unordered = true; di.reliability.maxRetransmits = 0; r->dc = r->pc->createDataChannel("pad", di);
@@ -302,7 +302,8 @@ void online_frame(const uint8_t *px, uint32_t w, uint32_t h, float aspect, float
 void online_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
   auto g = guest(); if (!s_run || !g || !g->up || !g->audio || !g->audio->isOpen() || !rate) return;
   static OpusEncoder *enc; static std::vector<float> in, pcm; static double pos; static uint32_t was, ts; static double clock; static std::shared_ptr<Guest> last;
-  if (!enc) { int e; enc = opus_encoder_create(48000, 2, OPUS_APPLICATION_RESTRICTED_LOWDELAY, &e); if (!enc) return; opus_encoder_ctl(enc, OPUS_SET_BITRATE(128000)); opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(5)); }
+  if (!enc) { int e; enc = opus_encoder_create(48000, 2, OPUS_APPLICATION_AUDIO, &e); if (!enc) return; opus_encoder_ctl(enc, OPUS_SET_BITRATE(256000)); opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(8)); opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_MUSIC)); opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)); }
+  static float gain = 1;
   if (g != last || rate != was) { last = g; was = rate; in.assign(8, 0); pcm.clear(); pos = 0; clock = 0; }
   for (uint32_t i = 0; i < frames * 2; i++) in.push_back(lr[i] / 32768.0f);
   const double step = rate / 48000.0; const size_t n = in.size() / 2;                                         /* to 48 kHz through a cubic curve */
@@ -310,6 +311,8 @@ void online_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
   const size_t used = std::min((size_t)pos, n); in.erase(in.begin(), in.begin() + (ptrdiff_t)(used * 2)); pos -= (double)used; size_t p = 0; uint8_t pkt[1500];
   for (; p + 960 <= pcm.size(); p += 960) {
     const double t = now_ms(); if (!clock || std::fabs(t - clock) > 150) { if (clock) ts += (uint32_t)std::max(0.0, (t - clock) * 48); clock = t; }           /* the game stood still for a while */
+    { float peak = 1e-4f; for (int i = 0; i < 960; i++) peak = std::max(peak, std::fabs(pcm[p + i])); const float to = std::min({2.2f, 0.93f / peak, gain + 0.02f}), from = std::min(gain, 0.98f / peak);   /* the game is mixed quietly: louder, but never past the top */
+      for (int i = 0; i < 480; i++) { const float g = from + (to - from) * (float)i / 480; pcm[p + 2 * i] *= g; pcm[p + 2 * i + 1] *= g; } gain = to; }
     const int len = opus_encode_float(enc, &pcm[p], 480, pkt, sizeof pkt); if (len > 0) try { g->audio->sendFrame((const std::byte *)pkt, (size_t)len, rtc::FrameInfo(ts)); } catch (...) {} ts += 480; clock += 10;
   }
   pcm.erase(pcm.begin(), pcm.begin() + (ptrdiff_t)p);
