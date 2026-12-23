@@ -8,6 +8,7 @@
 #define _DEFAULT_SOURCE
 #endif
 #include "runtime.h"
+#include "heroes.h"
 #include "fiber.h"
 #include "jump.h"
 RT_JUMP_ASM;
@@ -331,7 +332,10 @@ int rt_boot(Disc *disc, uint32_t *entry, char *err, size_t errn) {
   hw.pal = h[3] == 'P';                                               /* game ID region: European discs boot in PAL */
   ST32(0x800000cc, hw.pal); ST32(0x800000d0, 0x01000000);               /* video mode, 16 MiB ARAM */
   const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t hi = 0x81800000;
-  if (fs && room < 0x400000) { hi = (0x81800000 - room - 0x20) & ~31u; disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, room); }
+  if (fs && room < 0x400000) {
+    uint8_t *t = malloc(fs), *more = NULL; uint32_t n = 0, r = room; if (t) { disc_read(disc, fo, fs, t); if (!strcmp(ppc_game_id, "GU6E78")) n = heroes_table(disc, t, fs, &more); if (n > r) r = n; }
+    hi = (0x81800000 - r - 0x20) & ~31u; if (n) memcpy(ppc_mem + PHYS(hi), more, n); else disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, r); free(t); free(more); if (n) { hi -= 0x100; heroes_room = hi; }
+  }
   ST32(0x80000034, hi);
   if (hw.pal) {
     /* The boot ROM leaves VI running in PAL (equal to the SDK's __VIInit(VI_TVMODE_PAL_INT)), retrace interrupts included.

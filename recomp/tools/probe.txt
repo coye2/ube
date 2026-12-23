@@ -1,5 +1,0 @@
-only
-text (Bonus0[1345]|A02L02_vegtown|A02L01_ruinforest)/filelist
-head (Bonus01/avatars|Bonus03/avatars|Bonus04/avatars|Bonus05/players|CAvatars/commonavatars|A02L02_vegtown/(avatars|sandygloves)).*\.(tkl|ttl)$ 80
-head (Bonus05/patrick|Bonus03/timmy|A02L02_vegtown/sandy|Bonus01/samantha|CAvatars/danny)\.trb$ 80
-asm 7f0b0a08,7f0b0b0c 90

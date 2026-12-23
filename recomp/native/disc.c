@@ -4,6 +4,7 @@
 #endif
 #include "runtime.h"
 #include "rvz.h"
+#include "heroes.h"
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -50,6 +51,7 @@ fail:
   fclose(d->f); free(d->index); free(d); return NULL;
 }
 void disc_read(Disc *d, uint64_t off, uint32_t len, uint8_t *dst) {
+  if (off >= 0x60000000u && heroes_read(off, len, dst)) return;
   if (d->rvz) { rvz_read(d->rvz, off, len, dst); return; }
   if (!d->bs) { raw(d, off, len, dst); return; }
   while (len) {

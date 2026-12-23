@@ -2,6 +2,7 @@
  * --window opens view.dll (view.cpp) for picture and input, --headless draws without a window. Prints a report:
  * stdout = the game's own debug text, stderr = one line per second, then rt_report. A crash or a hang is reported too. */
 #include "runtime.h"
+#include "heroes.h"
 #include "gxa.h"
 #include "view.h"
 #include <math.h>
@@ -212,6 +213,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
     else if (!strcmp(argv[k], "--window")) viewing = 1;
     else if (!strcmp(argv[k], "--headless")) viewing = 2;
+    else if (!strcmp(argv[k], "--heroes") && k + 1 < argc) { heroes_on = 1; char b[80]; snprintf(b, sizeof b, "%s", argv[++k]); int n = 0; for (char *p = strtok(b, ","); p && n < 4; p = strtok(NULL, ",")) heroes_pick[n++] = heroes_named(p); }   /* patrick,sandy,timmy,sam: players 1 to 4; - = as the level has it */
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
     else if (!strcmp(argv[k], "--seen") && k + 1 < argc) seen = argv[++k];
