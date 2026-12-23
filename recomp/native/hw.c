@@ -14,13 +14,14 @@ static void on_bp(void *u, uint32_t reg, uint32_t v) {
   else if (reg == 0x47) { hw.pe_token = v & 0xffff; hw.pe_isr |= 4; hw.gx.stats.tokens++; }
   else if (reg == 0x48) hw.pe_token = v & 0xffff;
 }
+int hw_language;
 void hw_init(Disc *disc) {
   free(hw.aram); free(hw.gx.q); memset(&hw, 0, sizeof hw);
   hw.pad.sx = hw.pad.sy = hw.pad.cx = hw.pad.cy = 128;
   hw.disc = disc; hw.aram = calloc(1, ARAM_SIZE); hw.gx.on_bp = on_bp; hw.gx.need = 1; hw.dsp.need = -1;
   for (int k = 0; k < 3; k++) hw.exi[k].dev = -1;
   /* SRAM with valid checksums: English, stereo, no offsets */
-  uint8_t *s = hw.sram; s[0x12] = 0; s[0x13] = 0x2c;   /* language: 0 English, 1 German, 2 French, 3 Spanish, 4 Italian, 5 Dutch */
+  uint8_t *s = hw.sram; s[0x12] = (uint8_t)hw_language; s[0x13] = 0x2c;   /* language: 0 English, 1 German, 2 French, 3 Spanish, 4 Italian, 5 Dutch */
   uint32_t sum = 0, inv = 0;
   for (int i = 0x0c; i < 0x14; i += 2) { uint32_t w = s[i] << 8 | s[i + 1]; sum += w; inv += ~w & 0xffff; }
   s[0x3a] = s[0x3b] = 0xff;                                                                        /* checksum of the memory cards' (all-zero) flash IDs */
@@ -129,7 +130,7 @@ static void si_com(uint32_t nw, uint32_t old) {
     const uint32_t ch = nw >> 1 & 3, in = (nw >> 8 & 0x7f) ? nw >> 8 & 0x7f : 128, cmd = R(0x6480) >> 24; uint32_t w[3] = { 0 }; int ok = ch == 0;
     if (cmd == 0x00 || cmd == 0xff) w[0] = 0x09000000;                      /* ID: standard controller */
     else if (cmd == 0x41 || cmd == 0x42) { w[0] = 0x00808080; w[1] = 0x80800000; }   /* origin */
-    else if (cmd == 0x40) si_poll(w); else ok = 0;
+    else if (cmd == 0x40) { si_poll(w); hw.pad.motor = (R(0x6480) >> 8 & 3) == 1; } else ok = 0;
     if (ok) { for (uint32_t k = 0; k < in; k += 4) R(0x6480 + k) = k < 12 ? w[k / 4] : 0; v &= ~0x08000000u; }
     else { v |= 0x08000000; R(0x6438) |= 0x08000000 >> (8 * ch); }          /* nobody answered */
     v = (v & ~1u) | 0x80000000;
@@ -138,6 +139,7 @@ static void si_com(uint32_t nw, uint32_t old) {
 }
 static void si_vblank(void) {
   const uint32_t poll = R(0x6430); uint32_t w[2]; if (!(poll & 0x80)) return;
+  hw.pad.motor = (R(0x6400) & 3) == 1;                                                              /* the poll command 0x4003xx: 1 = rumble */
   si_poll(w); R(0x6404) = w[0]; R(0x6408) = w[1]; R(0x6438) |= 0x20000000;
   for (int ch = 1; ch < 4; ch++) if (poll & (0x80u >> ch)) R(0x6438) |= 0x08000000 >> (8 * ch);
   si_rdst();

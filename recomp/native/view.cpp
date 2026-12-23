@@ -1,6 +1,9 @@
 #include "view.h"
+#include "ui/ui.h"
 #include <aurora/aurora.h>
 #include <aurora/event.h>
+#include <aurora/gfx.h>
+#include <aurora/imgui.h>
 #include <dolphin/gx.h>
 #include <aurora/texture.hpp>
 #include <dolphin/gx/GXAurora.h>
@@ -9,11 +12,19 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_surface.h>
+#include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,8 +35,95 @@ static AuroraReadbackStream s_stream; static std::string s_shot; static uint64_t
 struct Pending { std::string path; uint32_t w, h; uint64_t key; }; static std::vector<Pending> s_pending;
 static void log_cb(AuroraLogLevel level, const char *module, const char *message, unsigned int) { if (s_log) { std::string t = std::string(module) + ": " + message; s_log((int)level, t.c_str()); } }
 
+/* ---- controllers and button pictures ---- */
+static std::string s_folder; static bool s_menu_ok, s_last_pad, s_front = true;
+static SDL_Gamepad *s_pad;
+SDL_Gamepad *the_pad() {
+  if (s_pad && !SDL_GamepadConnected(s_pad)) { SDL_CloseGamepad(s_pad); s_pad = nullptr; s_last_pad = false; apply_icons(); }
+  if (!s_pad) { static Uint64 next; const Uint64 t = SDL_GetTicks(); if (t >= next) { next = t + 1000; int c = 0; if (SDL_JoystickID *ids = SDL_GetGamepads(&c)) { if (c && (s_pad = SDL_OpenGamepad(ids[0]))) { s_last_pad = true; apply_icons(); } SDL_free(ids); } } }
+  return s_pad;
+}
+int current_style() {
+  if (set.style) return set.style;
+  if (!s_last_pad || !s_pad) return 3;
+  const SDL_GamepadType t = SDL_GetGamepadType(s_pad); return t == SDL_GAMEPAD_TYPE_PS3 || t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5 ? 2 : 1;
+}
+std::string glyph_pad(int code, int style) {
+  const bool ps = style == 2;
+  switch (code) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return ps ? "ps_cross" : "xb_a"; case SDL_GAMEPAD_BUTTON_EAST: return ps ? "ps_circle" : "xb_b"; case SDL_GAMEPAD_BUTTON_WEST: return ps ? "ps_square" : "xb_x"; case SDL_GAMEPAD_BUTTON_NORTH: return ps ? "ps_triangle" : "xb_y";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ps ? "ps_l1" : "xb_lb"; case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return ps ? "ps_r1" : "xb_rb"; case TRIGGER + SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return ps ? "ps_l2" : "xb_lt"; case TRIGGER + SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return ps ? "ps_r2" : "xb_rt";
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "stick_l_in"; case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "stick_r_in"; case SDL_GAMEPAD_BUTTON_START: return "menu"; case SDL_GAMEPAD_BUTTON_BACK: case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "view";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "dpad_up"; case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "dpad_down"; case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "dpad_left"; case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "dpad_right"; default: return code < 0 ? "" : "key_other";
+  }
+}
+std::string glyph_key(int k) {
+  if (k < 0) return "";
+  if (k >= SDL_SCANCODE_A && k <= SDL_SCANCODE_Z) return std::string("key_") + (char)('a' + k - SDL_SCANCODE_A);
+  if (k >= SDL_SCANCODE_1 && k <= SDL_SCANCODE_9) return std::string("key_") + (char)('1' + k - SDL_SCANCODE_1);
+  static const std::map<int, const char *> names = {{SDL_SCANCODE_0, "key_0"}, {SDL_SCANCODE_SPACE, "key_space"}, {SDL_SCANCODE_LSHIFT, "key_shift"}, {SDL_SCANCODE_RSHIFT, "key_shift"}, {SDL_SCANCODE_LCTRL, "key_ctrl"}, {SDL_SCANCODE_RCTRL, "key_ctrl"}, {SDL_SCANCODE_LALT, "key_alt"}, {SDL_SCANCODE_RALT, "key_alt"},
+    {SDL_SCANCODE_TAB, "key_tab"}, {SDL_SCANCODE_RETURN, "key_enter"}, {SDL_SCANCODE_ESCAPE, "key_esc"}, {SDL_SCANCODE_BACKSPACE, "key_back"}, {SDL_SCANCODE_UP, "key_up"}, {SDL_SCANCODE_DOWN, "key_down"}, {SDL_SCANCODE_LEFT, "key_left"}, {SDL_SCANCODE_RIGHT, "key_right"}};
+  const auto n = names.find(k); return n == names.end() ? "key_other" : n->second;
+}
+std::string glyph(int act, int style) { return style == 3 ? glyph_key(set.key[act]) : glyph_pad(set.pad[act], style); }
+static std::string icon_file(const std::string &n) { return s_folder + "/icons/" + n + ".png"; }
+unsigned long long icon_texture(const std::string &n) {
+  static std::map<std::string, unsigned long long> have; const auto h = have.find(n); if (h != have.end()) return h->second;
+  unsigned long long t = 0;
+  if (SDL_Surface *f = s_folder.empty() ? nullptr : SDL_LoadPNG(icon_file(n).c_str())) { if (SDL_Surface *c = SDL_ConvertSurface(f, SDL_PIXELFORMAT_RGBA32)) { std::vector<uint8_t> px((size_t)c->w * c->h * 4); for (int y = 0; y < c->h; y++) std::copy_n((uint8_t *)c->pixels + y * c->pitch, c->w * 4, px.data() + (size_t)y * c->w * 4); t = (unsigned long long)aurora_imgui_add_texture((uint32_t)c->w, (uint32_t)c->h, px.data()); SDL_DestroySurface(c); } SDL_DestroySurface(f); }
+  return have[n] = t;
+}
+/* icons/buttons.txt (tools/icons.mjs) names the game's own button pictures; ours are registered in their place, like an HD texture */
+static aurora::texture::ReplacementGroup s_icons, s_pack; static int s_pack_n, s_icon_style;
+static bool read_icon(void *file, const char *path, std::vector<uint8_t> &out) {
+  if (std::string(path).find("_mip") != std::string::npos) return false;
+  std::ifstream f(*(const std::string *)file, std::ios::binary); if (!f) return false; out.assign(std::istreambuf_iterator<char>(f), {}); return !out.empty();
+}
+void apply_icons() {
+  if (!s_open || s_folder.empty()) return;
+  static std::vector<std::unique_ptr<std::string>> keep;                                     /* the files' names: used by the loader's threads */
+  aurora::texture::unregister_replacements(s_icons); s_icons.registrations.clear(); const int style = s_icon_style = current_style(); if (style == 4) return;
+  std::ifstream list(s_folder + "/icons/buttons.txt"); std::string gc, form, name;
+  while (list >> gc >> form >> name) {
+    static const std::map<std::string, int> act = {{"a", A_A}, {"b", A_B}, {"x", A_X}, {"y", A_Y}, {"z", A_Z}, {"l", A_L}, {"r", A_R}, {"start", A_START}, {"up", A_DU}}; const auto a = act.find(gc);
+    std::string g = a != act.end() ? glyph(a->second, style) : gc == "stick" ? (style == 3 ? "key_wasd" : "stick_l") : gc == "cstick" ? (style == 3 ? "key_arrows" : "stick_r") : gc == "dpad" ? "dpad" : ""; if (g.empty()) continue;
+    keep.push_back(std::make_unique<std::string>(icon_file((form == "f" ? "" : form + "_") + g))); aurora::texture::ReplacementOptions o; o.priority = 100;
+    const auto reg = aurora::texture::register_virtual_replacement(name + ".png", {read_icon, keep.back().get()}, o); if (reg.id) s_icons.registrations.push_back(reg);
+  }
+}
+int texture_files() { return s_pack_n; }
+const char *texture_folder() { static std::string f; f = s_folder + "/textures"; return f.c_str(); }
+void reload_textures() {
+  aurora::texture::unregister_replacements(s_pack); s_pack.registrations.clear(); s_pack_n = 0; if (s_folder.empty() || !set.textures) return;
+  try { std::error_code e; const std::filesystem::path p(texture_folder()); if (std::filesystem::is_directory(p, e)) { s_pack = aurora::texture::load_replacement_directory(p); s_pack_n = (int)s_pack.registrations.size(); } } catch (...) {}
+}
+void apply_video() {
+  if (!s_menu_ok) return;
+  VISetWindowFullscreen(set.fullscreen != 0); VISetFrameBufferScale((float)set.scale); aurora_enable_vsync(set.vsync != 0); AuroraSetViewportPolicy(set.stretch ? AURORA_VIEWPORT_STRETCH : AURORA_VIEWPORT_FIT);
+}
+
 static bool events() {
-  for (const AuroraEvent *e = aurora_update(); e && e->type != AURORA_NONE; ++e) if (e->type == AURORA_EXIT) s_closed = true;
+  bool dev = s_last_pad;
+  for (const AuroraEvent *e = aurora_update(); e && e->type != AURORA_NONE; ++e) {
+    if (e->type == AURORA_EXIT) s_closed = true;
+    if (e->type != AURORA_SDL_EVENT) continue;
+    const SDL_Event &v = e->sdl;
+    switch (v.type) {
+      case SDL_EVENT_KEY_DOWN:
+        if (v.key.repeat) break;
+        dev = false;
+        if (ui_key(v.key.scancode)) break;
+        if (v.key.scancode == SDL_SCANCODE_RETURN && (v.key.mod & SDL_KMOD_ALT)) { set.fullscreen = !set.fullscreen; apply_video(); settings_save(); }
+        else if (v.key.scancode == set.key[A_MENU] && s_menu_ok) ui_open = !ui_open;
+        break;
+      case SDL_EVENT_GAMEPAD_BUTTON_DOWN: dev = true; if (ui_button(v.gbutton.button)) break; if (v.gbutton.button == set.pad[A_MENU] && s_menu_ok) ui_open = !ui_open; break;
+      case SDL_EVENT_GAMEPAD_AXIS_MOTION: if (v.gaxis.value > 20000) { dev = true; if (v.gaxis.axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER) ui_button(TRIGGER + v.gaxis.axis); } else if (v.gaxis.value < -20000) dev = true; break;
+      case SDL_EVENT_WINDOW_FOCUS_LOST: s_front = false; break;
+      case SDL_EVENT_WINDOW_FOCUS_GAINED: s_front = true; break;
+      default: break;
+    }
+  }
+  if (dev != s_last_pad) { s_last_pad = dev; if (current_style() != s_icon_style) apply_icons(); }
   return !s_closed;
 }
 static bool begin() {
@@ -56,19 +154,20 @@ extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
   AuroraConfig c{}; c.appName = title; c.logCallback = log_cb; c.logLevel = LOG_INFO; c.emulateXfb = true; c.gxProcessingMode = GX_PROCESSING_DRAIN;
-  c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = false; c.allowCpuAdapter = headless != 0 || std::getenv("VIEW_CPU") != nullptr;   /* VIEW_CPU=1: tests in a window on a machine with no GPU */
+  c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = !headless && set.vsync; c.msaa = !headless && set.msaa ? 4 : 1; c.maxTextureAnisotropy = headless ? 1 : (uint16_t)set.aniso; c.startFullscreen = !headless && set.fullscreen; c.imGuiInitCallback = headless ? nullptr : [](const AuroraWindowSize *) { ui_fonts(); }; c.allowCpuAdapter = headless != 0 || std::getenv("VIEW_CPU") != nullptr;   /* VIEW_CPU=1: tests in a window on a machine with no GPU */
   if (const char *b = std::getenv("VIEW_BACKEND")) c.desiredBackend = b[0] == 'v' ? BACKEND_VULKAN : b[0] == 'd' ? (std::string(b) == "d3d11" ? BACKEND_D3D11 : BACKEND_D3D12) : BACKEND_AUTO;   /* vulkan, d3d12, d3d11 */
   if (headless) { c.surface.type = AURORA_SURFACE_HEADLESS; c.surface.width = w; c.surface.height = h; }
   aurora_initialize(1, argv, &c); s_open = true; size(640, 480);
   s_stream = AuroraReadbackCreateStream();
   if (!events() || !begin()) return 0;
   if (std::getenv("VIEW_WAIT") ? std::getenv("VIEW_WAIT")[0] == (char)49 : headless) { const uint8_t wait[] = {0x50, 0, 0x42, 1}; GXCallDisplayList(wait, sizeof wait); }   /* tests: draws wait for their shaders */
+  if (!headless) { s_menu_ok = true; reload_textures(); apply_icons(); if (!s_folder.empty()) apply_video(); if (const char *p = std::getenv("NAGI_PAGE")) { ui_open_page(std::atoi(p)); ui_open = true; } }
   return 1;
 }
 void view_commands(const void *data, uint32_t n) { if (s_frame) GXCallDisplayList(data, n); }
 void view_sync(void) { if (s_frame) AuroraGXSync(); }
 /* Sound. The game's clock and the sound card's differ slightly, so the stream is played up to 0.5% faster or slower to keep about 60 ms queued. */
-static SDL_AudioStream *s_audio; static uint32_t s_rate, s_gaps; static bool s_no_audio; float view_volume = 1;
+static SDL_AudioStream *s_audio; static uint32_t s_rate, s_gaps; static bool s_no_audio; 
 void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
   if (s_no_audio || !frames) return;
   if (!s_audio || rate != s_rate) {
@@ -80,23 +179,45 @@ void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
   const int queued = SDL_GetAudioStreamQueued(s_audio) / 4, want = (int)rate * 60 / 1000;
   if (queued > want * 5) { SDL_ClearAudioStream(s_audio); return; }                           /* far ahead (after a stall): drop */
   if (!queued) { s_gaps++; const std::vector<int16_t> quiet((size_t)want * 2); SDL_PutAudioStreamData(s_audio, quiet.data(), (int)(quiet.size() * 2)); }
-  SDL_SetAudioStreamGain(s_audio, view_volume); SDL_SetAudioStreamFrequencyRatio(s_audio, 1.0f + std::clamp((float)(queued - want) / (float)want * 0.005f, -0.005f, 0.005f));
+  SDL_SetAudioStreamGain(s_audio, !s_front && set.quiet_background ? 0.0f : (float)(set.volume * set.volume) / 10000.0f); SDL_SetAudioStreamFrequencyRatio(s_audio, 1.0f + std::clamp((float)(queued - want) / (float)want * 0.005f, -0.005f, 0.005f));
   SDL_PutAudioStreamData(s_audio, lr, (int)(frames * 4));
 }
 uint32_t view_audio_gaps(void) { return s_gaps; }
-int view_textures(const char *dir) {
-  try {
-    const std::filesystem::path p(dir);
-    std::error_code e; if (!std::filesystem::is_directory(p, e)) return 0;
-    return (int)aurora::texture::load_replacement_directory(p).registrations.size();
-  } catch (...) { return -1; }
-}
 int view_shot(const char *path) { s_shot = path; return 1; }
+static bool s_skipping; static double s_paused_ms;
+static bool menu_frame(bool launcher, bool *play, int (*check)(const char *, char *, int)) {
+  static Uint64 next; const Uint64 now = SDL_GetTicksNS(); if (now < next) SDL_DelayNS(next - now); next = std::max(now, next) + 16666666;
+  the_pad(); if (s_frame) { ui_draw(launcher, play, check); aurora_end_frame(); } s_frame = false; collect(); return events() && begin();
+}
+void view_settings(const char *file, const char *folder) { if (file) settings_file(file); if (folder) s_folder = folder; }
+const char *view_disc(const char *use) { if (use && *use && set.disc.empty()) { set.disc = use; settings_save(); } return set.disc.c_str(); }
+int view_language(void) { return set.language; }
+int view_launcher(int (*check)(const char *path, char *message, int n)) {
+  bool play = false; while (!play && !ui_quit) if (!menu_frame(true, &play, check)) return 0;
+  ui_open = false; return play && !ui_quit;
+}
+static bool held(int act) {
+  int n = 0; const bool *k = SDL_GetKeyboardState(&n); if (k && s_front && set.key[act] >= 0 && set.key[act] < n && k[set.key[act]]) return true;
+  const int c = set.pad[act]; if (!s_pad || c < 0) return false;
+  return c >= TRIGGER ? SDL_GetGamepadAxis(s_pad, (SDL_GamepadAxis)(c - TRIGGER)) > 16000 : SDL_GetGamepadButton(s_pad, (SDL_GamepadButton)c);
+}
+void view_state(int scene, ViewState *o) {
+  const bool go = s_menu_ok && ((set.cutscenes == 2 && scene == 1) || (set.cutscenes >= 1 && scene && held(A_SKIP)));
+  s_skipping = go; o->speed = go ? set.skip_speed : 1; o->press_a = go && scene == 1; o->paused_ms = s_paused_ms; s_paused_ms = 0; o->plain_icons = s_menu_ok && !s_icons.registrations.empty(); o->rumble_ok = set.rumble;
+}
+void view_rumble(int on) { static int was; on = on && set.rumble; static Uint64 at; const Uint64 t = SDL_GetTicks(); if (!s_pad || (on == was && !(on && t - at > 400))) return; was = on; at = t; SDL_RumbleGamepad(s_pad, on ? 0x6000 : 0, on ? 0x9000 : 0, on ? 600 : 0); }
 int view_frame(uint32_t w, uint32_t h) {
   if (!s_open || s_closed) return 0;
+  if (s_frame && s_menu_ok) ui_overlay(s_skipping);
   if (s_frame) aurora_end_frame();
   s_frame = false; collect(); size(w, h);
-  return events() && begin();
+  if (!events() || !begin()) return 0;
+  if (!ui_open) return 1;
+  const Uint64 t0 = SDL_GetTicksNS(); bool ok = true;                                          /* the menu: the game stands still behind it */
+  if (s_audio) SDL_PauseAudioStreamDevice(s_audio); if (s_pad) SDL_RumbleGamepad(s_pad, 0, 0, 0); SDL_ShowCursor();
+  while (ok && ui_open && !ui_quit) { ok = menu_frame(false, nullptr, nullptr); }
+  if (s_audio) { SDL_ClearAudioStream(s_audio); SDL_ResumeAudioStreamDevice(s_audio); }
+  s_paused_ms += (double)(SDL_GetTicksNS() - t0) / 1e6; return ok && !ui_quit;
 }
 /* called by the translator just before the picture is copied out and cleared */
 VIEW_API void view_before_copy(void) {
@@ -104,35 +225,26 @@ VIEW_API void view_before_copy(void) {
   AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key});
   s_shot.clear();
 }
-/* Keyboard: WASD stick, arrows C-stick, Space A, Shift B, E X, Q Y, F Z, R / T triggers L / R, Enter Start, IJKL D-pad. */
 void view_pad(uint32_t p[7]) {
   enum { LEFT = 1, RIGHT = 2, DOWN = 4, UP = 8, Z = 0x10, R = 0x20, L = 0x40, A = 0x100, B = 0x200, X = 0x400, Y = 0x800, START = 0x1000 };
-  uint32_t b = 0, l = 0, r = 0; int sx = 0, sy = 0, cx = 0, cy = 0;
-  int n = 0; const bool *k = SDL_GetKeyboardState(&n);
-  if (k && SDL_GetKeyboardFocus()) {
-    const struct { SDL_Scancode c; uint32_t b; } m[] = {{SDL_SCANCODE_SPACE, A}, {SDL_SCANCODE_LSHIFT, B}, {SDL_SCANCODE_E, X}, {SDL_SCANCODE_Q, Y}, {SDL_SCANCODE_F, Z}, {SDL_SCANCODE_RETURN, START}, {SDL_SCANCODE_J, LEFT}, {SDL_SCANCODE_L, RIGHT}, {SDL_SCANCODE_K, DOWN}, {SDL_SCANCODE_I, UP}, {SDL_SCANCODE_R, L}, {SDL_SCANCODE_T, R}};
-    for (const auto &e : m) if (k[e.c]) b |= e.b;
-    sx = 90 * (k[SDL_SCANCODE_D] - k[SDL_SCANCODE_A]); sy = 90 * (k[SDL_SCANCODE_W] - k[SDL_SCANCODE_S]); cx = 90 * (k[SDL_SCANCODE_RIGHT] - k[SDL_SCANCODE_LEFT]); cy = 90 * (k[SDL_SCANCODE_UP] - k[SDL_SCANCODE_DOWN]);
-    if (b & L) l = 255;
-    if (b & R) r = 255;
-  }
-  static SDL_Gamepad *g;
-  if (g && !SDL_GamepadConnected(g)) { SDL_CloseGamepad(g); g = nullptr; }
-  if (!g) { static int wait; if (wait-- <= 0) { wait = 60; int c = 0; if (SDL_JoystickID *ids = SDL_GetGamepads(&c)) { if (c) g = SDL_OpenGamepad(ids[0]); SDL_free(ids); } } }
+  static const uint32_t bit[] = {A, B, X, Y, Z, L, R, START, UP, DOWN, LEFT, RIGHT}; SDL_Gamepad *g = the_pad(); uint32_t b = 0; int v[4] = {0, 0, 0, 0}, tr[2] = {0, 0};
+  if (!s_skipping && !ui_open) for (int a = A_A; a <= A_DR; a++) if (held(a)) b |= bit[a];
+  int n = 0; const bool *k = SDL_GetKeyboardState(&n); const auto key = [&](int a) { return k && s_front && set.key[a] >= 0 && set.key[a] < n && k[set.key[a]] ? 1 : 0; };
+  v[0] = 90 * (key(A_SR) - key(A_SL)); v[1] = 90 * (key(A_SU) - key(A_SD)); v[2] = 90 * (key(A_CR) - key(A_CL)); v[3] = 90 * (key(A_CU) - key(A_CD));
   if (g) {
-    const struct { SDL_GamepadButton c; uint32_t b; } m[] = {{SDL_GAMEPAD_BUTTON_SOUTH, A}, {SDL_GAMEPAD_BUTTON_WEST, B}, {SDL_GAMEPAD_BUTTON_EAST, X}, {SDL_GAMEPAD_BUTTON_NORTH, Y}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, Z}, {SDL_GAMEPAD_BUTTON_START, START}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, LEFT}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, RIGHT}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, DOWN}, {SDL_GAMEPAD_BUTTON_DPAD_UP, UP}};
-    for (const auto &e : m) if (SDL_GetGamepadButton(g, e.c)) b |= e.b;
-    const auto ax = [&](SDL_GamepadAxis a) { const int v = SDL_GetGamepadAxis(g, a); return std::abs(v) < 5000 ? 0 : v / 350; };
-    if (!sx) sx = ax(SDL_GAMEPAD_AXIS_LEFTX);
-    if (!sy) sy = -ax(SDL_GAMEPAD_AXIS_LEFTY);
-    if (!cx) cx = ax(SDL_GAMEPAD_AXIS_RIGHTX);
-    if (!cy) cy = -ax(SDL_GAMEPAD_AXIS_RIGHTY);
-    l = std::max<uint32_t>(l, SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 129); r = std::max<uint32_t>(r, SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 129);
-    if (l > 200) b |= L;
-    if (r > 200) b |= R;
+    const auto stick = [&](SDL_GamepadAxis ax, SDL_GamepadAxis ay, int *o) {                    /* round dead zone; full tilt = 90, a little early, as worn sticks reach less */
+      const double x = SDL_GetGamepadAxis(g, ax) / 32767.0, y = -SDL_GetGamepadAxis(g, ay) / 32767.0, r = std::sqrt(x * x + y * y), z = set.deadzone / 100.0; if (r <= z || o[0] || o[1]) return;
+      const double m = std::min(1.0, (r - z) / (0.95 - z)) * 90 / r; o[0] = (int)std::lround(x * m); o[1] = (int)std::lround(y * m);
+    };
+    stick(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, v); stick(SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, v + 2);
+    for (int t = 0; t < 2; t++) if (set.pad[A_L + t] >= TRIGGER) tr[t] = std::max(0, SDL_GetGamepadAxis(g, (SDL_GamepadAxis)(set.pad[A_L + t] - TRIGGER)) / 129);
   }
-  const auto c8 = [](int v) { return (uint32_t)std::clamp(128 + v, 28, 228); };
-  p[0] = b; p[1] = c8(sx); p[2] = c8(sy); p[3] = c8(cx); p[4] = c8(cy); p[5] = l; p[6] = r;
+  if (v[0] && v[1] && !g) { v[0] = v[0] * 7 / 10; v[1] = v[1] * 7 / 10; }
+  if (set.invert_x) v[2] = -v[2];
+  if (set.invert_y) v[3] = -v[3];
+  for (int t = 0; t < 2; t++) { const uint32_t m = t ? R : L; if (b & m) { if (tr[t] < 200) { if (set.pad[A_L + t] >= TRIGGER && g && tr[t] > 30) b &= ~m; else tr[t] = 255; } } }   /* a half-pressed trigger is the analog half press */
+  const auto c8 = [](int x) { return (uint32_t)std::clamp(128 + x, 28, 228); };
+  p[0] = b; for (int i = 0; i < 4; i++) p[1 + i] = s_skipping || ui_open ? 128 : c8(v[i]); p[5] = (uint32_t)std::min(tr[0], 255); p[6] = (uint32_t)std::min(tr[1], 255);
 }
 void view_close(void) {
   for (int k = 0; k < 600 && s_open && !s_closed && !s_pending.empty(); k++) { if (!view_frame(s_w, s_h)) break; std::this_thread::sleep_for(std::chrono::milliseconds(5)); }   /* let screenshots arrive */

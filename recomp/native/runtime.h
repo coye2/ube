@@ -9,7 +9,8 @@ typedef struct { uint32_t addr; void (*fn)(CPU *); } DolFn;
 extern const DolFn ppc_dol_fns[];
 extern const int ppc_dol_fn_count;
 extern const uint32_t ppc_hook_write;                                     /* address of __FileWrite when the symbols name it, else 0 */
-extern const uint32_t ppc_game_info, ppc_button_white;                    /* Wind Waker's g_dComIfG_gameInfo, fopMsgM_buttonW; 0 = unknown */
+extern const char ppc_game_id[8];                                         /* the disc this code was made from */
+extern const uint32_t ppc_game_info, ppc_button_white, ppc_hook_opening;                    /* Wind Waker's g_dComIfG_gameInfo, fopMsgM_buttonW; 0 = unknown */
 typedef struct { uint32_t off; void (*fn)(CPU *); } RelFn;
 typedef struct { uint32_t id, text_section, text_size, count; const RelFn *fns; const char *name; } RelModule;
 extern const RelModule ppc_rel_modules[];
@@ -18,6 +19,7 @@ extern const int ppc_rel_module_count;
 /* ---- disc.c, rvz.c: .iso/.gcm, .ciso and .rvz ---- */
 typedef struct Disc Disc;
 Disc *disc_open(const char *path, char *err, size_t errn);
+void disc_close(Disc *d);
 void disc_read(Disc *d, uint64_t off, uint32_t len, uint8_t *dst);   /* past the end / missing blocks read as zeros */
 
 /* ---- gx.c: graphics FIFO parser ---- */
@@ -45,7 +47,7 @@ typedef struct HW {
   struct { int running; uint32_t prev, cmd0, got; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
   struct { double base, start; int playing, fired; } ai;
   double next_vi; int vi_on, pal; uint32_t retraces;
-  struct { uint32_t b, sx, sy, cx, cy, l, r; } pad;                     /* controller 1: PAD button bits, sticks 0-255 (128 = centre), triggers */
+  struct { uint32_t b, sx, sy, cx, cy, l, r; int motor; } pad;                     /* controller 1: PAD button bits, sticks 0-255 (128 = centre), triggers */
   int snd;                                                              /* 1 = the real sound program (zelda_ucode.c) and AI DMA; 0 = only its acknowledgements */
   struct { int on; uint32_t at, blocks; double end; uint32_t buffers; } dma;   /* AI DMA: the buffer being played and when it ends */
   void (*on_audio)(const uint8_t *be, uint32_t frames, uint32_t rate);  /* every buffer as it starts: big-endian 16-bit pairs, right then left */
@@ -55,6 +57,7 @@ typedef struct HW {
   Disc *disc; GX gx;
 } HW;
 extern HW hw;
+extern int hw_language;                                                 /* European discs: 0 English, 1 German, 2 French, 3 Spanish, 4 Italian */
 void hw_init(Disc *disc);
 uint32_t hw_read(uint32_t a, int size);
 void hw_write(uint32_t a, int size, uint32_t v);
@@ -86,6 +89,7 @@ typedef struct RT {
   void (*on_sc)(CPU *c);
   int (*on_poll)(void);               /* called on every poll; nonzero stops the run (window closed) */
   uint64_t ticks, interp_calls, idle; uint32_t exceptions, decrementers, switches, lossy, rfi_jumps, threads;
+  double opening_at;                  /* guest time the opening legend last ran (dScnOpen_Execute) */
   char reason[160];
 } RT;
 extern RT rt;
@@ -95,6 +99,7 @@ int rt_boot(Disc *d, uint32_t *entry, char *err, size_t errn);          /* low m
 int rt_load_dol(const uint8_t *dol, size_t n, uint32_t *entry);
 void rt_run(uint32_t entry);                                            /* returns when the guest stops; see rt.reason */
 void rt_stop(const char *fmt, ...);                                     /* from guest context: ends rt_run, does not return */
+int rt_rel_loaded(const char *name);                                    /* is this module linked right now */
 void rt_report(FILE *f);
 void rt_where(const void *p, char *out, size_t n);
 double rt_clock(void);                                                 /* guest time, ms */

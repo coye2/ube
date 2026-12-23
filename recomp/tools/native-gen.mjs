@@ -12,7 +12,7 @@ import { parseDol } from '../src/ppc.js';
 import { extractDol } from '../src/disc.js';
 import { openImage, discRels } from './gcdisc.mjs';
 
-export function generate({ dol, out, symbols = null, extra = [], fileInsns = 12000 }) {
+export function generate({ dol, out, symbols = null, extra = [], fileInsns = 12000, id = '' }) {
   mkdirSync(out, { recursive: true });
   const info = parseDol(dol), dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength), text = info.sections.filter((s) => s.text);
   const inText = (a) => text.some((s) => a >= s.addr && a < s.addr + s.size);
@@ -36,7 +36,7 @@ export function generate({ dol, out, symbols = null, extra = [], fileInsns = 120
   }
   writeFileSync(join(out, 'dol_entries.txt'), list.map((e) => `f = .text:0x${e.toString(16).padStart(8, '0')}; // type:function`).join('\n') + '\n');   // for tools/rel-c.mjs
   writeFileSync(join(out, 'ppc_rt.h'), RT_H);
-  writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\nconst uint32_t ppc_hook_write = 0x${symbols?.match(/^__FileWrite = \.text:0x([0-9A-F]{8});/m)?.[1] ?? '0'}u;\nconst uint32_t ppc_game_info = 0x${object('g_dComIfG_gameInfo')}u, ppc_button_white = 0x${object('fopMsgM_buttonW')}u;\n`);
+  writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\nconst uint32_t ppc_hook_write = 0x${symbols?.match(/^__FileWrite = \.text:0x([0-9A-F]{8});/m)?.[1] ?? '0'}u;\nconst uint32_t ppc_game_info = 0x${object('g_dComIfG_gameInfo')}u, ppc_button_white = 0x${object('fopMsgM_buttonW')}u, ppc_hook_opening = 0x${object('dScnOpen_Execute__FP10dScnOpen_c')}u;\nconst char ppc_game_id[8] = "${id.replace(/[^A-Z0-9]/g, '')}";\n`);
   if (!existsSync(join(out, 'rels_table.c'))) writeFileSync(join(out, 'rels_table.c'), '#include "runtime.h"\nconst RelModule ppc_rel_modules[1] = { { 0 } };\nconst int ppc_rel_module_count = 0;\n');
   return { files, functions: list.length, count, unimpl, labels: labels.size };
 }
@@ -47,7 +47,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (!src || !out) { console.error('usage: node tools/native-gen.mjs <disc.rvz | .iso | .ciso | main.dol> <out dir> [--config <tww>/config/GZLE01]'); process.exit(2); }
   const img = openImage(src), { dol, id } = await extractDol(img.slice, img.size), t0 = Date.now();
   if (existsSync(out)) for (const f of readdirSync(out)) if (/^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)) rmSync(join(out, f));   // a previous run's files
-  const r = generate({ dol, out, symbols: sym && readFileSync(sym, 'utf8') });
+  const r = generate({ dol, out, id: id ?? '', symbols: sym && readFileSync(sym, 'utf8') });
   console.log(`${id ?? 'dol'}: ${r.functions} functions, ${r.count} insns, ${r.files.length} files, ${Date.now() - t0} ms, unsupported ${[...r.unimpl].map(([o, c]) => `${o}:${c}`).join(' ') || 'none'}`);
   if (id && config) {                                  // RELs, straight from the disc
     const rels = await discRels(img), dir = join(out, 'rels'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });

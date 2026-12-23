@@ -9,6 +9,14 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+VIEW_API void view_settings(const char *file, const char *folder);        /* before view_open: nagi.ini, and the folder with textures/ and icons/ (NULL: none) */
+VIEW_API const char *view_disc(const char *use);                          /* the disc image in the settings; a path given replaces it when there is none */
+VIEW_API int view_language(void);
+VIEW_API int view_launcher(int (*check)(const char *path, char *message, int n));   /* start screen; 1 = play, 0 = quit */
+/* every frame: whether the game is in a cutscene (1), a talk (2) or neither -> what it should do */
+typedef struct { double paused_ms; int speed, press_a, plain_icons, rumble_ok; } ViewState;
+VIEW_API void view_state(int scene, ViewState *out);
+VIEW_API void view_rumble(int on);
 VIEW_API int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int level, const char *text));   /* 1 = ready */
 VIEW_API void view_commands(const void *data, uint32_t n);
 VIEW_API void view_sync(void);
@@ -16,7 +24,6 @@ VIEW_API int view_frame(uint32_t w, uint32_t h);                          /* pre
 VIEW_API void view_before_copy(void);
 VIEW_API int view_shot(const char *path);                                 /* saves the next presented frame as .ppm or .bmp */
 VIEW_API void view_pad(uint32_t pad[7]);                                  /* controller 1 from keyboard + first gamepad: buttons, stick x y, C-stick x y, L, R */
-VIEW_API int view_textures(const char *dir);                              /* HD texture pack: Dolphin file names (tex1_WxH_hash[_palettehash]_format.png/.dds), subfolders too; returns how many */
 VIEW_API void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate);   /* sound to play next, left then right */
 VIEW_API uint32_t view_audio_gaps(void);                                 /* times the speaker ran dry */
 VIEW_API void view_close(void);
