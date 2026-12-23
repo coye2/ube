@@ -84,16 +84,16 @@ console.log('gx tests OK');
   if (h.word(0xcc006438) & 0x20000000) throw new Error('si rdst clear');
   console.log('si tests OK');
 }
-{ // live frames for the on-screen renderer: record after one screen copy, publish at the next, wait while the renderer is busy
-  const gxmem = new Uint8Array(0x440000), h = new Hardware({ gxmem }), g = h.gx, L = g.live;
+{ // live frames: recording restarts at every screen copy; a finished frame is handed over whenever the renderer is free
+  const gxmem = new Uint8Array(0x660000), h = new Hardware({ gxmem }), g = h.gx, L = g.live, R = g.ready;
   const w8 = (v) => h.write(0xcc008000, 1, v), w32 = (v) => h.write(0xcc008000, 4, v >>> 0);
   L[3] = 1;
   w8(0x61); w32(0x52004000);                                // copy 1: start recording
-  w8(0x08); w8(0x50); w32(0x200); w8(0x61); w32(0x52004000); // copy 2: publish
-  if (L[0] !== 2 || L[2] !== 1 || L[1] !== 11) throw new Error(`live publish ${L[0]} ${L[2]} ${L[1]}`);
-  w8(0x61); w32(0x52004000);                                // renderer still busy: nothing new
-  if (L[2] !== 1) throw new Error('live busy');
-  L[0] = 0; w8(0x61); w32(0x52004000);                      // renderer done: record again
-  if (L[0] !== 1) throw new Error('live restart');
+  w8(0x08); w8(0x50); w32(0x200); w8(0x61); w32(0x52004000); // copy 2: hand over, keep recording
+  if (R[0] !== 1 || L[2] !== 1 || R[1] !== 11 || L[0] !== 1) throw new Error(`live publish ${R[0]} ${L[2]} ${R[1]}`);
+  w8(0x61); w32(0x52004000);                                // renderer busy: this frame is dropped, recording continues
+  if (L[2] !== 1 || L[0] !== 1) throw new Error('live busy');
+  R[0] = 0; w8(0x61); w32(0x52004000);                      // renderer free: next frame handed over
+  if (L[2] !== 2 || R[1] !== 5) throw new Error('live next ' + R[1]);
   console.log('live frame tests OK');
 }

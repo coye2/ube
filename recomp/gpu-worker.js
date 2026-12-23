@@ -14,21 +14,21 @@ self.onmessage = async ({ data }) => {
   const ctx = gl ? null : canvas.getContext('2d');
   const mode = gl ? `GPU ${scale}x` : 'software 0.5x';
   const ram = new Uint8Array(buf, RAM_BASE, 0x1800000);
-  const L = new Int32Array(buf, GXS_BASE + 0x220000, 4);
+  const L = new Int32Array(buf, GXS_BASE + 0x220000, 4), R = new Int32Array(buf, GXS_BASE + 0x440000, 2);
   const u8 = new Uint8Array(buf);
   let seq = Atomics.load(L, 2), frames = 0, t0 = performance.now(), g = null, lastMs = 0;
-  Atomics.store(L, 0, 0); Atomics.store(L, 3, 1);                 // enable: the game starts recording frames
+  Atomics.store(L, 0, 0); Atomics.store(R, 0, 0); Atomics.store(L, 3, 1);                 // enable: the game starts recording frames
   // Wait without blocking the event loop: an OffscreenCanvas only shows what was drawn once the worker yields.
   const waitFrame = async () => { if (Atomics.waitAsync) { const r = Atomics.waitAsync(L, 2, seq, 1000); if (r.async) await r.value; } else await new Promise((r) => setTimeout(r, 16)); };
   for (;;) {
     await waitFrame();
     const now = Atomics.load(L, 2);
-    if (now === seq || Atomics.load(L, 0) !== 2) continue;
+    if (now === seq || Atomics.load(R, 0) !== 1) continue;
     seq = now;
-    const len = L[1];
-    const state = u8.slice(GXS_BASE + 0x220010, GXS_BASE + 0x220010 + 0x4c00);
-    const fifo = u8.slice(GXS_BASE + 0x225000, GXS_BASE + 0x225000 + len);
-    Atomics.store(L, 0, 0);                                       // copied: the game may record the next frame
+    const len = R[1];
+    const state = u8.slice(GXS_BASE + 0x440010, GXS_BASE + 0x440010 + 0x4c00);
+    const fifo = u8.slice(GXS_BASE + 0x445000, GXS_BASE + 0x445000 + len);
+    Atomics.store(R, 0, 0);                                       // taken: the next finished frame can be handed over
     const tr = performance.now();
     try {
       g ??= gl ? new GXGL(ram, state, gl, { scale }) : new GXRaster(ram, state, { scale: 0.5 });

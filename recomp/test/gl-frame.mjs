@@ -3,14 +3,17 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
-const [capDir, outPng, scale = '1'] = process.argv.slice(2);
+const [capDir, outPng, scale = '1', stopAtCopy = '0'] = process.argv.slice(2);
 const root = new URL('..', import.meta.url).pathname;
 const page = `<!doctype html><canvas id=c></canvas><script type=module>
 import { GXGL } from '/src/gx-gl.js';
 const get = async (n) => new Uint8Array(await (await fetch('/cap/' + n)).arrayBuffer());
 const [fifo, state, ram] = await Promise.all([get('fifo.bin'), get('gxstate.bin'), get('ram.bin')]);
 const gl = document.getElementById('c').getContext('webgl2', { preserveDrawingBuffer: true });
-try { const g = new GXGL(ram, state, gl, { scale: ${+scale} }); const t0 = performance.now(); g.reset(state); g.run(fifo); gl.finish();
+try { const g = new GXGL(ram, state, gl, { scale: ${+scale} }); const t0 = performance.now(); g.reset(state);
+  if (${+stopAtCopy} > 0) { let n = 0; const oc = g.efbCopy.bind(g); g.efbCopy = (v) => { if (!((v >>> 14) & 1) && ++n === ${+stopAtCopy}) { g.flush(); g.present(0, 0, g.W, g.H); throw 'stop'; } return oc(v); }; }
+  if (${+stopAtCopy} < 0) { let n = 0; const od = g.draw.bind(g); g.draw = (...a) => { od(...a); if (++n === ${-stopAtCopy}) { g.flush(); g.present(0, 0, g.W, g.H); throw 'stop'; } }; }
+  try { g.run(fifo); } catch (e) { if (e !== 'stop') throw e; } gl.finish();
   window.result = { ms: Math.round(performance.now() - t0), stats: g.stats, err: gl.getError(), png: document.getElementById('c').toDataURL('image/png') };
 } catch (e) { window.result = { error: String(e.stack || e) }; }
 </script>`;

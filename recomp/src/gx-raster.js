@@ -294,7 +294,7 @@ export class GXRaster {
     const area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
     const cull = (this.bp[0x00] >>> 14) & 3; // 1 = cull front (cw on screen... GX: 1 cull back), 2 = front, 3 all
     if (cull === 3 || area === 0) return;
-    if ((cull === 1 && area > 0) || (cull === 2 && area < 0)) return;
+    if ((cull === 1 && area < 0) || (cull === 2 && area > 0)) return;
     this.stats.tris++;
     const sc0 = this.bp[0x20], sc1 = this.bp[0x21], soff = this.bp[0x59];
     const offx = ((soff & 0x3ff) << 1) - 342, offy = (((soff >>> 10) & 0x3ff) << 1) - 342;
