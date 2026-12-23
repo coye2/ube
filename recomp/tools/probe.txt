@@ -1,7 +1,5 @@
 only
-text (A01L01_sandbar|CAvatars|A01L02_cliffship)/filelist
-ttl ^(danny|sb\d|bob|timmy|sam(antha|suit|prom)|sandy|patrick)
-strings filelist|\.tkl|\.trj|matlib|avatars|players
-asm 7f007474 200
-asm 7f006778,7f006a38,7f006d18,7f0071b0 150
-list 7f006000 7f008100
+text (Bonus0[1345]|A02L02_vegtown|A02L01_ruinforest)/filelist
+head (Bonus01/avatars|Bonus03/avatars|Bonus04/avatars|Bonus05/players|CAvatars/commonavatars|A02L02_vegtown/(avatars|sandygloves)).*\.(tkl|ttl)$ 80
+head (Bonus05/patrick|Bonus03/timmy|A02L02_vegtown/sandy|Bonus01/samantha|CAvatars/danny)\.trb$ 80
+asm 7f0b0a08,7f0b0b0c 90
