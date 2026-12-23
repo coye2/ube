@@ -245,6 +245,17 @@ export class Hardware {
       if (this.ram) this.ram.write(0x80000000 | mar, new Uint8Array(32));
       this.setWord(0xcc006018, 0);
     } else if (op === 0xe0) this.setWord(0xcc006020, 0); // request error: none
+    else if (op === 0xe1) {                               // audio stream: 00 prepare (length 0 = stop at end), 01 cancel
+      const st = (this.ai.stream ??= { on: false, pos: 0, end: 0, start: 0, len: 0, next: null, stopAtEnd: false, h: [0, 0, 0, 0], frac: 0 });
+      const sub = (cmd >>> 16) & 0xff, off = this.word(0xcc00600c) * 4, len = this.word(0xcc006010) >>> 0;
+      if (sub === 1) { st.on = false; st.next = null; }
+      else if (!len) st.stopAtEnd = true;
+      else if (!st.on) { Object.assign(st, { on: true, pos: off, start: off, len, end: off + len, next: null, stopAtEnd: false, h: [0, 0, 0, 0], frac: 0 }); this.event(`DI stream ${off.toString(16)}+${len.toString(16)}`); }
+      else { st.next = [off, len]; st.stopAtEnd = false; }
+    } else if (op === 0xe2) {                             // audio status: 00 playing, 01 current address, 02 start, 03 length
+      const st = this.ai.stream, sub = (cmd >>> 16) & 0xff;
+      this.setWord(0xcc006020, !st ? 0 : sub === 0 ? (st.on ? 1 : 0) : sub === 1 ? ((st.pos & ~0x7fff) >>> 2) : sub === 2 ? (st.start >>> 2) : st.len);
+    } else if (op === 0xe4) { /* audio buffer config */ }
     else { this.event(`DI command ${cmd.toString(16)}`); if (this.diLog.length < 400) this.diLog.push([-1, cmd >>> 0, 0, '']); }
     this.setWord(0xcc00601c, cr & ~1);
     this.setWord(0xcc006000, this.word(0xcc006000) | 0x10); // TCINT
@@ -275,7 +286,9 @@ export class Hardware {
     if ((c >>> 24) === 0x82) { d.frames++; this.audio.hdr && this.audio.hdr[4]++; d.sync = [c, d.cmd[1] >>> 0, d.cmd[2] >>> 0]; } // DsyncFrame: rendered on the next update
     else {
       if ((c >>> 24) === 0x81 && this.ram) { d.setup = d.cmd.map((x) => x >>> 0); this.audio.setup(this.ram, d.setup); } // DsetupTable
-      this.dspReply(0xf3550000 | (c >>> 16));       // other commands finish at once (DspFinishWork matches c >> 16)
+      // only commands sent with a callback (DsetupTable 0x81, 0x8D) expect a reply (DspFinishWork matches c >> 16);
+      // DSPReleaseHalt2 (4 per sub-frame) and the rest are one-way, and a reply would cost the CPU an interrupt
+      if ((c >>> 24) === 0x81 || (c >>> 24) === 0x8d) this.dspReply(0xf3550000 | (c >>> 16));
     }
   }
   dspReply(mail) { this.dspSend(0xdcd10004, true); this.dspSend(mail); } // req callback (syncDSP) reads the 2nd mail
@@ -329,12 +342,49 @@ export class Hardware {
   }
   aiDmaLatch(now) {
     const a = this.ai, addr = this.word(0xcc005030) & 0x03ffffe0, len = (this.word(0xcc005034) & 0x7fff) * 32;
-    if (len && this.ram) this.audio.push(this.ram.read(0x80000000 | addr, len));
+    if (len && this.ram) { const b = this.ram.read(0x80000000 | addr, len); this.streamMix(b); this.audio.push(b); }
     const dur = (Math.max(len, 32) / 4) * 1000 / 32000;
     a.dmaNext = (a.dmaNext ?? now) + dur; if (a.dmaNext < now - 100) a.dmaNext = now + dur;
     this.aiDmaBlocks = (this.aiDmaBlocks ?? 0) + 1; if (this.audio.hdr) this.audio.hdr[5]++;
     this.setWord(0xcc005008, this.word(0xcc005008) | 0x8); // AIDINT
     this.raise(INT.DSP);
+  }
+  // Disc audio streaming (WW's background music: JASHardStream). 48 kHz DVD ADPCM, 32-byte chunks of 28 stereo
+  // samples, mixed into each AI DMA block (32 kHz, big-endian R,L) at the AI stream volume, paced by the DMA itself.
+  streamMix(b) {
+    const st = this.ai.stream, cr = this.word(0xcc006c00);
+    if (!st || !st.on || !this.disc || !(cr & 1)) return;
+    const vr = this.word(0xcc006c04), vl = (vr & 0xff) / 255, vrr = ((vr >>> 8) & 0xff) / 255;
+    const frames = b.length >> 2, ratio = (cr & 2) ? 48000 / 32000 : 1, need = Math.ceil(frames * ratio) + 2;
+    const pcm = this.streamDecode(st, need);
+    let f = st.frac;
+    for (let i = 0; i < frames; i++) {
+      const k = f | 0, t = f - k, l = pcm[2 * k] + (pcm[2 * k + 2] - pcm[2 * k]) * t, r = pcm[2 * k + 1] + (pcm[2 * k + 3] - pcm[2 * k + 1]) * t;
+      const q = i * 4, R0 = (b[q] << 24 >> 16) | b[q + 1], L0 = (b[q + 2] << 24 >> 16) | b[q + 3];
+      let R = Math.round(R0 + r * vrr), L = Math.round(L0 + l * vl);
+      R = R > 32767 ? 32767 : R < -32768 ? -32768 : R; L = L > 32767 ? 32767 : L < -32768 ? -32768 : L;
+      b[q] = R >> 8; b[q + 1] = R; b[q + 2] = L >> 8; b[q + 3] = L;
+      f += ratio;
+    }
+    const used = f | 0; st.frac = f - used;
+    st.carry = Array.from(pcm.subarray(2 * used, 2 * need)); // samples decoded but not yet played
+  }
+  streamDecode(st, n) {
+    const out = new Float32Array(2 * n + 4); let k = 0;
+    if (st.carry) { for (let i = 0; i < st.carry.length && k < 2 * n; i++) out[k++] = st.carry[i]; st.carry = null; }
+    while (k < 2 * n) {
+      if (st.pos >= st.end) {
+        if (st.next && !st.stopAtEnd) { [st.pos, st.len] = st.next; st.start = st.pos; st.end = st.pos + st.len; st.next = null; }
+        else if (!st.stopAtEnd && st.len) { st.pos = st.start; }            // the drive loops the prepared track
+        else { st.on = false; break; }
+      }
+      const blk = st.pos & ~0x7fff;
+      if (this.streamBlk !== blk) { this.streamBuf = this.disc.readSync(blk, 0x8000); this.streamBlk = blk; }
+      const c = this.streamBuf.subarray(st.pos - blk, st.pos - blk + 32), h = st.h;
+      for (let i = 0; i < 28; i++) { out[k++] = adp(c[4 + i] & 15, c[0], h, 0); out[k++] = adp(c[4 + i] >> 4, c[1], h, 2); }
+      st.pos += 32;
+    }
+    return out;
   }
   // PI interrupt cause, derived from each device's own status/mask bits
   cause() {
@@ -402,6 +452,15 @@ function defaultSram() {
   for (let i = 0x0c; i < 0x14; i += 2) { const w = dv.getUint16(i); sum = (sum + w) & 0xffff; inv = (inv + (~w & 0xffff)) & 0xffff; }
   dv.setUint16(0, sum); dv.setUint16(2, inv);
   return s;
+}
+// one DVD ADPCM (AIS stream) sample; h[o], h[o+1] are this channel's two history values
+function adp(bits, q, h, o) {
+  let hist = 0; const h1 = h[o], h2 = h[o + 1];
+  switch (q >> 4) { case 1: hist = h1 * 0x3c; break; case 2: hist = h1 * 0x73 - h2 * 0x34; break; case 3: hist = h1 * 0x62 - h2 * 0x37; break; }
+  hist = (hist + 0x20) >> 6; hist = hist > 0x1fffff ? 0x1fffff : hist < -0x200000 ? -0x200000 : hist;
+  const cur = ((((bits << 12) << 16 >> 16) >> (q & 15)) << 6) + hist;
+  h[o + 1] = h1; h[o] = cur;
+  const s = cur >> 6; return s > 32767 ? 32767 : s < -32768 ? -32768 : s;
 }
 function extract(w, a, size) {
   if (size === 4) return w >>> 0;

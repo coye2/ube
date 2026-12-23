@@ -60,3 +60,20 @@ console.log('audio tests OK');
   assert.ok(e / 560 < 1, 'tail decays ' + e / 560);
   console.log('reverb OK');
 }
+// disc audio stream (DI 0xE1) mixed into the AI DMA block at 48 kHz -> 32 kHz, then looped
+{
+  const discBytes = new Uint8Array(0x20000);
+  for (let c = 0; c < 0x10000 / 32; c++) { const o = 0x8000 + c * 32; discBytes[o] = 0; discBytes[o + 1] = 0; discBytes.fill(0x21, o + 4, o + 32); } // L=1, R=2 (x4096)
+  const disc = { readSync: (off, n) => discBytes.slice(off, off + n) };
+  const h2 = new Hardware({ ram, aram, gxmem: new Uint8Array(new SharedArrayBuffer(GXS_SIZE)), disc });
+  h2.write(0xcc006c00, 4, 3); h2.write(0xcc006c04, 4, 0xffff);           // play, 48 kHz, full volume
+  h2.write(0xcc006008, 4, 0xe1000000); h2.write(0xcc00600c, 4, 0x8000 >> 2); h2.write(0xcc006010, 4, 0x10000); h2.write(0xcc00601c, 4, 1);
+  h2.write(0xcc006008, 4, 0xe2000000); h2.write(0xcc00601c, 4, 1); assert.equal(h2.word(0xcc006020), 1, 'stream playing');
+  mem.fill(0, 0x300000, 0x300000 + 2240);
+  h2.write(0xcc005030, 4, 0x00300000); h2.write(0xcc005034, 4, 0x8000 | 70);
+  const ring2 = new Int16Array(h2.gx.mem.buffer, h2.gx.mem.byteOffset + AUD_OFF + 0x40, 64);
+  assert.equal(ring2[20], 4096, 'stream left'); assert.equal(ring2[21], 8192, 'stream right');
+  for (let i = 0; i < 60; i++) h2.update(h2.aiNow() + 20 * (i + 1));
+  assert.ok(h2.ai.stream.on && h2.ai.stream.pos > 0x8000, 'stream keeps playing (loops)');
+  console.log('stream OK');
+}
