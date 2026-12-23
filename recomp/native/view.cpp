@@ -41,11 +41,12 @@ static bool net_load() {
   static int tried; if (tried) return net.host != nullptr; tried = 1;
 #ifdef _WIN32
   if (void *m = LoadLibraryA("online.dll")) { const auto get = [&](auto &f, const char *n) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(GetProcAddress(m, n)); return f != nullptr; };
-    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.host, "online_host"))) net = Net{}; }
+    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.join, "online_join") && get(net.picture, "online_picture") && get(net.sound, "online_sound") && get(net.send_pad, "online_send_pad") && get(net.host, "online_host"))) net = Net{}; }
 #endif
   return net.host != nullptr;
 }
 bool net_start() { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.host(t ? t : SERVER, !t); return true; }   /* MAGMA_SERVER: tests, without encryption */
+bool net_join(const char *code) { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.join(t ? t : SERVER, !t, code); return true; }
 std::string net_link(const char *code) { const char *t = std::getenv("MAGMA_SERVER"); return std::string(t ? "http://" : "https://") + (t ? t : SERVER) + "/magma/?c=" + code; }
 static void (*s_log)(int, const char *);
 static bool s_open, s_frame, s_closed;
@@ -238,8 +239,29 @@ void view_splash(void) {
     if (s_frame) { on = ui_splash(t, (float)bw / (float)bh, (double)(SDL_GetTicksNS() - t0) / 1e9, pressed()); aurora_end_frame(); } s_frame = false; collect(); if (!events() || !begin()) return;
   }
 }
+static void read_pad(uint32_t p[7], SDL_Gamepad *g, bool keys);
+/* a friend's game on this screen, until one of the two ends it. false = the window was closed */
+static bool client_loop() {
+  unsigned long long pic = 0; float aspect = 16.0f / 9; Uint64 drawn = 0, sent = 0; bool told = false; ui_open = false; static int16_t pcm[9600]; SDL_HideCursor();
+  for (;;) {
+    OnlineState o; net.state(&o); if (!o.joining || o.state != ONLINE_PLAYING) break; SDL_UpdateGamepads();
+    const uint8_t *px; uint32_t w, h; bool fresh = false; if (net.picture(&px, &w, &h)) { pic = picture_texture(w, h, px); aspect = (float)w / (float)h; fresh = true; if (!told) { told = true; ui_note("Press Start to join in. Esc opens the menu"); } }
+    if (const uint32_t n = net.sound(pcm, 4800)) view_audio(pcm, n, 48000);
+    const Uint64 now = SDL_GetTicksNS(); if (now - sent > 4000000) { sent = now; uint32_t p[7]; read_pad(p, the_pad(), true); net.send_pad(p); }
+    if (!fresh && now - drawn < 30000000) { SDL_DelayNS(500000); continue; } drawn = now;
+    if (o.paused) ui_note("Your friend opened the menu");
+    if (s_frame) { if (pic) ui_picture(pic, 1, aspect); if (ui_open) { SDL_ShowCursor(); ui_draw(false, nullptr, nullptr); } else { SDL_HideCursor(); ui_overlay(false); } aurora_end_frame(); } s_frame = false;
+    if (!events() || !begin()) return false; if (ui_quit) return false;
+  }
+  SDL_ShowCursor(); return true;
+}
+static bool client_here() { if (!net.state) return false; OnlineState o; net.state(&o); return o.joining && o.state == ONLINE_PLAYING; }
+void view_join(const char *code) {
+  ui_client(); ui_open_page(8); if (code && *code) net_join(code);
+  while (!ui_quit) { if (!menu_frame(true, nullptr, nullptr)) return; if (client_here()) { if (!client_loop()) return; ui_open_page(8); } }
+}
 int view_launcher(int (*check)(const char *path, char *message, int n)) {
-  bool play = false; while (!play && !ui_quit) if (!menu_frame(true, &play, check)) return 0;
+  bool play = false; while (!play && !ui_quit) { if (!menu_frame(true, &play, check)) return 0; if (client_here()) { if (!client_loop()) return 0; ui_open_page(8); } }
   ui_open = false; return play && !ui_quit;
 }
 static bool held(int act, SDL_Gamepad *g = s_pad, bool keys = true) {

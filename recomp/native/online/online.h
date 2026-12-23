@@ -13,7 +13,7 @@ extern "C" {
 #define ONLINE_API
 #endif
 enum { ONLINE_OFF, ONLINE_CONNECTING, ONLINE_WAITING, ONLINE_JOINING, ONLINE_PLAYING, ONLINE_FAILED };
-typedef struct { int state; char code[8]; char message[160]; int ping_ms, kbps, fps, width, height; float encode_ms; int relayed; unsigned lost; } OnlineState;
+typedef struct { int state; char code[8]; char message[160]; int ping_ms, kbps, fps, width, height; float encode_ms; int relayed; unsigned lost; int joining, paused; } OnlineState;   /* joining: this PC is the friend */
 ONLINE_API int online_host(const char *server, int secure);               /* "name.workers.dev"; starts waiting for a friend */
 ONLINE_API void online_stop(void);
 ONLINE_API void online_state(OnlineState *o);
@@ -22,6 +22,11 @@ ONLINE_API void online_frame(const uint8_t *rgba, uint32_t w, uint32_t h, float 
 ONLINE_API void online_audio(const int16_t *lr, uint32_t frames, uint32_t rate);
 ONLINE_API int online_pad(uint32_t pad[7]);                               /* the friend's controller; 0 = nobody there */
 ONLINE_API void online_paused(int on);
+/* the other side: joining a friend's game from here instead of a browser. State and stop are shared */
+ONLINE_API int online_join(const char *server, int secure, const char *code);
+ONLINE_API int online_picture(const uint8_t **rgba, uint32_t *w, uint32_t *h);   /* 1 = a new picture, valid until the next call */
+ONLINE_API uint32_t online_sound(int16_t *lr, uint32_t max);              /* sound that has arrived since: frames at 48 kHz */
+ONLINE_API void online_send_pad(const uint32_t pad[7]);
 #ifdef __cplusplus
 }
 #endif

@@ -50,6 +50,7 @@ void settings_save() {
   const bool ok = !std::ferror(f); std::fclose(f); if (ok) { std::remove(s_file.c_str()); std::rename(tmp.c_str(), s_file.c_str()); }
 }
 
+static bool s_client; void ui_client() { s_client = true; }
 static bool s_magma; void ui_brand(bool magma) { s_magma = magma; }
 /* ---- look: a calm sea at dusk; Magma: a volcano at night ---- */
 static const ImU32 FOAM = IM_COL32(236, 245, 242, 255), MIST = IM_COL32(168, 196, 198, 255), LAMP = IM_COL32(244, 184, 96, 255), DEEP = IM_COL32(10, 32, 42, 255), SHELF = IM_COL32(20, 54, 66, 235);
@@ -184,13 +185,18 @@ static void page_game(bool launcher) {
 }
 static void page_online() {
   OnlineState o{}; if (net.state) net.state(&o); static bool missing; static Uint64 copied; ImDrawList *d = ImGui::GetWindowDrawList();
+  if (o.joining && o.state != ONLINE_FAILED && o.state != ONLINE_OFF) {
+    if (o.state != ONLINE_PLAYING) para(o.message[0] ? o.message : o.state == ONLINE_CONNECTING ? "Looking for the game..." : "Found it. Connecting to your friend...");
+    else { char t[200]; std::snprintf(t, sizeof t, "You are playing as player 2 in your friend's game. In a level, press Start to join in.\n\nDelay: %d ms\nPicture: %d x %d, %d per second, %.1f Mbit/s", o.ping_ms, o.width, o.height, o.fps, o.kbps / 1000.0); para(t); }
+    if (ImGui::Button(o.state == ONLINE_PLAYING ? "Leave the game" : "Stop", {220 * U, 46 * U})) net.stop(); return;
+  }
   if (o.state == ONLINE_OFF || o.state == ONLINE_FAILED) {
-    para("Play together over the internet: the game runs here, and a friend joins as player 2 from their PC, in a browser. They need no copy of the game and nothing to install.");
+    if (!s_client) para("Play together over the internet: the game runs here, and a friend joins as player 2 from their PC, with the Magma launcher or in a browser. They need no copy of the game.");
     if (o.message[0]) para(o.message); if (missing) para("The part for playing online (online.dll) is missing from the game's folder.");
-    if (ImGui::Button("Invite a friend", {260 * U, 50 * U})) { if (net.stop) net.stop(); missing = !net_start(); }
-    ImGui::Dummy({1, 22 * U}); para("Or join a friend who is hosting: type the code from their screen."); static char code[8]; ImGui::SetNextItemWidth(170 * U);
+    if (!s_client && ImGui::Button("Invite a friend", {260 * U, 50 * U})) { if (net.stop) net.stop(); missing = !net_start(); }
+    if (!s_client) ImGui::Dummy({1, 22 * U}); para(s_client ? "Type the code from your friend's screen. They find it in Magma under Play online, Invite a friend." : "Or join a friend who is hosting: type the code from their screen."); if (s_client && ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(); static char code[8]; ImGui::SetNextItemWidth(170 * U);
     const bool enter = ImGui::InputTextWithHint("##code", "ABC234", code, 7, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank | ImGuiInputTextFlags_EnterReturnsTrue); ImGui::SameLine();
-    if ((ImGui::Button("Join a friend", {200 * U, 44 * U}) || enter) && std::strlen(code) == 6) { SDL_OpenURL(net_link(code).c_str()); set.fullscreen = 0; apply_video(); } return;
+    if ((ImGui::Button("Join a friend", {200 * U, 44 * U}) || enter) && std::strlen(code) == 6) missing = !net_join(code); return;
   }
   const std::string link = net_link(o.code);
   para(o.state == ONLINE_CONNECTING ? (o.message[0] ? o.message : "Getting a code...") : o.state == ONLINE_JOINING ? "Your friend is connecting..." : o.state == ONLINE_PLAYING ? "Your friend is connected. In a level, they press Start to join in." : "Send your friend the link, or this code for ube-recomp.pwr97pnmkn.workers.dev/magma. Then go back to the game: they appear by themselves.");
@@ -229,9 +235,9 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   const float left = 48 * U, colw = 236 * U; ImDrawList *d = ImGui::GetWindowDrawList();
   text(d, s_title, 78, {left - 3 * U, 34 * U}, FOAM, s_magma ? "Magma" : "Nagi"); if (!s_magma) text(d, s_title, 34, {left + 122 * U, 72 * U}, LAMP, "\u51ea");
   ImGui::SetCursorPos({left, 168 * U}); ImGui::BeginChild("nav", {colw, s.y - 190 * U}, ImGuiChildFlags_NavFlattened);
-  const bool ready = !launcher || !set.disc.empty(); if (s_focus) { ImGui::SetKeyboardFocusHere(); s_focus = false; }
-  if (nav(!ready ? "Choose disc" : launcher ? "Play" : "Resume", false, true, {colw, 62 * U})) { if (!ready) pick_disc(); else if (launcher) *play = true; else ui_open = false; }
-  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i == ONLINE) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
+  const bool ready = !launcher || !set.disc.empty() || s_client; if (s_focus) { ImGui::SetKeyboardFocusHere(); s_focus = false; }
+  if (nav(!ready ? "Choose disc" : s_client && launcher ? "Join a friend" : launcher ? "Play" : "Resume", false, true, {colw, 62 * U})) { if (s_client && launcher) s_page = ONLINE; else if (!ready) pick_disc(); else if (launcher) *play = true; else ui_open = false; }
+  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i == ONLINE) && !(s_client && (i == TEXTURES || i == GAME || (launcher && i == ONLINE))) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
   if (nav("Quit", false, false, {colw, 42 * U})) ui_quit = true;
   ImGui::EndChild();
   if (s_page != HOME) {
@@ -245,8 +251,8 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::End();
   if (!ui_capture && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) { if (s_page != HOME) { s_page = HOME; s_focus = true; } else if (!launcher) ui_open = false; }
 }
-void ui_picture(unsigned long long t, float zoom) {
-  const ImVec2 s = ImGui::GetIO().DisplaySize; const float h = std::min(s.y * std::max(zoom, 1.0f), s.x * 0.75f), w = h / 0.75f; ImDrawList *d = ImGui::GetBackgroundDrawList();
+void ui_picture(unsigned long long t, float zoom, float aspect) {
+  const ImVec2 s = ImGui::GetIO().DisplaySize; const float h = std::min(s.y * std::max(zoom, 1.0f), s.x / aspect), w = h * aspect; ImDrawList *d = ImGui::GetBackgroundDrawList();
   d->AddRectFilled({0, 0}, s, IM_COL32(0, 0, 0, 255)); d->AddImage((ImTextureID)t, {(s.x - w) / 2, (s.y - h) / 2}, {(s.x + w) / 2, (s.y + h) / 2});
 }
 bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {

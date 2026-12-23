@@ -218,6 +218,8 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 
 ### Magma online (host streams, the friend plays in a browser on another PC)
 - `native/online/online.cpp` -> `online.dll` (libdatachannel + Mbed TLS, libvpx VP8, Opus): the friend's offer arrives through the room, the answer goes back; picture (`online_frame`, fixed 1280x720, steps down when the PC is too slow), sound, and the friend's controller (`online_pad` -> controller 2). `view.cpp` loads it (`Net net`), captures the picture before our own menus are drawn over it.
+- Joining natively: `online_join` (same dll) receives (own reordering, repeat requests, bitrate reports), `view.cpp client_loop` shows it; from Magma's own menu or with the small `Magma Join.exe` (`native/join/join.c`, prebuilt in `native/prebuilt/magma-join/`), which has no game in it. The friend's PC installs it with `tools/magma-join.ps1`. Test: `test/online-join.c`; `ONLINE_DROP=3` on the host loses 3% of the packets.
+- Icon: `native/magma.rc` -> `prebuilt/windows-x64/magma.res` (`zig rc`), linked by `native-build.mjs` for GU6 games.
 - `deploy/room.js`: Durable Object `Room`, one per code, WebSocket text messages, only introduces the two. Optional relay: secrets TURN_ID and TURN_TOKEN (Cloudflare Realtime TURN); not set.
 - `magma/index.html`: the friend's page, served at `/magma/?c=CODE`. `?auto=1&run=` = hands-free check, used by `pc-run.ps1` (Edge joins on the same PC; report stages `online-host`, `online`).
 - Tests: `test/online-host.c` (picture + tone without the game), env `MAGMA_SERVER=127.0.0.1:8787` with `wrangler dev`, `MAGMA_HOST=1` starts hosting by itself.
