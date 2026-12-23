@@ -160,3 +160,9 @@ reruns on every new deployed build. Crashes and hangs are reported by the progra
 `src/gx-raster.js`: software GX renderer used offline against frames the phone captures (`/__recomp/file` names
 `capture/fifo.bin`, `capture/gxstate.bin`, `capture/ram.gz`; GX register state lives in shared memory at `GXS_BASE`).
 Capture is armed by bumping `CAPTURE_V` in index.html (frame N = N-th EFB→XFB copy).
+
+## Nagi: what the user asked for next (Dec 23)
+- HD textures: done. `--textures DIR` (Nagi.cmd passes `<work folder>\textures`), Dolphin names, .png/.dds, subfolders. Tested with one RGB565
+  texture in the synthetic scene under Wine; no real pack tried on the real game yet.
+- Open: memory card saves, audio, setup + settings UI, Xbox/PlayStation button pictures (own artwork, as texture replacements for the game's
+  button textures, picked by the connected controller), cutscene option.

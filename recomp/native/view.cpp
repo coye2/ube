@@ -2,6 +2,7 @@
 #include <aurora/aurora.h>
 #include <aurora/event.h>
 #include <dolphin/gx.h>
+#include <aurora/texture.hpp>
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/vi.h>
 #include <SDL3/SDL_gamepad.h>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -63,6 +65,13 @@ int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*lo
 }
 void view_commands(const void *data, uint32_t n) { if (s_frame) GXCallDisplayList(data, n); }
 void view_sync(void) { if (s_frame) AuroraGXSync(); }
+int view_textures(const char *dir) {
+  try {
+    const std::filesystem::path p(dir);
+    std::error_code e; if (!std::filesystem::is_directory(p, e)) return 0;
+    return (int)aurora::texture::load_replacement_directory(p).registrations.size();
+  } catch (...) { return -1; }
+}
 int view_shot(const char *path) { s_shot = path; return 1; }
 int view_frame(uint32_t w, uint32_t h) {
   if (!s_open || s_closed) return 0;

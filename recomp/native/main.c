@@ -17,17 +17,17 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 
 /* ---- picture and input ---- */
 static struct { int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
-  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*pad)(uint32_t *); void (*close)(void); } view;
+  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); int (*textures)(const char *); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
-static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
+static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay; static const char *textures;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
-  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.pad = view_pad; view.close = view_close; return 1;
+  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.textures = view_textures; view.pad = view_pad; view.close = view_close; return 1;
 #elif defined _WIN32
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
-  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(pad) GET(close) return 1;
+  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(textures) GET(pad) GET(close) return 1;
 #else
   return 0;
 #endif
@@ -88,6 +88,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--window")) viewing = 1;
     else if (!strcmp(argv[k], "--headless")) viewing = 2;
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
+    else if (!strcmp(argv[k], "--textures") && k + 1 < argc) textures = argv[++k];
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
     else path = argv[k];
   }
@@ -100,7 +101,7 @@ int main(int argc, char **argv) {
   guards();
   if (viewing) {
     if (!view_load() || !view.open("Nagi", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
-    else { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); }
+    else { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); if (textures) fprintf(stderr, "HD textures: %d files\n", view.textures(textures)); }
   }
   rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
   finish(0);
