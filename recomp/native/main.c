@@ -39,7 +39,7 @@ static void on_frame(uint32_t w, uint32_t h) {
   for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
   if (!view.frame(w, h)) rt_stop("window closed");
   uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
-  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) hw.pad.b |= n % 3 ? 0x100 : 0x1000; }   /* tests: taps Start, A, A, ... */
+  if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) switch (n % 4) { case 0: hw.pad.b |= 0x1000; break; case 2: hw.pad.sx = 28; break; default: hw.pad.b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
 }
 
 /* ---- sound ---- */
@@ -53,12 +53,15 @@ static void on_audio(const uint8_t *be, uint32_t frames, uint32_t rate) {
   if (viewing == 1) view.audio(lr, frames, rate);
 }
 
+/* dEvt_control_c::mMode: 0 = playing, 1 = talking, 2 = cutscene, 3 = forced event */
+static int event_mode(void) { return ppc_game_info ? ppc_mem[(ppc_game_info + 0x12a0 + 0x3f38 + 0xc2) & RAM_MASK] : 0; }
 static int next_line;
 static int poll(void) {
   const double t = rt_clock();
   if (t >= next_line * 1000.0) {
     if (viewing) { fprintf(stderr, "%3d s: %u frames shown, slowest %.0f ms | ", next_line, shown, worst_ms); worst_ms = 0; }
     if (hw.snd) { fprintf(stderr, "sound %.0f peak %d clipped %u, %llu voices | ", snd.n ? sqrt(snd.sum / (double)snd.n) : 0, snd.peak, snd.clipped, (unsigned long long)zelda_stats.voices); memset(&snd, 0, sizeof snd); zelda_stats.voices = 0; }
+    if (ppc_game_info) fprintf(stderr, "event %d | ", event_mode());
     fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
     next_line = (int)(t / 1000) + 1;
@@ -68,7 +71,7 @@ static int poll(void) {
 static void finish(int code) {
   static int once; if (once++) return;
   fflush(stdout); rt_report(stderr);
-  if (hw.snd) fprintf(stderr, "sound: %llu frames, %u buffers, sources %llx, %u unknown, halted by %08x, %u gaps\n", (unsigned long long)zelda_stats.frames, hw.dma.buffers, (unsigned long long)zelda_stats.sources, zelda_stats.unknown, zelda_stats.halted, viewing ? view.audio_gaps() : 0);
+  if (hw.snd) fprintf(stderr, "sound: %llu frames, %u buffers, sources %llx, %u unknown, halted by %08x, %u early, %u gaps\n", (unsigned long long)zelda_stats.frames, hw.dma.buffers, (unsigned long long)zelda_stats.sources, zelda_stats.unknown, zelda_stats.halted, zelda_stats.early, viewing ? view.audio_gaps() : 0);
   if (card_stats.on) fprintf(stderr, "memory card: %u pages read, %u written, %u sectors erased, %u file errors\n", card_stats.reads, card_stats.writes, card_stats.erases, card_stats.failed);
   fprintf(stderr, "last disc commands:\n");
   for (unsigned k = ndi > 24 ? ndi - 24 : 0; k < ndi; k++) fprintf(stderr, "  %08x offset %llx length %x -> %08x\n", di[k % 24].cmd, (unsigned long long)di[k % 24].off, di[k % 24].len, di[k % 24].mar);

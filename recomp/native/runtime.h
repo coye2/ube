@@ -9,6 +9,7 @@ typedef struct { uint32_t addr; void (*fn)(CPU *); } DolFn;
 extern const DolFn ppc_dol_fns[];
 extern const int ppc_dol_fn_count;
 extern const uint32_t ppc_hook_write;                                     /* address of __FileWrite when the symbols name it, else 0 */
+extern const uint32_t ppc_game_info, ppc_button_white;                    /* Wind Waker's g_dComIfG_gameInfo, fopMsgM_buttonW; 0 = unknown */
 typedef struct { uint32_t off; void (*fn)(CPU *); } RelFn;
 typedef struct { uint32_t id, text_section, text_size, count; const RelFn *fns; const char *name; } RelModule;
 extern const RelModule ppc_rel_modules[];
@@ -63,7 +64,7 @@ void hw_dsp_mail(uint32_t mail, int irq);
 double hw_next(void);                                                   /* when the next device event is due */
 
 /* ---- zelda_ucode.c: the sound program ---- */
-typedef struct { uint64_t frames, voices, sources; uint32_t unknown, halted; } ZeldaStats;
+typedef struct { uint64_t frames, voices, sources; uint32_t unknown, halted, early; } ZeldaStats;
 extern ZeldaStats zelda_stats;
 void zelda_reset(void);
 void zelda_mail(uint32_t mail);
