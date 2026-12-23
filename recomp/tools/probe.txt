@@ -1,7 +1,16 @@
 only
-classes
-strings player|hero|charact|costume|unlock
-strings danny|timmy|spongebob|sandy|patrick|samantha|\bsam\b
-strings controller|input|joypad|gamepad|playernum|coop|co-op|multiplayer
-names player|hero|charact|input|camera
-strings camera
+names APropSpawnPoint|ADanny|ABob|ATimmy|ASam|APatrick|ASandy|AMainMenuState|AInGameState|ACheatsMenuState|AProp"
+fn 7f130f58 60
+refs 800ad8f8
+calls 7f0b070c
+fn 7f0b070c 120
+fn 7f150914 160
+calls 7f150914
+fn 7f047e6c 60
+fn 7f0ff248 60
+refs 800cde80
+refs 800cb7f8
+fn 7f10be30 40
+fn 7f18bbf0 30
+refs 800d39a0
+refs 80066e00 4000
