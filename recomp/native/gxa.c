@@ -53,7 +53,9 @@ static void xf_block(uint32_t a, uint32_t n) {
   if (a >= 0x1050 && a < 0x1058 && !(xf[0x1012] & 1)) { p8(0x10); p32(a); p32(61); return; }   /* second texture transform switched off = identity (Aurora always applies it) */
   p8(0x10); p32((n - 1) << 16 | a); for (uint32_t k = 0; k < n; k++) p32(xf[a + k]);
 }
+static int cam_new;                                                        /* a projection was loaded since the last draw */
 static void xf_changed(uint32_t a, uint32_t n) {
+  if (a <= 0x1026 && a + n > 0x1020) cam_new = 1;
   const uint32_t end = a + n;
   while (a < end) {
     uint32_t s = a, u = 1;
@@ -194,6 +196,7 @@ static float xff(uint32_t a) { float f; memcpy(&f, &xf[a], 4); return f; }
 static void pf(float f) { uint32_t v; memcpy(&v, &f, 4); p32(v); }
 static void flat_set(int mode) {
   if (mode == flat_mode && (!mode || flat_wide == gxa_wide)) return;
+  if (mode == 4) { if (flat_mode) flat_set(0); p8(0x10); p32(6 << 16 | 0x1020); for (uint32_t k = 0; k < 4; k++) pf(xff(0x1020 + k) * gxa_wide); for (uint32_t k = 4; k < 7; k++) p32(xf[0x1020 + k]); flat_mode = 4; flat_wide = gxa_wide; return; }
   const float s = mode ? 1 / gxa_wide : 1, d = mode == 2 ? s - 1 : mode == 3 ? 1 - s : 0;
   p8(0x10); p32(6 << 16 | 0x1020); pf(xff(0x1020) * s); pf(xff(0x1021) * s + d); for (uint32_t k = 2; k < 7; k++) p32(xf[0x1020 + k]);
   int x0 = (int)(bp[0x20] >> 12 & 0x7ff) - 342, x1 = (int)(bp[0x21] >> 12 & 0x7ff) - 342 + 1;
@@ -203,17 +206,25 @@ static void flat_set(int mode) {
 }
 /* 3D drawing of a frame, seen as a whole: does it stay clear of the sides? Then it is a backdrop made for 4:3 */
 int gxa_backdrop; float gxa_zoom = 1; static float bd_l, bd_r; static int bd_any, bd_done;
+/* the same for every camera of a frame by itself: one whose picture ends just inside the old 4:3 sides (the swirl behind the pause menu) is enlarged evenly */
+static struct Cam { float l, r; int done, run, zoom; } cams[12]; static int cam_n = -1;
+static int lines[2], line_off[2];                       /* small pieces (letters) in the middle at the top / bottom: a line of text may reach into the corners */
 int gxa_corners; static int corners_on, panel;          /* a level is being shown and no menu or message box is open */
 static void backdrop_frame(void) {
+  for (int e = 0; e < 2; e++) { line_off[e] = lines[e] > 3 ? 20 : line_off[e] ? line_off[e] - 1 : 0; lines[e] = 0; }
   static int calm; if (!gxa_corners || !bd_any || !bd_done || panel) corners_on = calm = 0; else if (++calm >= 8) corners_on = 1; panel = 0;
   static int run; const int is = bd_any && !bd_done; if (!bd_any) return;                /* nothing 3D: as before */
   if (is == gxa_backdrop) run = 0; else if (++run >= (is ? 2 : 6)) { gxa_backdrop = is; run = 0; }
   bd_any = bd_done = 0; bd_l = bd_r = 0;
+  for (int k = 0; k < 12; k++) { struct Cam *c = &cams[k]; const int fits = k <= cam_n && !c->done && c->l < -0.74f && c->l > -1.02f && c->r > 0.74f && c->r < 1.02f; if (fits == c->zoom) c->run = 0; else if (++c->run >= 3) { c->zoom = fits; c->run = 0; } c->l = c->r = 0; c->done = 0; }
+  cam_n = -1; cam_new = 1;
 }
 /* which of them a draw needs: looks at where its corners land on the screen */
 static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo, uint32_t A) {
   if (gxa_3d && xf[0x1026] == 0 && fabsf(xff(0x101a)) >= 300) return 1;      /* the game's camera is still 4:3: the wider view is made here */
-  const int solid = xf[0x1026] == 0; if (solid && bd_done) return 0;
+  const int solid = xf[0x1026] == 0; struct Cam *cam = NULL;
+  if (solid && fabsf(xff(0x101a)) >= 300) { if (cam_new && cam_n < 11) cam_n++; cam_new = 0; cam = &cams[cam_n < 0 ? 0 : cam_n]; if (cam->done && bd_done) return 0; }
+  const int zoomed = cam && cam->zoom && gxa_zoom < 1.001f ? 4 : 0;
   if (fabsf(xff(0x101a)) < 300) return 0;                /* 3D, or a small off-screen picture */
   const uint32_t ty = lo >> 9 & 3, ct = A >> 1 & 7, sz = ct == 4 ? 4 : ct >= 2 ? 2 : 1, dim = (A & 1) ? 3 : 2; if (!ty || ct > 4) return 0;
   uint32_t o = 0; for (int k = 0; k < 9; k++) o += lo >> k & 1;
@@ -227,21 +238,22 @@ static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo,
     const uint32_t m = ((lo & 1) ? v[0] & 63 : cp[0x30] & 63) * 4; if (m > 0xf4) return 0;
     const float x = xff(m) * c[0] + xff(m + 1) * c[1] + xff(m + 2) * c[2] + xff(m + 3), y = xff(m + 4) * c[0] + xff(m + 5) * c[1] + xff(m + 6) * c[2] + xff(m + 7);
     if (solid) {
-      const float z = xff(m + 8) * c[0] + xff(m + 9) * c[1] + xff(m + 10) * c[2] + xff(m + 11); if (z > -0.01f) { bd_done = 1; return 0; }
-      const float X = (xff(0x1020) * x + xff(0x1021) * z) / -z / gxa_zoom; if (X < bd_l) bd_l = X; if (X > bd_r) bd_r = X; if (bd_l < -1.02f && bd_r > 1.02f) { bd_done = 1; return 0; } continue;
+      const float z = xff(m + 8) * c[0] + xff(m + 9) * c[1] + xff(m + 10) * c[2] + xff(m + 11); if (z > -0.01f) { bd_done = cam->done = 1; return 0; }
+      const float X = (xff(0x1020) * x + xff(0x1021) * z) / -z / gxa_zoom; if (X < bd_l) bd_l = X; if (X > bd_r) bd_r = X; if (X < cam->l) cam->l = X; if (X > cam->r) cam->r = X; if (cam->l < -1.02f || cam->r > 1.02f) cam->done = 1; if (bd_l < -1.02f && bd_r > 1.02f) bd_done = 1; if (cam->done && bd_done) return 0; continue;
     }
     const float X = xff(0x1020) * x + xff(0x1021), Y = xff(0x1022) * y + xff(0x1023); if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y;
     if (n < 4) { cx[n] = X; cy[n] = Y; }
   }
-  if (solid) return 0;
+  if (solid) return zoomed;
   if (l <= -0.97f && r >= 0.97f) {                                          /* full width stays; a tilted panel is not a backdrop */
     const float ex = (r - l) * 0.03f, ey = (b - t) * 0.03f; int straight = 1;
     if (count <= 4) for (uint32_t n = 0; n < count; n++) straight &= (cx[n] - l < ex || r - cx[n] < ex) && (cy[n] - t < ey || b - cy[n] < ey);
     return !straight;
   }
   if (t <= -0.95f && b >= 0.95f && r - l >= 1.2f) return 0;                  /* a large piece of a backdrop, higher than the screen (the pause menu's turning leaves) */
-  if (gxa_corners && l < -0.3f && r > 0.3f && r - l > 1.1f && b - t > 0.2f) panel = 1;     /* small boxes do not reach the corners */
-  if (corners_on) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.4f && r - l < 1) { if (x < -0.5f) return 2; if (x > 0.5f) return 3; } }
+  if (gxa_corners && l < -0.3f && r > 0.3f && ((r - l > 1.1f && b - t > 0.2f) || (r - l > 0.8f && b - t > 0.9f))) panel = 1;     /* a menu; small hint boxes do not reach the corners */
+  if (gxa_corners && r - l < 0.15f && b - t < 0.2f && l > -0.4f && r < 0.4f) { const float y = (t + b) / 2; if (y < -0.4f) lines[0]++; else if (y > 0.4f) lines[1]++; }
+  if (corners_on) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.4f && r - l < 1 && !line_off[y > 0]) { if (x < -0.5f) return 2; if (x > 0.5f) return 3; } }
   if (gxa_edge) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.3f) { if (x < -0.25f) return 2; if (x > 0.25f) return 3; } }
   return 1;
 }
