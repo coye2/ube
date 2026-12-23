@@ -72,10 +72,10 @@ function Get-File([string]$url, [string]$to, [string]$sha = '') {
   if ($sha -and (Get-FileHash $to -Algorithm SHA256).Hash -ne $sha) { Remove-Item $to; throw "download of $url is damaged (checksum differs)" }
 }
 $Tar = 'tar'; if ($env:SystemRoot -and (Test-Path "$env:SystemRoot\System32\tar.exe")) { $Tar = "$env:SystemRoot\System32\tar.exe" }
-function Send-Shot([string]$bmp, [string]$text) {                             # 640 wide, JPEG small enough for one report row
+function Send-Shot([string]$bmp, [string]$text, [bool]$close = $false) {                             # 640 wide, JPEG small enough for one report row
   if (-not (Test-Path $bmp)) { return }
   Add-Type -AssemblyName System.Drawing
-  $src = [Drawing.Image]::FromFile($bmp); $hh = [int](640 * $src.Height / $src.Width); $dst = New-Object Drawing.Bitmap 640, $hh; $g = [Drawing.Graphics]::FromImage($dst); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($src, 0, 0, 640, $hh); $g.Dispose(); $src.Dispose()
+  $src = [Drawing.Image]::FromFile($bmp); $hh = [int](640 * $src.Height / $src.Width); $dst = New-Object Drawing.Bitmap 640, $hh; $g = [Drawing.Graphics]::FromImage($dst); $g.InterpolationMode = 'HighQualityBicubic'; if ($close) { $g.DrawImage($src, (New-Object Drawing.Rectangle 0, 0, 640, $hh), (New-Object Drawing.Rectangle ([int]($src.Width / 4)), ([int]($src.Height * 0.45)), ([int]($src.Width / 2)), ([int]($src.Height / 2))), [Drawing.GraphicsUnit]::Pixel) } else { $g.DrawImage($src, 0, 0, 640, $hh) }; $g.Dispose(); $src.Dispose()
   $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
   foreach ($q in 85, 70, 55, 40, 25) {
     $p = New-Object Drawing.Imaging.EncoderParameters 1; $p.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]$q)
@@ -153,13 +153,19 @@ function One-Run {
   if ($Title) { Set-Content -Encoding Default "$Work/Magma.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\magma.ini`" --seen `"$Work\textures-seen.bin`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause" }
   if (-not $Title) { Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause" }
   if ($Title) { $shots = 5, 10, 15, 20, 30, 40, 50, 60, 75, 90, 105, 120, 140, 160 } else { $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 }; $shots = $shots | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
-  $rounds = 1; if ($Title -and -not (Test-Path "$Work/textures-made/done.txt")) { $rounds = 2 }        # the second time with the pictures made from what the first one showed
+  if ($Title -and (Test-Path "$Work/textures-seen.bin")) { try { $o3 = Join-Path $Work 'ttl.log'; $r3 = Exec $node @("$rc/tools/ttl-list.mjs", $img, "$Work/textures-seen.bin") $o3 300; Send 'ttl' "exit $r3`n$(Tail $o3 120)`n$(Tail "$o3.err" 20)" } catch { Send 'error' "ttl: $_" } }
+  $tm = "$Work/textures-made"; $flag = "$tm/running.txt"; $off = "$tm/off.txt"             # the PC went off or froze during a run with HD textures: no more of them until this is understood
+  if ($Title -and (Test-Path $flag)) { Remove-Item $flag; if (Test-Path "$tm/done.txt") { Move-Item "$tm/done.txt" $off -Force }; $ev = try { (Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = (Get-Date).AddHours(-3) } -MaxEvents 12 -ErrorAction Stop | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $($_.Id)" }) -join "`n" } catch { 'none' }; Send 'stopped' "the last run with HD textures never finished; they are off now`nboot: $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)`n$ev" }
+  $hd = $Title -and -not (Test-Path $off)
+  $rounds = 1; if ($hd -and -not (Test-Path "$Work/textures-made/done.txt")) { $rounds = 2 }        # the second time with the pictures made from what the first one showed
   for ($round = 1; $round -le $rounds; $round++) {
   if ($Title -and (Test-Path "$Work/saves/test-card.raw")) { Remove-Item "$Work/saves/test-card.raw" }       # the test starts a new game every time; your own card is card-a.raw
+  if ($hd -and (Test-Path "$tm/done.txt")) { Set-Content $flag "$(Get-Date)"; Send 'start' 'playing with HD textures' }
   $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work) + $(if ($Title) { Set-Content -Encoding ASCII "$Work/port.ini" 'shape=0'; @('--settings', "$Work/port.ini") } else { @() }) + @('--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa + $(if ($Title) { @('--seen', "$Work/textures-seen.bin") } else { @() })) $o ($Seconds + 60)
+  if ($Title -and (Test-Path $flag)) { Remove-Item $flag }
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
-  foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }
-  if ($Title) { try {                                       # HD textures of what the game has shown so far
+  foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s"; if ($Title -and $s -in 60, 90, 140) { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s close" $true } } catch { Send 'error' "screenshot at $s s: $_" } }
+  if ($hd) { try {                                       # HD textures of what the game has shown so far
     $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }
     $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up, '--seen', "$Work/textures-seen.bin", '--limit', '200') $o3 1200; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
     if ($round -eq 1 -and $rounds -eq 2) { $r3 = Exec $node @("$rc/tools/seen-find.mjs", $img, "$Work/textures-seen.bin") $o3 900; Send 'find' "exit $r3`n$(Tail $o3 90)`n$(Tail "$o3.err" 20)" }
