@@ -1,0 +1,7 @@
+only
+classes
+strings player|hero|charact|costume|unlock
+strings danny|timmy|spongebob|sandy|patrick|samantha|\bsam\b
+strings controller|input|joypad|gamepad|playernum|coop|co-op|multiplayer
+names player|hero|charact|input|camera
+strings camera

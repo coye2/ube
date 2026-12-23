@@ -134,6 +134,11 @@ function One-Run {
   if ($r -ne 0) { throw "generating C failed (exit $r):`n$(Tail $o)`n$(Tail "$o.err")" }
   if (-not $Title) { $o2 = Join-Path $Work 'icons.log'; $r2 = Exec $node @("$rc/tools/icons.mjs", $img, "$Work/icons") $o2; Send 'icons' "exit $r2`n$(Tail $o2 60)`n$(Tail "$o2.err" 10)" }
   Send 'generate' ("{0:N0} s`n$(Tail $o)" -f ((Get-Date) - $t).TotalSeconds)
+  if ($Title -and (Test-Path "$rc/tools/probe.txt")) {       # questions about the game's code, answered here; "only" = answer them and wait, without playing
+    $o = Join-Path $Work 'probe.log'; $r = Exec $node @("$rc/tools/probe.mjs", $img, "$rc/tools/probe.txt") $o 600; $all = "exit $r`n" + $(if (Test-Path $o) { [IO.File]::ReadAllText($o) }) + "`n$(Tail "$o.err" 10)"
+    for ($i = 0; $i -lt $all.Length -and $i -lt 500000; $i += 38000) { Send 'probe' $all.Substring($i, [Math]::Min(38000, $all.Length - $i)) }
+    if ((Get-Content "$rc/tools/probe.txt" -TotalCount 1) -eq 'only') { return }
+  }
   # picture and input: view.dll from the repo, the graphics and window libraries from their releases
   New-Item -ItemType Directory -Force $bld | Out-Null; Copy-Item "$rc/native/prebuilt/windows-x64/*.dll" $bld -Force
   foreach ($l in $Libs) { if (-not (Test-Path "$bld/$($l[2])")) {
