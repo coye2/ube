@@ -26,7 +26,7 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
 bool ui_splash(unsigned long long picture, float aspect, double seconds, bool cut);   /* false once it is over */
 void ui_picture(unsigned long long picture);                               /* a 4:3 picture filling the height */
 void ui_overlay(bool skipping);                                            /* small signs over the game: skipping, frame rate */
-void ui_open_page(int page);
+void ui_open_page(int page); void ui_brand(bool magma);
 bool ui_key(int scancode); bool ui_button(int code);                       /* events for a binding being set; true = taken */
 /* provided by view.cpp */
 void apply_video(); void apply_icons(); int texture_files(bool made); void reload_textures(); const char *texture_folder();

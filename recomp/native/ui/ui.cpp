@@ -48,7 +48,8 @@ void settings_save() {
   const bool ok = !std::ferror(f); std::fclose(f); if (ok) { std::remove(s_file.c_str()); std::rename(tmp.c_str(), s_file.c_str()); }
 }
 
-/* ---- look: a calm sea at dusk ---- */
+static bool s_magma; void ui_brand(bool magma) { s_magma = magma; }
+/* ---- look: a calm sea at dusk; Magma: a volcano at night ---- */
 static const ImU32 FOAM = IM_COL32(236, 245, 242, 255), MIST = IM_COL32(168, 196, 198, 255), LAMP = IM_COL32(244, 184, 96, 255), DEEP = IM_COL32(10, 32, 42, 255), SHELF = IM_COL32(20, 54, 66, 235);
 static ImFont *s_body, *s_title; static float U = 1;                                             /* U: one unit = 1/720 of the window's height */
 void ui_fonts() {
@@ -60,6 +61,11 @@ void ui_fonts() {
   col(ImGuiCol_Text, FOAM); col(ImGuiCol_TextDisabled, MIST); col(ImGuiCol_WindowBg, 0); col(ImGuiCol_ChildBg, 0); col(ImGuiCol_PopupBg, IM_COL32(16, 46, 58, 250)); col(ImGuiCol_FrameBg, IM_COL32(8, 28, 37, 255)); col(ImGuiCol_FrameBgHovered, IM_COL32(18, 58, 70, 255)); col(ImGuiCol_FrameBgActive, IM_COL32(24, 72, 86, 255));
   col(ImGuiCol_Button, IM_COL32(8, 28, 37, 255)); col(ImGuiCol_ButtonHovered, IM_COL32(30, 84, 98, 255)); col(ImGuiCol_ButtonActive, IM_COL32(40, 104, 118, 255)); col(ImGuiCol_Header, IM_COL32(30, 84, 98, 255)); col(ImGuiCol_HeaderHovered, IM_COL32(36, 96, 110, 255)); col(ImGuiCol_HeaderActive, IM_COL32(40, 104, 118, 255));
   col(ImGuiCol_CheckMark, LAMP); col(ImGuiCol_SliderGrab, LAMP); col(ImGuiCol_SliderGrabActive, IM_COL32(255, 206, 130, 255)); col(ImGuiCol_NavCursor, LAMP); col(ImGuiCol_Separator, IM_COL32(60, 104, 114, 255)); col(ImGuiCol_ScrollbarBg, 0); col(ImGuiCol_ScrollbarGrab, IM_COL32(60, 104, 114, 255));
+  if (s_magma) {
+    const ImU32 deep = IM_COL32(20, 13, 18, 255), mid = IM_COL32(88, 44, 38, 255), hot = IM_COL32(116, 56, 42, 255);
+    col(ImGuiCol_PopupBg, IM_COL32(32, 20, 26, 250)); col(ImGuiCol_FrameBg, deep); col(ImGuiCol_FrameBgHovered, mid); col(ImGuiCol_FrameBgActive, hot); col(ImGuiCol_Button, deep); col(ImGuiCol_ButtonHovered, mid); col(ImGuiCol_ButtonActive, hot);
+    col(ImGuiCol_Header, mid); col(ImGuiCol_HeaderHovered, hot); col(ImGuiCol_HeaderActive, hot); col(ImGuiCol_Separator, mid);
+  }
 }
 static void text(ImDrawList *d, ImFont *f, float size, ImVec2 p, ImU32 c, const char *t) { d->AddText(f, size * U, p, c, t); }
 static void sea(ImDrawList *d, ImVec2 s) {
@@ -76,6 +82,20 @@ static void sea(ImDrawList *d, ImVec2 s) {
   d->AddLine({bx, by + z * 0.4f}, {bx + 2 * U * std::sin(t), by + z * 2.6f}, IM_COL32(18, 38, 50, 90), 1.6f * U);
 }
 
+/* Magma: the volcano of its icon at night. Points are in the icon's 1408 units. */
+static const short VP[][2] = {{528, 394}, {610, 480}, {610, 525}, {552, 585}, {552, 640}, {490, 745}, {400, 900}, {270, 1040}, {184, 1056}, {335, 745}, {415, 598}, {470, 505}, {848, 398}, {888, 470}, {935, 580}, {985, 612}, {1060, 712}, {1135, 830}, {1172, 940}, {1212, 1000}, {1198, 1074}, {1050, 1000}, {960, 760}, {845, 680}, {760, 600}, {758, 508}, {812, 462}, {575, 420}, {700, 500}, {812, 422}, {758, 510}, {775, 600}, {850, 700}, {965, 775}, {1055, 975}, {985, 1100}, {1010, 1152}, {700, 1160}, {342, 1138}, {430, 1080}, {515, 1010}, {500, 890}, {485, 770}, {560, 690}, {552, 590}, {608, 520}, {575, 420}, {640, 475}, {700, 510}, {750, 482}, {722, 545}, {735, 605}, {810, 690}, {830, 745}, {905, 795}, {935, 870}, {985, 910}, {900, 900}, {800, 960}, {770, 1010}, {830, 1075}, {905, 1130}, {908, 1175}, {640, 1172}, {456, 1167}, {555, 1080}, {550, 985}, {640, 920}, {760, 880}, {780, 825}, {720, 740}, {640, 675}, {622, 615}, {650, 560}, {630, 490}, {645, 485}, {695, 522}, {740, 492}, {700, 545}, {692, 605}, {760, 665}, {785, 730}, {862, 785}, {878, 850}, {835, 915}, {745, 960}, {705, 1010}, {722, 1085}, {800, 1125}, {905, 1172}, {720, 1140}, {710, 1184}, {625, 1184}, {640, 1140}, {460, 1166}, {600, 1105}, {648, 1070}, {645, 1000}, {690, 935}, {795, 885}, {828, 840}, {820, 795}, {765, 755}, {735, 690}, {655, 635}, {652, 600}, {685, 545}, {757, 166}, {742, 250}, {755, 282}, {773, 267}, {764, 318}, {828, 298}, {795, 375}, {820, 373}, {760, 465}, {695, 524}, {620, 440}, {550, 352}, {612, 357}, {592, 274}, {645, 308}, {662, 228}, {706, 270}, {720, 375}, {763, 350}, {738, 412}, {766, 402}, {695, 524}, {622, 400}, {652, 412}, {631, 345}, {670, 372}, {672, 320}, {697, 372}, {727, 438}, {695, 524}, {673, 432}, {634, 690}, {718, 745}, {722, 800}, {688, 845}, {630, 862}, {572, 922}, {500, 880}, {438, 838}, {446, 800}, {522, 745}, {430, 866}, {498, 880}, {498, 975}, {430, 1050}, {335, 1122}, {204, 1102}, {340, 945}, {910, 878}, {1072, 990}, {1178, 1107}, {1042, 1142}, {915, 1050}, {816, 995}, {832, 945}, {498, 231}, {536, 239}, {557, 283}, {514, 268}, {830, 228}, {827, 256}, {800, 267}, {805, 240}, {857, 346}, {879, 351}, {868, 370}, {839, 368}, {583, 195}, {608, 210}, {606, 234}, {585, 224}, {490, 318}, {512, 319}, {523, 335}, {502, 336}, {876, 287}, {894, 290}, {888, 307}, {862, 310}};
+static const struct { int at, n, moves; ImU32 c; } VS[] = {{0, 12, 0, IM_COL32(74, 76, 83, 255)}, {12, 15, 0, IM_COL32(74, 76, 83, 255)}, {27, 19, 0, IM_COL32(217, 64, 15, 255)}, {46, 29, 0, IM_COL32(249, 115, 22, 255)}, {75, 32, 0, IM_COL32(255, 191, 31, 255)}, {107, 16, 1, IM_COL32(249, 115, 22, 255)}, {123, 11, 1, IM_COL32(255, 191, 31, 255)}, {134, 4, 1, IM_COL32(255, 240, 166, 255)}, {138, 10, 0, IM_COL32(93, 96, 104, 255)}, {148, 7, 0, IM_COL32(93, 96, 104, 255)}, {155, 7, 0, IM_COL32(93, 96, 104, 255)}, {162, 4, 1, IM_COL32(249, 115, 22, 255)}, {166, 4, 1, IM_COL32(249, 115, 22, 255)}, {170, 4, 1, IM_COL32(249, 115, 22, 255)}, {174, 4, 1, IM_COL32(255, 191, 31, 255)}, {178, 4, 1, IM_COL32(255, 191, 31, 255)}, {182, 4, 1, IM_COL32(255, 191, 31, 255)}};
+static void volcano(ImDrawList *d, ImVec2 s) {
+  const float t = (float)(SDL_GetTicks() % 3600000) / 1000, k = s.y / 1100, ox = s.x * 0.70f - 700 * k, oy = s.y - 1200 * k; const ImU32 top = IM_COL32(18, 16, 24, 255), low = IM_COL32(70, 24, 22, 255);
+  d->AddRectFilledMultiColor({0, 0}, s, top, top, low, low); const float g = 0.5f + 0.5f * std::sin(t * 0.9f); for (int i = 6; i > 0; i--) d->AddCircleFilled({ox + 690 * k, oy + 440 * k}, (120 + 95 * i + 14 * g) * k, IM_COL32(255, 96, 24, 9), 64);
+  d->AddRectFilled({0, s.y - 62 * k}, s, IM_COL32(24, 18, 22, 255)); ImVec2 p[64];
+  for (const auto &v : VS) {
+    const float f = v.moves ? 1 + 0.035f * std::sin(t * 3.1f + v.at) : 1, up = v.moves && v.n < 7 ? 14 * std::sin(t * 1.3f + v.at * 0.7f) : 0;
+    for (int i = 0; i < v.n && i < 64; i++) { const float x = VP[v.at + i][0], y = VP[v.at + i][1]; p[i] = {ox + x * k, oy + (v.moves ? 524 + (y - 524) * f + up : y) * k}; } d->AddConcavePolyFilled(p, v.n, v.c);
+  }
+  for (int i = 0; i < 22; i++) { const float a = std::fmod(t * (0.07f + 0.012f * (i % 5)) + i * 0.137f, 1.0f), x = ox + (690 + (60 + 330 * a) * std::sin(i * 2.4f + a * 1.5f)) * k, y = oy + (420 - 520 * a) * k; d->AddCircleFilled({x, y}, (4.2f - 2.6f * a) * k * 1.4f, IM_COL32(255, 150 + i % 3 * 30, 50, (int)(210 * (1 - a) * std::min(1.0f, a * 8)))); }
+}
+
 /* ---- pieces ---- */
 static void name(const char *t, const char *help = nullptr) {
   ImGui::PushID(t); ImGui::TableNextRow(0, (help ? 58 : 44) * U); ImGui::TableNextColumn(); const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::Dummy({1, (help ? 50 : 36) * U}); ImDrawList *d = ImGui::GetWindowDrawList();
@@ -84,7 +104,7 @@ static void name(const char *t, const char *help = nullptr) {
 }
 static bool toggle(const char *t, int *v, const char *help = nullptr) {
   name(t, help); const float h = 28 * U, w = 54 * U; const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::PushID(t); const bool hit = ImGui::InvisibleButton("t", {w, h}, ImGuiButtonFlags_EnableNav); const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImGui::PopID(); if (hit) *v = !*v;
-  ImDrawList *d = ImGui::GetWindowDrawList(); d->AddRectFilled(p, {p.x + w, p.y + h}, *v ? LAMP : IM_COL32(8, 28, 37, 255), h / 2); if (hot) d->AddRect({p.x - 2, p.y - 2}, {p.x + w + 2, p.y + h + 2}, FOAM, h / 2 + 2, 0, 2);
+  ImDrawList *d = ImGui::GetWindowDrawList(); d->AddRectFilled(p, {p.x + w, p.y + h}, *v ? LAMP : s_magma ? IM_COL32(20, 13, 18, 255) : IM_COL32(8, 28, 37, 255), h / 2); if (hot) d->AddRect({p.x - 2, p.y - 2}, {p.x + w + 2, p.y + h + 2}, FOAM, h / 2 + 2, 0, 2);
   d->AddCircleFilled({*v ? p.x + w - h / 2 : p.x + h / 2, p.y + h / 2}, h / 2 - 4 * U, *v ? DEEP : MIST); return hit;
 }
 static bool choice(const char *t, int *v, const char *const *items, int n, const char *help = nullptr) {
@@ -112,8 +132,8 @@ void ui_open_page(int p) { s_page = std::clamp(p, 0, PAGES - 1); s_focus = true;
 static void page_video() {
   static const char *const scale[] = {"As sharp as the window", "1x   640 x 480 (original)", "2x   1280 x 960", "3x   1920 x 1440", "4x   2560 x 1920", "5x   3200 x 2400", "6x   3840 x 2880"}, *const shape[] = {"Widescreen (fills the window)", "4:3, as made", "4:3 stretched"}, *const aa[] = {"Off", "4x"}, *const an[] = {"Off", "2x", "4x", "8x", "16x"};
   bool ch = false; int a = set.aniso >= 16 ? 4 : set.aniso >= 8 ? 3 : set.aniso >= 4 ? 2 : set.aniso >= 2 ? 1 : 0; if (!begin_rows()) return;
-  ch |= toggle("Full screen", &set.fullscreen, "Alt + Enter does the same"); ch |= choice("Resolution", &set.scale, scale, 7, "How many pixels the game is drawn with"); ch |= choice("Shape", &set.shape, shape, 3, "Widescreen shows more of the world to the left and right"); if (!set.shape) ch |= toggle("Hearts, buttons and map at the edges", &set.hud_edge);
-  ch |= toggle("Wait for the screen (VSync)", &set.vsync, "No tearing, a little more delay"); const bool r1 = choice("Smooth edges", &set.msaa, aa, 2, "Takes effect the next time you start Nagi"); if (choice("Texture sharpness at an angle", &a, an, 5, "Takes effect the next time you start Nagi")) { set.aniso = 1 << a; settings_save(); }
+  ch |= toggle("Full screen", &set.fullscreen, "Alt + Enter does the same"); ch |= choice("Resolution", &set.scale, scale, 7, "How many pixels the game is drawn with"); if (s_magma) { int v = std::max(0, set.shape - 1); if (choice("Shape", &v, shape + 1, 2)) { set.shape = v + 1; ch = true; } } else ch |= choice("Shape", &set.shape, shape, 3, "Widescreen shows more of the world to the left and right"); if (!s_magma && !set.shape) ch |= toggle("Hearts, buttons and map at the edges", &set.hud_edge);
+  ch |= toggle("Wait for the screen (VSync)", &set.vsync, "No tearing, a little more delay"); const bool r1 = choice("Smooth edges", &set.msaa, aa, 2, "Takes effect at the next start"); if (choice("Texture sharpness at an angle", &a, an, 5, "Takes effect at the next start")) { set.aniso = 1 << a; settings_save(); }
   ch |= toggle("Show frame rate", &set.fps); ImGui::EndTable(); if (ch || r1) { apply_video(); settings_save(); }
 }
 static void page_sound() { if (!begin_rows()) return; bool ch = slider("Volume", &set.volume, 0, 100, "%d%%"); ch |= toggle("Silent in the background", &set.quiet_background, "No sound while another window is in front"); ImGui::EndTable(); if (ch) settings_save(); }
@@ -129,12 +149,12 @@ static void page_controls() {
   static const char *const style[] = {"Match what I'm using", "Xbox", "PlayStation", "Keyboard", "GameCube (original)"}; SDL_Gamepad *g = the_pad(); char line[200]; std::snprintf(line, sizeof line, "Controller: %s", g ? SDL_GetGamepadName(g) : "none connected, playing with the keyboard"); para(line);
   bool ch = false; if (begin_rows()) {
     if (choice("Button pictures in the game", &set.style, style, 5, "Changes the buttons shown in messages and on screen")) { apply_icons(); ch = true; }
-    ch |= toggle("Rumble", &set.rumble); ch |= slider("Stick dead zone", &set.deadzone, 0, 50, "%d%%", "Raise it if Link walks by himself"); ch |= toggle("Camera left / right reversed", &set.invert_x); ch |= toggle("Camera up / down reversed", &set.invert_y); ImGui::EndTable();
+    ch |= toggle("Rumble", &set.rumble); ch |= slider("Stick dead zone", &set.deadzone, 0, 50, "%d%%", "Raise it if you walk without touching the stick"); ch |= toggle("Camera left / right reversed", &set.invert_x); ch |= toggle("Camera up / down reversed", &set.invert_y); ImGui::EndTable();
   }
   ImGui::Dummy({1, 10 * U});
   if (ImGui::BeginTable("bind", 3)) {
     ImGui::TableSetupColumn("a", 0, 1.6f); ImGui::TableSetupColumn("k", 0, 1); ImGui::TableSetupColumn("p", 0, 1); ImGui::TableNextRow(); ImGui::TableSetColumnIndex(1); ImGui::TextDisabled("Keyboard"); ImGui::TableNextColumn(); ImGui::TextDisabled("Controller");
-    for (int a = 0; a < A_COUNT; a++) { ImGui::TableNextRow(0, 46 * U); ImGui::TableNextColumn(); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 7 * U); ImGui::TextUnformatted(ACT_NAME[a]); ImGui::TableNextColumn(); bind_cell(a, false); ImGui::TableNextColumn(); if (a < A_SU) bind_cell(a, true); else ImGui::TextDisabled(a < A_CU ? "Left stick" : "Right stick"); }
+    for (int a = 0; a < A_COUNT; a++) { ImGui::TableNextRow(0, 46 * U); ImGui::TableNextColumn(); ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 7 * U); { static const char *const plain[] = {"A", "B", "X", "Y", "Z", "L", "R", "Start   pause"}; ImGui::TextUnformatted(s_magma && a <= A_START ? plain[a] : a == A_MENU ? "This menu" : ACT_NAME[a]); } ImGui::TableNextColumn(); bind_cell(a, false); ImGui::TableNextColumn(); if (a < A_SU) bind_cell(a, true); else ImGui::TextDisabled(a < A_CU ? "Left stick" : "Right stick"); }
     ImGui::EndTable();
   }
   ImGui::Dummy({1, 8 * U}); if (ImGui::Button("Put all buttons back", {260 * U, 40 * U})) { const Settings d; for (int a = 0; a < A_COUNT; a++) { set.key[a] = d.key[a]; set.pad[a] = d.pad[a]; } apply_icons(); ch = true; }
@@ -154,12 +174,17 @@ static void page_textures() {
   ImGui::Dummy({1, 6 * U}); if (ImGui::Button("Open the folder", {220 * U, 44 * U})) { std::string u = texture_folder(); std::replace(u.begin(), u.end(), '\\', '/'); SDL_OpenURL(("file:///" + u).c_str()); } ImGui::SameLine(); if (ImGui::Button("Reload", {140 * U, 44 * U})) reload_textures();
 }
 static void page_game(bool launcher) {
-  static const char *const lang[] = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano"}; if (begin_rows()) { if (choice("Language", &set.language, lang, 5, launcher ? "European discs only" : "European discs only. Takes effect the next time you start Nagi")) settings_save(); ImGui::EndTable(); }
+  static const char *const lang[] = {"English", "Deutsch", "Fran\u00e7ais", "Espa\u00f1ol", "Italiano"}; if (begin_rows()) { if (choice("Language", &set.language, lang, 5, launcher ? "European discs only" : "European discs only. Takes effect at the next start")) settings_save(); ImGui::EndTable(); }
   ImGui::Dummy({1, 8 * U}); para(set.disc.empty() ? "No disc image chosen." : ("Disc image: " + set.disc).c_str()); if (ImGui::Button(launcher ? "Choose another disc image" : "Choose another disc image (next start)", {420 * U, 44 * U})) pick_disc();
   if (!s_msg.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, s_msg_ok ? FOAM : LAMP); ImGui::TextWrapped("%s", s_msg.c_str()); ImGui::PopStyleColor(); }
   para("Saves are on a memory card file in the saves folder. A copy from the last start is kept next to it.");
 }
 static void page_about() {
+  if (s_magma) {
+    para("Magma is a native PC port by CoyeLabs, made by recompiling the game from your own disc. It contains no game files and is not connected to Nickelodeon, THQ or Nintendo.");
+    para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). HD textures: Real-ESRGAN (BSD). Font: Zen Maru Gothic (SIL Open Font License).");
+    para("Magma is free software under the GNU GPL, version 2 or later."); return;
+  }
   para("Nagi (\u51ea) is the calm when the wind drops. It is a native PC port made by recompiling the game from your own disc. It contains no game files and is not connected to Nintendo.");
   para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). Function names come from the zeldaret/tww decompilation. Font: Zen Maru Gothic (SIL Open Font License).");
   para("Nagi is free software under the GNU GPL, version 2 or later: github.com/coye2/nagi");
@@ -173,24 +198,24 @@ static bool nav(const char *t, bool on, bool big, ImVec2 size) {
 void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int)) {
   if (!ImGui::GetCurrentContext()) return;
   const ImVec2 s = ImGui::GetIO().DisplaySize; U = std::min(s.y / 720, s.x / 960); ImDrawList *bg = ImGui::GetBackgroundDrawList(); take_disc(check);
-  if (launcher) { sea(bg, s); bg->AddRectFilledMultiColor({0, 0}, {330 * U, s.y}, IM_COL32(8, 28, 38, 190), IM_COL32(8, 28, 38, 0), IM_COL32(8, 28, 38, 0), IM_COL32(8, 28, 38, 190)); } else bg->AddRectFilled({0, 0}, s, IM_COL32(6, 22, 30, 170));
+  if (launcher && s_magma) { volcano(bg, s); bg->AddRectFilledMultiColor({0, 0}, {400 * U, s.y}, IM_COL32(10, 8, 12, 215), IM_COL32(10, 8, 12, 0), IM_COL32(10, 8, 12, 0), IM_COL32(10, 8, 12, 215)); } else if (launcher) { sea(bg, s); bg->AddRectFilledMultiColor({0, 0}, {330 * U, s.y}, IM_COL32(8, 28, 38, 190), IM_COL32(8, 28, 38, 0), IM_COL32(8, 28, 38, 0), IM_COL32(8, 28, 38, 190)); } else bg->AddRectFilled({0, 0}, s, s_magma ? IM_COL32(18, 8, 10, 170) : IM_COL32(6, 22, 30, 170));
   ImGuiStyle &st = ImGui::GetStyle(); st.FramePadding = {12 * U, 8 * U}; st.FrameRounding = 8 * U; st.PopupRounding = 8 * U; st.GrabRounding = 6 * U; st.GrabMinSize = 18 * U; st.ItemSpacing = {10 * U, 6 * U}; st.CellPadding = {6 * U, 3 * U}; st.ScrollbarSize = 12 * U; st.WindowPadding = {0, 0}; ImGui::GetIO().FontGlobalScale = 21 * U / 40;
   ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize(s); ImGui::Begin("nagi", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
   const float left = 48 * U, colw = 236 * U; ImDrawList *d = ImGui::GetWindowDrawList();
-  text(d, s_title, 78, {left - 3 * U, 34 * U}, FOAM, "Nagi"); text(d, s_title, 34, {left + 122 * U, 72 * U}, LAMP, "\u51ea");
+  text(d, s_title, 78, {left - 3 * U, 34 * U}, FOAM, s_magma ? "Magma" : "Nagi"); if (!s_magma) text(d, s_title, 34, {left + 122 * U, 72 * U}, LAMP, "\u51ea");
   ImGui::SetCursorPos({left, 168 * U}); ImGui::BeginChild("nav", {colw, s.y - 190 * U}, ImGuiChildFlags_NavFlattened);
   const bool ready = !launcher || !set.disc.empty(); if (s_focus) { ImGui::SetKeyboardFocusHere(); s_focus = false; }
   if (nav(!ready ? "Choose disc" : launcher ? "Play" : "Resume", false, true, {colw, 62 * U})) { if (!ready) pick_disc(); else if (launcher) *play = true; else ui_open = false; }
-  ImGui::Dummy({1, 6 * U}); for (int i = 1; i < PAGES; i++) if (nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
+  ImGui::Dummy({1, 6 * U}); for (int i = 1; i < PAGES; i++) if (!(s_magma && i == CUTSCENES) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
   if (nav("Quit", false, false, {colw, 42 * U})) ui_quit = true;
   ImGui::EndChild();
   if (s_page != HOME) {
-    const float x = left + colw + 34 * U, w = std::min(s.x - x - 40 * U, 720 * U); const ImVec2 a{x, 44 * U}, b{x + w, s.y - 40 * U}; d->AddRectFilled(a, b, SHELF, 16 * U); text(d, s_title, 34, {a.x + 30 * U, a.y + 16 * U}, FOAM, PAGE[s_page]);
+    const float x = left + colw + 34 * U, w = std::min(s.x - x - 40 * U, 720 * U); const ImVec2 a{x, 44 * U}, b{x + w, s.y - 40 * U}; d->AddRectFilled(a, b, s_magma ? IM_COL32(38, 24, 30, 244) : SHELF, 16 * U); text(d, s_title, 34, {a.x + 30 * U, a.y + 16 * U}, FOAM, PAGE[s_page]);
     ImGui::SetCursorPos({a.x + 30 * U, a.y + 78 * U}); ImGui::BeginChild(PAGE[s_page], {w - 48 * U, b.y - a.y - 98 * U}, ImGuiChildFlags_NavFlattened); ImGui::SetWindowFontScale(1);
     switch (s_page) { case VIDEO: page_video(); break; case SOUND: page_sound(); break; case CONTROLS: page_controls(); break; case CUTSCENES: page_cutscenes(); break; case TEXTURES: page_textures(); break; case GAME: page_game(launcher); break; default: page_about(); }
     ImGui::EndChild();
   } else if (!ready || !s_msg.empty()) {
-    const ImVec2 p{left + colw + 40 * U, 178 * U}; const char *t = !s_msg.empty() ? s_msg.c_str() : "Pick your own copy of The Wind Waker (.rvz, .iso or .ciso)."; d->AddText(s_body, 20 * U, p, s_msg.empty() || s_msg_ok ? FOAM : LAMP, t, nullptr, s.x - p.x - 40 * U);
+    const ImVec2 p{left + colw + 40 * U, 178 * U}; const char *t = !s_msg.empty() ? s_msg.c_str() : s_magma ? "Pick your own copy of the game (.rvz, .iso or .ciso)." : "Pick your own copy of The Wind Waker (.rvz, .iso or .ciso)."; d->AddText(s_body, 20 * U, p, s_msg.empty() || s_msg_ok ? FOAM : LAMP, t, nullptr, s.x - p.x - 40 * U);
   }
   ImGui::End();
   if (!ui_capture && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) { if (s_page != HOME) { s_page = HOME; s_focus = true; } else if (!launcher) ui_open = false; }

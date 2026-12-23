@@ -185,7 +185,7 @@ static void done(void) {
 static int check_disc(const char *path, char *msg, int n) {
   char err[256]; Disc *d = disc_open(path, err, sizeof err); if (!d) { snprintf(msg, n, "That file can't be used: %s", err); return 0; }
   char id[7] = ""; disc_read(d, 0, 6, (uint8_t *)id); disc_close(d);
-  if (ppc_game_id[0] && strcmp(id, ppc_game_id)) { snprintf(msg, n, "This is a different disc (%.6s). This copy of Nagi was built from %s; to use the other one, run the setup script with it.", id, ppc_game_id); return 0; }
+  if (ppc_game_id[0] && strcmp(id, ppc_game_id)) { snprintf(msg, n, "This is a different disc (%.6s). This copy was built from %s; to use the other one, run the setup script with it.", id, ppc_game_id); return 0; }
   snprintf(msg, n, "Disc image found."); return 1;
 }
 int main(int argc, char **argv) {
