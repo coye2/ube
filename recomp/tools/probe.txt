@@ -1,16 +1,7 @@
 only
-refs 800ce004 1
-refs 800ce034 1
-refs 800ce170 1
-refs 800ce1a0 1
-refs 800ce2d0 1
-refs 800ce300 1
-refs 80135504 1
-calls 7f16de44
-asm ABob::create 2
-asm ADanny::v30 90
-asm ABob::v30 70
-asm 7f117bfc 200
-asm 7f16de44,7f16dd34 40
-table ADanny
-asm ADanny::v288,ABob::v288 6
+asm 7f00daf8 330
+calls 7f00daf8
+asm 7f0c57d4,7f0b0870 90
+calls 7f0c57d4
+calls 7f0b0870
+list 7f00c800 7f00f000
