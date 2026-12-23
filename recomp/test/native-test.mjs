@@ -69,6 +69,14 @@ const poke = (words, base) => words.map((w, k) => `w${x(base + 4 * k)}=${x(w)}`)
   const C = new Asm(0x80003200); C.li(3, 1).blr();
   run('vmtext', { dol: makeDol([[A.base, A.words(), true], [C.base, C.words(), true]], A.base), vm: vb, args: ['p80001000'] }, (r) => r.reason === 'guest entry function returned' && r.r3 === 0x1235 && r.mem[0] === 0x1235 && r.interp === 0);
 }
+{ // byte-reversed loads and stores, compiled and interpreted (code reached by a jump into the middle of a function runs in the interpreter)
+  const A = new Asm(0x80003100), body = (B) => B.li32(9, 0x80001000).li32(4, 0x11223344).stw(4, 0, 9).li(10, 4).X(534, 5, 0, 9).X(790, 6, 0, 9).X(662, 4, 9, 10).li(10, 8).X(918, 4, 9, 10).stw(5, 12, 9).stw(6, 16, 9);
+  body(A); A.blr();
+  const args = [4, 8, 12, 16].map((o) => 'p' + x(0x80001000 + o)), ok = (r) => r.reason === 'guest entry function returned' && r.mem.map(x).join() === '44332211,44330000,44332211,2211';
+  run('byte-reversed', { dol: makeDol([[A.base, A.words(), true]], A.base), args }, (r) => ok(r) && r.interp === 0);
+  const M = new Asm(0x80003100), D = new Asm(0x80100000); M.li32(12, 0x80100000).mtctr(12).XL(528, 20, 0, 0); body(D); D.blr();      // code in a data section: interpreted
+  run('byte-reversed-interp', { dol: makeDol([[M.base, M.words(), true], [D.base, D.words(), false]], M.base), args }, (r) => ok(r) && r.interp === 1);
+}
 { // functions split in the wrong places (a guessed entry in the middle of a loop) still compute the same
   const A = new Asm(0x80003100);
   A.li(3, 0).li(4, 10).label('outer').li(5, 7).label('inner').add(3, 3, 5).label('mid').addi(5, 5, -1).cmpwi(0, 5, 0).bgt(0, 'inner').label('tail').addi(4, 4, -1).cmpwi(0, 4, 0).bgt(0, 'outer').li(6, 0x55).add(3, 3, 6).blr();

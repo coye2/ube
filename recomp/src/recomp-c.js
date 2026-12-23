@@ -167,6 +167,10 @@ function insn(i, ctx) {
     return `{ uint32_t e = ${e}; ST${w}(e, ${r(D)});${upd} }`;
   }
   switch (i.op) {
+    case 'lwbrx': return `${r(D)} = __builtin_bswap32(LD32(${eax}));`;
+    case 'lhbrx': return `${r(D)} = __builtin_bswap16((uint16_t)LD16(${eax}));`;
+    case 'stwbrx': return `ST32(${eax}, __builtin_bswap32(${r(D)}));`;
+    case 'sthbrx': return `ST16(${eax}, __builtin_bswap16((uint16_t)${r(D)}));`;
     case 'lmw': return `{ uint32_t e = ${ea}; for (int k = ${D}; k < 32; k++, e += 4) c->r[k] = LD32(e); }`;
     case 'stmw': return `{ uint32_t e = ${ea}; for (int k = ${D}; k < 32; k++, e += 4) ST32(e, c->r[k]); }`;
     case 'dcbz': return `{ uint32_t e = ${eax} & ~31u; for (int k = 0; k < 32; k += 4) ST32(e + k, 0); }`;
@@ -370,7 +374,7 @@ export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (p
       } else {
         s = insn(i, {});
         if (i.op === 'sc' || i.op === 'mtmsr') s += CHK;
-        if (s === null) { unimpl.set(i.op ?? '?', (unimpl.get(i.op ?? '?') ?? 0) + 1); s = `ppc_unimpl(c, ${hex(pc)}, ${hex(i.w)});`; }
+        if (s === null) { const w = i.w >>> 0, k = i.op ?? '?' + (w >>> 26) + ([4, 19, 31, 59, 63].includes(w >>> 26) ? '/' + (w >>> 1 & 1023) : ''); unimpl.set(k, (unimpl.get(k) ?? 0) + 1); s = `ppc_unimpl(c, ${hex(pc)}, ${hex(i.w)});`; }
       }
       if (i.lk && (i.op === 'b' || i.op === 'bc' || i.op === 'bclr' || i.op === 'bcctr') || i.op === 'sc' || i.op === 'mtmsr') { sites.add(next); leaders.add(next); }
       body.push('  ' + s);

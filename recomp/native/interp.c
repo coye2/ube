@@ -182,6 +182,8 @@ static int step(CPU *c, uint32_t w) {
     /* memory */
     case 23: case 55: LOAD(ex, LD32(e_)); case 87: case 119: LOAD(ex, LD8(e_)); case 279: case 311: LOAD(ex, LD16(e_));
     case 343: case 375: LOAD(ex, (uint32_t)(int32_t)(int16_t)LD16(e_)); case 20: c->r[D] = LD32(ex); return 1;
+    case 534: c->r[D] = __builtin_bswap32(LD32(ex)); return 1; case 790: c->r[D] = __builtin_bswap16((uint16_t)LD16(ex)); return 1;
+    case 662: ST32(ex, __builtin_bswap32(S)); return 1; case 918: ST16(ex, __builtin_bswap16((uint16_t)S)); return 1;
     case 151: case 183: ST32(ex, S); if (up) c->r[A] = ex; return 1;
     case 215: case 247: ST8(ex, S); if (up) c->r[A] = ex; return 1;
     case 407: case 439: ST16(ex, S); if (up) c->r[A] = ex; return 1;

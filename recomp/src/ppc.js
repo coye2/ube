@@ -30,7 +30,7 @@ const X31 = {
   247: 'stbux', 266: 'add', 278: 'dcbt', 279: 'lhzx', 284: 'eqv', 311: 'lhzux', 316: 'xor', 339: 'mfspr',
   343: 'lhax', 371: 'mftb', 375: 'lhaux', 407: 'sthx', 412: 'orc', 439: 'sthux', 444: 'or', 459: 'divwu',
   467: 'mtspr', 470: 'dcbi', 476: 'nand', 491: 'divw', 536: 'srw', 598: 'sync', 792: 'sraw', 824: 'srawi',
-  854: 'eieio', 922: 'extsh', 954: 'extsb', 982: 'icbi', 1014: 'dcbz',
+  534: 'lwbrx', 662: 'stwbrx', 790: 'lhbrx', 918: 'sthbrx', 854: 'eieio', 922: 'extsh', 954: 'extsb', 982: 'icbi', 1014: 'dcbz',
 };
 const X19 = { 0: 'mcrf', 16: 'bclr', 50: 'rfi', 33: 'crnor', 129: 'crandc', 150: 'isync', 193: 'crxor', 225: 'crnand',
   257: 'crand', 289: 'creqv', 417: 'crorc', 449: 'cror', 528: 'bcctr' };
@@ -166,6 +166,8 @@ export class Interp {
       case 'lwz': res = this.ld32(ea); break;
       case 'lwzu': res = this.ld32(ea); r[i.a] = ea; break;
       case 'lwzx': res = this.ld32(eax); break;
+      case 'lwbrx': { const v = this.ld32(eax); res = (v << 24 | (v & 0xff00) << 8 | v >>> 8 & 0xff00 | v >>> 24) >>> 0; break; }
+      case 'lhbrx': { const v = this.ld16(eax); res = (v & 0xff) << 8 | v >>> 8; break; }
       case 'lwzux': res = this.ld32(eax); r[i.a] = eax; break;
       case 'lbz': res = this.ld8(ea); break;
       case 'lbzu': res = this.ld8(ea); r[i.a] = ea; break;
@@ -182,6 +184,8 @@ export class Interp {
       case 'stw': this.st32(ea, r[i.d]); break;
       case 'stwu': this.st32(ea, r[i.d]); r[i.a] = ea; break;
       case 'stwx': this.st32(eax, r[i.d]); break;
+      case 'stwbrx': { const v = r[i.d]; this.st32(eax, (v << 24 | (v & 0xff00) << 8 | v >>> 8 & 0xff00 | v >>> 24) >>> 0); break; }
+      case 'sthbrx': { const v = r[i.d]; this.st16(eax, (v & 0xff) << 8 | v >>> 8 & 0xff); break; }
       case 'stwux': this.st32(eax, r[i.d]); r[i.a] = eax; break;
       case 'stb': this.st8(ea, r[i.d]); break;
       case 'stbu': this.st8(ea, r[i.d]); r[i.a] = ea; break;
