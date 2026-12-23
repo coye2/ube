@@ -95,6 +95,13 @@ export class GXRaster {
   // ---------- vertex format ----------
   layout(fmt) {
     const lo = this.cp[0x50], hi = this.cp[0x60], A = this.cp[0x70 + fmt], B = this.cp[0x80 + fmt], C = this.cp[0x90 + fmt];
+    const lkey = `${lo},${hi},${A},${B},${C}`, cached = (this.layoutCache ??= new Map()).get(lkey);
+    if (cached) return cached;
+    const L0 = this.layoutUncached(lo, hi, A, B, C);
+    this.layoutCache.set(lkey, L0);
+    return L0;
+  }
+  layoutUncached(lo, hi, A, B, C) {
     const L = { attrs: [], size: 0 };
     const add = (kind, desc, extra) => {
       if (!desc) return;
@@ -165,58 +172,113 @@ export class GXRaster {
 
   // ---------- transform ----------
   mtx(row) { const x = this.xf; return (k) => asF(x[row * 4 + k]); }
+  // Per-draw constants (projection, viewport, texgens, channels, lights), so the per-vertex work stays small
+  xfCtx() {
+    const x = this.xf, F = (a) => asF(x[a]);
+    const c = { P: [F(0x1020), F(0x1021), F(0x1022), F(0x1023), F(0x1024), F(0x1025)], ortho: x[0x1026] & 1,
+      vp: [F(0x101a), F(0x101b), F(0x101c), F(0x101d), F(0x101e), F(0x101f)], nt: x[0x103f] & 15, tg: [], ch: [], lights: [], S: this.s };
+    for (let t = 0; t < c.nt; t++) { const info = x[0x1040 + t], post = x[0x1050 + t]; c.tg.push({ proj: (info >>> 1) & 1, src: (info >>> 7) & 31, type: (info >>> 4) & 7, post: (x[0x1012] & 1) ? post & 63 : -1, norm: (post >>> 8) & 1 }); }
+    let needLights = false;
+    for (let k = 0; k < 2; k++) {
+      const ctl = x[0x100e + k], actl = x[0x1010 + k], mat = x[0x100c + k], amb = x[0x100a + k];
+      const ch = { ctl, actl, mat: [mat >>> 24, (mat >>> 16) & 255, (mat >>> 8) & 255, mat & 255], amb: [amb >>> 24, (amb >>> 16) & 255, (amb >>> 8) & 255, amb & 255],
+        mask: ((ctl >>> 2) & 15) | (((ctl >>> 11) & 15) << 4), amask: ((actl >>> 2) & 15) | (((actl >>> 11) & 15) << 4) };
+      if ((ctl & 2) || (actl & 2)) needLights = true;
+      c.ch.push(ch);
+    }
+    if (needLights) for (let i = 0; i < 8; i++) {
+      const b = 0x600 + i * 16, col = x[b + 3];
+      c.lights.push({ col: [col >>> 24, (col >>> 16) & 255, (col >>> 8) & 255, col & 255], a: [F(b + 4), F(b + 5), F(b + 6)], k: [F(b + 7), F(b + 8), F(b + 9)],
+        pos: [F(b + 10), F(b + 11), F(b + 12)], dir: [F(b + 13), F(b + 14), F(b + 15)] });
+    }
+    return c;
+  }
   transform(v) {
-    const m = this.mtx(v.pnmtx), p = v.pos;
-    const ex = m(0) * p[0] + m(1) * p[1] + m(2) * p[2] + m(3);
-    const ey = m(4) * p[0] + m(5) * p[1] + m(6) * p[2] + m(7);
-    const ez = m(8) * p[0] + m(9) * p[1] + m(10) * p[2] + m(11);
-    const P = [0, 1, 2, 3, 4, 5].map((k) => asF(this.xf[0x1020 + k])), ortho = this.xf[0x1026] & 1;
+    const X = this.X ?? (this.X = this.xfCtx()), x = this.xf, p = v.pos, r = v.pnmtx * 4;
+    const ex = asF(x[r]) * p[0] + asF(x[r + 1]) * p[1] + asF(x[r + 2]) * p[2] + asF(x[r + 3]);
+    const ey = asF(x[r + 4]) * p[0] + asF(x[r + 5]) * p[1] + asF(x[r + 6]) * p[2] + asF(x[r + 7]);
+    const ez = asF(x[r + 8]) * p[0] + asF(x[r + 9]) * p[1] + asF(x[r + 10]) * p[2] + asF(x[r + 11]);
+    const P = X.P;
     let cx, cy, cz, cw;
-    if (!ortho) { cx = P[0] * ex + P[1] * ez; cy = P[2] * ey + P[3] * ez; cz = P[4] * ez + P[5]; cw = -ez; }
+    if (!X.ortho) { cx = P[0] * ex + P[1] * ez; cy = P[2] * ey + P[3] * ez; cz = P[4] * ez + P[5]; cw = -ez; }
     else { cx = P[0] * ex + P[1]; cy = P[2] * ey + P[3]; cz = P[4] * ez + P[5]; cw = 1; }
-    // texture coordinates (XF texgen 0x1040+, numtex 0x103f)
-    const nt = this.xf[0x103f] & 15, tc = [];
-    for (let t = 0; t < nt; t++) {
-      const info = this.xf[0x1040 + t], proj = (info >>> 1) & 1, srcRow = (info >>> 7) & 31, type = (info >>> 4) & 7;
-      let s = [0, 0, 1, 1];
-      if (srcRow === 0) s = [p[0], p[1], p[2], 1];
-      else if (srcRow >= 5 && srcRow <= 12) { const q = v.tex[srcRow - 5] ?? [0, 0]; s = [q[0], q[1], 1, 1]; }
-      else if (srcRow === 2 || srcRow === 3) { const c = v.col[srcRow - 2] ?? [255, 255, 255, 255]; s = [c[0] / 255, c[1] / 255, 1, 1]; }
-      if (type !== 0) { tc.push([s[0], s[1], 1]); continue; }
-      const mi = v.texmtx[t], tm = this.mtx(mi);
-      let u = tm(0) * s[0] + tm(1) * s[1] + tm(2) * s[2] + tm(3) * s[3], w = tm(4) * s[0] + tm(5) * s[1] + tm(6) * s[2] + tm(7) * s[3], q = 1;
-      if (proj) q = tm(8) * s[0] + tm(9) * s[1] + tm(10) * s[2] + tm(11) * s[3];
-      // post-transform (dual tex) 0x1050+: matrix in XF 0x500+
-      const post = this.xf[0x1050 + t];
-      if ((this.xf[0x1012] & 1) && post !== undefined) {
-        const pm = (k) => asF(this.xf[0x500 + (post & 63) * 4 + k]), n = (this.xf[0x1050 + t] >>> 8) & 1;
-        let a = u, bq = w, cq = q; if (n) { const l = Math.hypot(a, bq, cq) || 1; a /= l; bq /= l; cq /= l; }
-        u = pm(0) * a + pm(1) * bq + pm(2) * cq + pm(3); w = pm(4) * a + pm(5) * bq + pm(6) * cq + pm(7); q = pm(8) * a + pm(9) * bq + pm(10) * cq + pm(11);
+    const tc = [];
+    for (let t = 0; t < X.nt; t++) {
+      const g = X.tg[t];
+      let s0 = 0, s1 = 0, s2 = 1;
+      if (g.src === 0) { s0 = p[0]; s1 = p[1]; s2 = p[2]; }
+      else if (g.src >= 5 && g.src <= 12) { const q = v.tex[g.src - 5]; if (q) { s0 = q[0]; s1 = q[1]; } }
+      else if (g.src === 1 && v.nrm) { s0 = v.nrm[0]; s1 = v.nrm[1]; s2 = v.nrm[2]; }
+      else if (g.src === 2 || g.src === 3) { const cc = v.col[g.src - 2]; if (cc) { s0 = cc[0] / 255; s1 = cc[1] / 255; } }
+      if (g.type !== 0) { tc.push([s0, s1, 1]); continue; }
+      const m = v.texmtx[t] * 4;
+      let u = asF(x[m]) * s0 + asF(x[m + 1]) * s1 + asF(x[m + 2]) * s2 + asF(x[m + 3]);
+      let w = asF(x[m + 4]) * s0 + asF(x[m + 5]) * s1 + asF(x[m + 6]) * s2 + asF(x[m + 7]), q = 1;
+      if (g.proj) q = asF(x[m + 8]) * s0 + asF(x[m + 9]) * s1 + asF(x[m + 10]) * s2 + asF(x[m + 11]);
+      if (g.post >= 0) {
+        const pm = 0x500 + g.post * 4;
+        let a = u, b = w, cq = q; if (g.norm) { const l = Math.hypot(a, b, cq) || 1; a /= l; b /= l; cq /= l; }
+        u = asF(x[pm]) * a + asF(x[pm + 1]) * b + asF(x[pm + 2]) * cq + asF(x[pm + 3]);
+        w = asF(x[pm + 4]) * a + asF(x[pm + 5]) * b + asF(x[pm + 6]) * cq + asF(x[pm + 7]);
+        q = asF(x[pm + 8]) * a + asF(x[pm + 9]) * b + asF(x[pm + 10]) * cq + asF(x[pm + 11]);
       }
       tc.push([u, w, q || 1]);
     }
-    // colours: channel controls 0x100e/0x100f (lighting off -> source is vertex or material colour)
-    const ch = (k) => {
-      const ctl = this.xf[0x100e + k], actl = this.xf[0x1010 + k];
-      const mat = this.xf[0x100c + k], amb = this.xf[0x100a + k];
-      const vc = v.col[k] ?? [255, 255, 255, 255];
-      const rgb = (ctl & 1) ? [vc[0], vc[1], vc[2]] : [mat >>> 24, (mat >>> 16) & 255, (mat >>> 8) & 255];
-      const a = (actl & 1) ? vc[3] : mat & 255;
-      if (ctl & 2) { const am = (ctl & 0x40) ? [vc[0], vc[1], vc[2]] : [amb >>> 24, (amb >>> 16) & 255, (amb >>> 8) & 255]; return [...rgb.map((x, j) => clamp(x * Math.min(1, am[j] / 255 + 0.6), 0, 255)), a]; } // lighting: rough ambient-ish
-      return [...rgb, a];
+    // lighting needs the view-space normal (normal matrix 0x400 + 3 rows per position matrix)
+    let n = null;
+    if (X.lights.length && v.nrm) {
+      const nr = 0x400 + (v.pnmtx % 32) * 3, nn = v.nrm;
+      const nx = asF(x[nr]) * nn[0] + asF(x[nr + 1]) * nn[1] + asF(x[nr + 2]) * nn[2];
+      const ny = asF(x[nr + 3]) * nn[0] + asF(x[nr + 4]) * nn[1] + asF(x[nr + 5]) * nn[2];
+      const nz = asF(x[nr + 6]) * nn[0] + asF(x[nr + 7]) * nn[1] + asF(x[nr + 8]) * nn[2];
+      const l = Math.hypot(nx, ny, nz) || 1; n = [nx / l, ny / l, nz / l];
+    }
+    const light = (ch, mask, comp4) => {   // GX lighting: ambient + sum over enabled lights of colour * attenuation * diffuse
+      const ctl = comp4 ? ch.actl : ch.ctl, amb = (ctl & 0x40) ? (v.col[comp4 ? 0 : 0] ?? [255, 255, 255, 255]) : ch.amb;
+      const acc = comp4 ? [0, 0, 0, amb[3]] : [amb[0], amb[1], amb[2], 0];
+      const dfn = (ctl >>> 7) & 3, attn = (ctl >>> 9) & 3;
+      for (let i = 0; i < 8; i++) {
+        if (!(mask & (1 << i))) continue;
+        const L = X.lights[i]; if (!L) continue;
+        let lx = L.pos[0] - ex, ly = L.pos[1] - ey, lz = L.pos[2] - ez;
+        const d2 = lx * lx + ly * ly + lz * lz, d = Math.sqrt(d2) || 1; lx /= d; ly /= d; lz /= d;
+        let dif = 1;
+        if (dfn && n) { dif = n[0] * lx + n[1] * ly + n[2] * lz; if (dfn === 2) dif = Math.max(0, dif); }
+        else if (dfn && !n) dif = 1;
+        let at = 1;
+        if (attn === 3) {          // spot: angular * distance attenuation
+          const cs = Math.max(0, -(lx * L.dir[0] + ly * L.dir[1] + lz * L.dir[2]));
+          const ang = Math.max(0, L.a[0] + L.a[1] * cs + L.a[2] * cs * cs), den = L.k[0] + L.k[1] * d + L.k[2] * d2;
+          at = den > 0 ? ang / den : ang;
+        } else if (attn === 1 && n) { // specular (approximation)
+          const h = Math.max(0, n[0] * L.dir[0] + n[1] * L.dir[1] + n[2] * L.dir[2]);
+          const ang = Math.max(0, L.a[0] + L.a[1] * h + L.a[2] * h * h), den = L.k[0] + L.k[1] * h + L.k[2] * h * h;
+          at = den > 0 ? ang / den : ang; dif = dfn ? Math.max(0, n[0] * L.pos[0] + n[1] * L.pos[1] + n[2] * L.pos[2]) > 0 ? 1 : 0 : 1;
+        }
+        const f = dif * at;
+        if (comp4) acc[3] += L.col[3] * f; else { acc[0] += L.col[0] * f; acc[1] += L.col[1] * f; acc[2] += L.col[2] * f; }
+      }
+      return acc.map((q) => clamp(q, 0, 255) / 255);
     };
-    return { cx, cy, cz, cw, tc, c0: ch(0), c1: ch(1) };
+    const chan = (k) => {
+      const ch = X.ch[k], vc = v.col[k] ?? (k === 1 ? v.col[0] : null) ?? [255, 255, 255, 255];
+      const mat = (ch.ctl & 1) ? vc : ch.mat, amat = (ch.actl & 1) ? vc[3] : ch.mat[3];
+      let r0 = mat[0], g0 = mat[1], b0 = mat[2], a0 = amat;
+      if (ch.ctl & 2) { const l = light(ch, ch.mask, false); r0 *= l[0]; g0 *= l[1]; b0 *= l[2]; }
+      if (ch.actl & 2) { const l = light(ch, ch.amask, true); a0 *= l[3]; }
+      return [r0, g0, b0, a0];
+    };
+    return { cx, cy, cz, cw, tc, c0: chan(0), c1: chan(1) };
   }
   toScreen(t) {
-    const vp = [0, 1, 2, 3, 4, 5].map((k) => asF(this.xf[0x101a + k]));
+    const X = this.X ?? (this.X = this.xfCtx()), vp = X.vp, S = X.S;
     const iw = 1 / t.cw, nx = t.cx * iw, ny = t.cy * iw, nz = t.cz * iw;
-    const S = this.s;
     return { x: (vp[3] - 342 + nx * vp[0]) * S, y: (vp[4] - 342 + ny * vp[1]) * S, z: (vp[5] + nz * vp[2]) / 16777215, iw, tc: t.tc, c0: t.c0, c1: t.c1 };
   }
 
   // ---------- primitives ----------
   draw(prim, fmt, L, b, start, count) {
-    this.stats.draws++;
+    this.stats.draws++; this.X = this.xfCtx();
     const vs = [];
     for (let k = 0; k < count; k++) { const v = this.loadVertex(L, b, start + k * L.size); vs.push(this.transform(v)); }
     const tris = [];

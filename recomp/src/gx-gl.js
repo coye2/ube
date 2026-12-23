@@ -1,0 +1,302 @@
+// WebGL2 GX renderer: same command parsing, vertex loading and transforms as GXRaster (CPU), but triangles go to the
+// GPU with a TEV fragment shader (up to 16 stages, 8 textures, konst colours, swap tables, comparison modes, alpha test).
+// The EFB is a framebuffer at `scale` x native resolution; EFB copies to textures stay on the GPU (found by address);
+// EFB copies to the XFB are presented on the canvas. Consecutive draws with the same state are batched.
+import { GXRaster } from './gx-raster.js';
+
+const VS = `#version 300 es
+in vec4 aPos; in vec4 aC0; in vec4 aC1; in vec3 aT0; in vec3 aT1; in vec3 aT2; in vec3 aT3; in vec3 aT4; in vec3 aT5; in vec3 aT6; in vec3 aT7;
+out vec4 vC0; out vec4 vC1; out vec3 vT0; out vec3 vT1; out vec3 vT2; out vec3 vT3; out vec3 vT4; out vec3 vT5; out vec3 vT6; out vec3 vT7;
+void main() { gl_Position = aPos; vC0 = aC0; vC1 = aC1; vT0 = aT0; vT1 = aT1; vT2 = aT2; vT3 = aT3; vT4 = aT4; vT5 = aT5; vT6 = aT6; vT7 = aT7; }`;
+
+const FS = `#version 300 es
+precision highp float; precision highp int;
+in vec4 vC0; in vec4 vC1; in vec3 vT0; in vec3 vT1; in vec3 vT2; in vec3 vT3; in vec3 vT4; in vec3 vT5; in vec3 vT6; in vec3 vT7;
+uniform highp sampler2D uTex[8];
+uniform int uStages; uniform uint uC[16]; uniform uint uA[16]; uniform uint uOrd[16]; uniform uint uKs[16];
+uniform ivec4 uReg[4]; uniform ivec4 uKon[4]; uniform ivec4 uSwap[4]; uniform uint uAlpha; uniform int uConv[8];
+out vec4 oColor;
+vec3 tcoord(uint i) { switch (int(i)) { case 0: return vT0; case 1: return vT1; case 2: return vT2; case 3: return vT3; case 4: return vT4; case 5: return vT5; case 6: return vT6; default: return vT7; } }
+vec4 samp(uint m, vec2 uv) {
+  vec4 c; int cv = uConv[int(m)];
+  if ((cv & 8) != 0) uv.y = 1.0 - uv.y;   // EFB copies are stored bottom-up
+  cv &= 7;
+  switch (int(m)) { case 0: c = texture(uTex[0], uv); break; case 1: c = texture(uTex[1], uv); break; case 2: c = texture(uTex[2], uv); break; case 3: c = texture(uTex[3], uv); break;
+    case 4: c = texture(uTex[4], uv); break; case 5: c = texture(uTex[5], uv); break; case 6: c = texture(uTex[6], uv); break; default: c = texture(uTex[7], uv); }
+  if (cv == 1) { float y = dot(c.rgb, vec3(0.257, 0.504, 0.098)) + 16.0 / 255.0; c = vec4(y); }
+  else if (cv == 2) c = vec4(c.r); else if (cv == 3) c = vec4(c.a); else if (cv == 4) c = vec4(c.g); else if (cv == 5) c = vec4(c.b); else if (cv == 6) c.a = 1.0;
+  return c;
+}
+ivec4 swz(ivec4 c, int t) { ivec4 s = uSwap[t]; return ivec4(c[s.x], c[s.y], c[s.z], c[s.w]); }
+int op(int a, int b, int c, int d, uint sub, uint bias, uint scale, uint clampOn) {
+  a &= 255; b &= 255; c &= 255; int cc = c + (c >> 7);
+  int v = (a * (256 - cc) + b * cc) >> 8;
+  v = sub != 0u ? d - v : d + v;
+  v += bias == 1u ? 128 : bias == 2u ? -128 : 0;
+  v = scale == 3u ? v >> 1 : scale == 1u ? v << 1 : scale == 2u ? v << 2 : v;
+  return clampOn != 0u ? clamp(v, 0, 255) : clamp(v, -1024, 1023);
+}
+ivec3 konstC(uint s) {
+  if (s < 8u) { int f[8] = int[8](255, 223, 191, 159, 128, 96, 64, 32); return ivec3(f[s]); }
+  if (s >= 12u && s < 16u) return uKon[s - 12u].rgb;
+  if (s >= 16u) { int v = uKon[(s - 16u) & 3u][int((s - 16u) >> 2)]; return ivec3(v); }
+  return ivec3(0);
+}
+int konstA(uint s) {
+  if (s < 8u) { int f[8] = int[8](255, 223, 191, 159, 128, 96, 64, 32); return f[s]; }
+  if (s >= 16u) return uKon[(s - 16u) & 3u][int((s - 16u) >> 2)];
+  return 0;
+}
+bool atest(uint f, int a, int r) { switch (int(f)) { case 0: return false; case 1: return a < r; case 2: return a == r; case 3: return a <= r; case 4: return a > r; case 5: return a != r; case 6: return a >= r; default: return true; } }
+void main() {
+  ivec4 R[4]; R[0] = uReg[0]; R[1] = uReg[1]; R[2] = uReg[2]; R[3] = uReg[3];
+  ivec4 c0 = ivec4(round(clamp(vC0, 0.0, 1.0) * 255.0)), c1 = ivec4(round(clamp(vC1, 0.0, 1.0) * 255.0));
+  for (int s = 0; s < 16; s++) {
+    if (s >= uStages) break;
+    uint ord = uOrd[s], ca = uC[s], aa = uA[s], ks = uKs[s];
+    uint chan = (ord >> 7) & 7u;
+    ivec4 ras = chan == 0u ? c0 : chan == 1u ? c1 : ivec4(0);
+    ivec4 tx = ivec4(255);
+    if (((ord >> 6) & 1u) != 0u) { vec3 t = tcoord((ord >> 3) & 7u); tx = ivec4(round(samp(ord & 7u, t.xy / (t.z == 0.0 ? 1.0 : t.z)) * 255.0)); }
+    ivec4 rs = swz(ras, int(aa & 3u)), ts = swz(tx, int((aa >> 2) & 3u));
+    ivec3 kc = konstC(ks & 31u); int ka = konstA((ks >> 5) & 31u);
+    ivec3 cs[16] = ivec3[16](R[0].rgb, ivec3(R[0].a), R[1].rgb, ivec3(R[1].a), R[2].rgb, ivec3(R[2].a), R[3].rgb, ivec3(R[3].a),
+      ts.rgb, ivec3(ts.a), rs.rgb, ivec3(rs.a), ivec3(255), ivec3(128), kc, ivec3(0));
+    int as[8] = int[8](R[0].a, R[1].a, R[2].a, R[3].a, ts.a, rs.a, ka, 0);
+    ivec3 A = cs[(ca >> 12) & 15u], B = cs[(ca >> 8) & 15u], C = cs[(ca >> 4) & 15u], D = cs[ca & 15u];
+    uint cb = (ca >> 16) & 3u, csub = (ca >> 18) & 1u, ccl = (ca >> 19) & 1u, csc = (ca >> 20) & 3u, cd = (ca >> 22) & 3u;
+    ivec3 cr;
+    if (cb == 3u) {
+      uint mode = (csc << 1) | csub;
+      if (mode >= 6u) { for (int j = 0; j < 3; j++) cr[j] = clamp(D[j] + ((csub != 0u ? A[j] == B[j] : A[j] > B[j]) ? C[j] : 0), 0, 255); }
+      else {
+        int pa = mode < 2u ? A.r : mode < 4u ? (A.r | (A.g << 8)) : (A.r | (A.g << 8) | (A.b << 16));
+        int pb = mode < 2u ? B.r : mode < 4u ? (B.r | (B.g << 8)) : (B.r | (B.g << 8) | (B.b << 16));
+        bool t = (mode & 1u) != 0u ? pa == pb : pa > pb;
+        cr = clamp(D + (t ? C : ivec3(0)), 0, 255);
+      }
+    } else cr = ivec3(op(A.r, B.r, C.r, D.r, csub, cb, csc, ccl), op(A.g, B.g, C.g, D.g, csub, cb, csc, ccl), op(A.b, B.b, C.b, D.b, csub, cb, csc, ccl));
+    int aA = as[(aa >> 13) & 7u], aB = as[(aa >> 10) & 7u], aC = as[(aa >> 7) & 7u], aD = as[(aa >> 4) & 7u];
+    uint ab = (aa >> 16) & 3u, asub = (aa >> 18) & 1u, acl = (aa >> 19) & 1u, asc = (aa >> 20) & 3u, ad = (aa >> 22) & 3u;
+    int ar = ab == 3u ? clamp(aD + ((asub != 0u ? aA == aB : aA > aB) ? aC : 0), 0, 255) : op(aA, aB, aC, aD, asub, ab, asc, acl);
+    R[cd].rgb = cr; R[ad].a = ar;
+  }
+  ivec4 o = clamp(R[0], 0, 255);
+  uint at = uAlpha; int r0 = int(at & 255u), r1 = int((at >> 8) & 255u);
+  bool p0 = atest((at >> 16) & 7u, o.a, r0), p1 = atest((at >> 19) & 7u, o.a, r1);
+  uint lg = (at >> 22) & 3u;
+  bool pass = lg == 0u ? (p0 && p1) : lg == 1u ? (p0 || p1) : lg == 2u ? (p0 != p1) : (p0 == p1);
+  if (!pass) discard;
+  oColor = vec4(o) / 255.0;
+}`;
+
+const BLIT_VS = `#version 300 es
+in vec2 aP; out vec2 vUV; uniform vec4 uRect;
+void main() { vUV = uRect.xy + (aP * 0.5 + 0.5) * uRect.zw; gl_Position = vec4(aP, 0.0, 1.0); }`;
+const BLIT_FS = `#version 300 es
+precision highp float; in vec2 vUV; uniform sampler2D uSrc; out vec4 o;
+void main() { o = vec4(texture(uSrc, vUV).rgb, 1.0); }`;
+
+const FLOATS = 4 + 4 + 4 + 8 * 3;   // clip pos, c0, c1, 8 texcoords (u, v, q)
+
+export class GXGL extends GXRaster {
+  constructor(ram, state, gl, { scale = 1 } = {}) {
+    super(ram, state, { scale });
+    this.color = new Uint8Array(4); this.depth = new Float32Array(1);   // the EFB lives on the GPU
+    this.gl = gl;
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
+    this.prog = prog(VS, FS); this.blit = prog(BLIT_VS, BLIT_FS);
+    const P = this.prog; gl.useProgram(P);
+    this.u = {}; for (const n of ['uStages', 'uC', 'uA', 'uOrd', 'uKs', 'uReg', 'uKon', 'uSwap', 'uAlpha', 'uConv', 'uTex']) this.u[n] = gl.getUniformLocation(P, n);
+    gl.uniform1iv(this.u.uTex, [0, 1, 2, 3, 4, 5, 6, 7]);
+    this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
+    this.vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+    const attr = (name, size, off) => { const l = gl.getAttribLocation(P, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, FLOATS * 4, off * 4); };
+    attr('aPos', 4, 0); attr('aC0', 4, 4); attr('aC1', 4, 8); for (let t = 0; t < 8; t++) attr('aT' + t, 3, 12 + 3 * t);
+    this.blitVao = gl.createVertexArray(); gl.bindVertexArray(this.blitVao);
+    const bb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const bl = gl.getAttribLocation(this.blit, 'aP'); gl.enableVertexAttribArray(bl); gl.vertexAttribPointer(bl, 2, gl.FLOAT, false, 0, 0);
+    // EFB
+    this.efbColor = this.newTex(this.W, this.H);
+    this.efbDepth = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, this.efbDepth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, this.W, this.H);
+    this.fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.efbColor, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.efbDepth);
+    this.copyFbo = gl.createFramebuffer();
+    this.glTex = new Map(); this.efbTexGL = new Map();
+    this.batch = { key: null, data: new Float32Array(FLOATS * 65536), n: 0 };
+    this.white = this.newTex(1, 1, new Uint8Array([255, 255, 255, 255]));
+    this.presented = 0;
+  }
+  newTex(w, h, px = null, { repeatS = false, repeatT = false, mirrorS = false, mirrorT = false, linear = false } = {}) {
+    const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const wrap = (rep, mir) => (mir ? gl.MIRRORED_REPEAT : rep ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap(repeatS, mirrorS)); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap(repeatT, mirrorT));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
+    return t;
+  }
+  reset(state) { super.reset(state); this.batch.key = null; this.batch.n = 0; }
+
+  // texture unit -> { tex, conv }
+  glTexture(map) {
+    const u = map & 3, hi = map >= 4 ? 0x20 : 0, gl = this.gl;
+    const mode0 = this.bp[0x80 + hi + u], img0 = this.bp[0x88 + hi + u], img3 = this.bp[0x94 + hi + u], tlut = this.bp[0x98 + hi + u];
+    const w = (img0 & 0x3ff) + 1, h = ((img0 >>> 10) & 0x3ff) + 1, fmt = (img0 >>> 20) & 15, addr = (img3 & 0xffffff) << 5;
+    const opts = { repeatS: (mode0 & 3) === 1, mirrorS: (mode0 & 3) === 2, repeatT: ((mode0 >>> 2) & 3) === 1, mirrorT: ((mode0 >>> 2) & 3) === 2, linear: !!(mode0 & 0x10) };
+    const ec = this.efbTexGL.get(addr);
+    if (ec) {
+      const k = `${mode0}`;
+      if (ec.mode !== k) { gl.bindTexture(gl.TEXTURE_2D, ec.tex); const wrap = (r, m) => (m ? gl.MIRRORED_REPEAT : r ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap(opts.repeatS, opts.mirrorS)); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap(opts.repeatT, opts.mirrorT)); ec.mode = k; }
+      return { tex: ec.tex, conv: ec.conv, key: 'e' + addr };
+    }
+    // a cheap content hash of the first bytes catches textures rewritten in RAM
+    let hsh = 0; const base = addr & 0x1ffffff; for (let k = 0; k < 64; k += 4) hsh = (hsh * 31 + ((this.ram[base + k] << 24) | (this.ram[base + k + 1] << 16) | (this.ram[base + k + 2] << 8) | this.ram[base + k + 3])) | 0;
+    const key = `${addr}:${w}:${h}:${fmt}:${tlut}:${mode0}:${hsh}`;
+    let t = this.glTex.get(key);
+    if (!t) {
+      const d = this.decodeTexture(addr, w, h, fmt, tlut, mode0);
+      t = { tex: this.newTex(w, h, d.px, opts), conv: 0, key };
+      this.glTex.set(key, t);
+      if (this.glTex.size > 800) { const [k0, v0] = this.glTex.entries().next().value; gl.deleteTexture(v0.tex); this.glTex.delete(k0); }
+    }
+    return t;
+  }
+
+  draw(prim, fmt, L, b, start, count) {
+    this.stats.draws++; this.X = this.xfCtx();
+    const tris = [];
+    if (prim === 0x80 || prim === 0x88) for (let k = 0; k + 3 < count; k += 4) tris.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    else if (prim === 0x90) for (let k = 0; k + 2 < count; k += 3) tris.push(k, k + 1, k + 2);
+    else if (prim === 0x98) for (let k = 0; k + 2 < count; k++) k & 1 ? tris.push(k + 1, k, k + 2) : tris.push(k, k + 1, k + 2);
+    else if (prim === 0xa0) for (let k = 1; k + 1 < count; k++) tris.push(0, k, k + 1);
+    else return;
+    const vs = [];
+    for (let k = 0; k < count; k++) vs.push(this.toScreen(this.transform(this.loadVertex(L, b, start + k * L.size))));
+    const key = this.stateKey();
+    if (key !== this.batch.key) { this.flush(); this.batch.key = key; this.batchState = this.captureState(); }
+    const cull = (this.bp[0x00] >>> 14) & 3, B = this.batch, W = this.W, H = this.H;
+    if (cull === 3) return;
+    for (let k = 0; k < tris.length; k += 3) {
+      const a = vs[tris[k]], bq = vs[tris[k + 1]], c = vs[tris[k + 2]];
+      if (!(a.iw > 0 && bq.iw > 0 && c.iw > 0) || !isFinite(a.x + bq.x + c.x + a.y + bq.y + c.y)) continue;
+      const area = (bq.x - a.x) * (c.y - a.y) - (c.x - a.x) * (bq.y - a.y);
+      if ((cull === 1 && area > 0) || (cull === 2 && area < 0)) continue;
+      if (B.n + 3 > 65536) { this.flush(); }
+      for (const p of [a, bq, c]) {
+        const o = B.n++ * FLOATS, d = B.data, w = 1 / p.iw;
+        d[o] = (p.x / W * 2 - 1) * w; d[o + 1] = (1 - p.y / H * 2) * w; d[o + 2] = (Math.min(1, Math.max(0, p.z)) * 2 - 1) * w; d[o + 3] = w;
+        for (let j = 0; j < 4; j++) { d[o + 4 + j] = p.c0[j] / 255; d[o + 8 + j] = p.c1[j] / 255; }
+        for (let t = 0; t < 8; t++) { const tc = p.tc[t]; d[o + 12 + 3 * t] = tc ? tc[0] : 0; d[o + 13 + 3 * t] = tc ? tc[1] : 0; d[o + 14 + 3 * t] = tc ? tc[2] : 1; }
+      }
+      this.stats.tris++;
+    }
+  }
+  stateKey() {
+    const bp = this.bp, n = ((bp[0x00] >>> 10) & 15) + 1;
+    let k = `${bp[0x00]},${bp[0x40]},${bp[0x41]},${bp[0x20]},${bp[0x21]},${bp[0x59]},${bp[0xf3]}`;
+    for (let s = 0; s < n; s++) k += `|${bp[0xc0 + 2 * s]},${bp[0xc1 + 2 * s]}`;
+    for (let r = 0x28; r < 0x30; r++) k += ',' + bp[r];
+    for (let r = 0xf6; r < 0xfe; r++) k += ',' + bp[r];
+    for (let r = 0; r < 4; r++) k += ',' + this.tregs[r].join(':') + ',' + this.kregs[r].join(':');
+    for (let m = 0; m < 4; m++) k += `,${bp[0x80 + m]},${bp[0x88 + m]},${bp[0x94 + m]},${bp[0x98 + m]},${bp[0xa0 + m]},${bp[0xa8 + m]},${bp[0xb4 + m]},${bp[0xb8 + m]}`;
+    return k;
+  }
+  captureState() {
+    const bp = this.bp, n = ((bp[0x00] >>> 10) & 15) + 1, st = { n, C: [], A: [], O: [], K: [], tex: [] };
+    const used = new Set();
+    for (let s = 0; s < n; s++) {
+      const ord = bp[0x28 + (s >> 1)] >>> ((s & 1) * 12), texmap = ord & 7, texcoord = (ord >>> 3) & 7, texen = (ord >>> 6) & 1, chan = (ord >>> 7) & 7;
+      const kselW = bp[0xf6 + (s >> 1)] >>> ((s & 1) * 10);
+      st.C.push(bp[0xc0 + 2 * s]); st.A.push(bp[0xc1 + 2 * s]); st.O.push(texmap | (texcoord << 3) | (texen << 6) | (chan << 7)); st.K.push(((kselW >>> 4) & 31) | (((kselW >>> 9) & 31) << 5));
+      if (texen) used.add(texmap);
+    }
+    for (let m = 0; m < 8; m++) st.tex[m] = used.has(m) ? this.glTexture(m) : null;
+    st.swap = [0, 1, 2, 3].map((t) => { const lo = bp[0xf6 + 2 * t], hi = bp[0xf7 + 2 * t]; return [lo & 3, (lo >>> 2) & 3, hi & 3, (hi >>> 2) & 3]; });
+    st.reg = this.tregs.map((r) => r.slice()); st.kon = this.kregs.map((r) => r.slice());
+    st.alpha = bp[0xf3]; st.z = bp[0x40]; st.blend = bp[0x41];
+    const sc0 = bp[0x20], sc1 = bp[0x21], soff = bp[0x59], S = this.s;
+    const offx = ((soff & 0x3ff) << 1) - 342, offy = (((soff >>> 10) & 0x3ff) << 1) - 342;
+    const x0 = Math.max(0, Math.floor(((sc0 >>> 12 & 0x7ff) - 342 - offx) * S)), y0 = Math.max(0, Math.floor(((sc0 & 0x7ff) - 342 - offy) * S));
+    const x1 = Math.min(this.W, Math.ceil(((sc1 >>> 12 & 0x7ff) - 342 - offx + 1) * S)), y1 = Math.min(this.H, Math.ceil(((sc1 & 0x7ff) - 342 - offy + 1) * S));
+    st.scissor = [x0, this.H - y1, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
+    return st;
+  }
+  flush() {
+    const B = this.batch, gl = this.gl, st = this.batchState;
+    if (!B.n || !st) { B.n = 0; return; }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.viewport(0, 0, this.W, this.H);
+    gl.useProgram(this.prog); gl.bindVertexArray(this.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, B.data.subarray(0, B.n * FLOATS), gl.STREAM_DRAW);
+    const u = this.u, pad = (a, n, f = 0) => { const r = a.slice(0, n); while (r.length < n) r.push(f); return r; };
+    gl.uniform1i(u.uStages, st.n);
+    gl.uniform1uiv(u.uC, pad(st.C, 16)); gl.uniform1uiv(u.uA, pad(st.A, 16)); gl.uniform1uiv(u.uOrd, pad(st.O, 16)); gl.uniform1uiv(u.uKs, pad(st.K, 16));
+    gl.uniform4iv(u.uReg, st.reg.flat()); gl.uniform4iv(u.uKon, st.kon.flat()); gl.uniform4iv(u.uSwap, st.swap.flat());
+    gl.uniform1ui(u.uAlpha, st.alpha >>> 0);
+    gl.uniform1iv(u.uConv, st.tex.map((t) => (t ? t.conv : 0)));
+    for (let m = 0; m < 8; m++) { gl.activeTexture(gl.TEXTURE0 + m); gl.bindTexture(gl.TEXTURE_2D, st.tex[m] ? st.tex[m].tex : this.white); }
+    // depth
+    const z = st.z;
+    if (z & 1) { gl.enable(gl.DEPTH_TEST); gl.depthFunc([gl.NEVER, gl.LESS, gl.EQUAL, gl.LEQUAL, gl.GREATER, gl.NOTEQUAL, gl.GEQUAL, gl.ALWAYS][(z >>> 1) & 7]); gl.depthMask(!!((z >>> 4) & 1)); }
+    else { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); }
+    // blending / colour writes
+    const bm = st.blend;
+    gl.colorMask(!!(bm & 8), !!(bm & 8), !!(bm & 8), !!(bm & 16));
+    if (bm & 1) {
+      const F = [gl.ZERO, gl.ONE, null, null, gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.DST_ALPHA, gl.ONE_MINUS_DST_ALPHA];
+      const sf = (bm >>> 8) & 7, df = (bm >>> 5) & 7;
+      gl.enable(gl.BLEND);
+      if ((bm >>> 11) & 1) { gl.blendEquation(gl.FUNC_REVERSE_SUBTRACT); gl.blendFunc(gl.ONE, gl.ONE); }
+      else { gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(sf === 2 ? gl.DST_COLOR : sf === 3 ? gl.ONE_MINUS_DST_COLOR : F[sf], df === 2 ? gl.SRC_COLOR : df === 3 ? gl.ONE_MINUS_SRC_COLOR : F[df]); }
+    } else gl.disable(gl.BLEND);
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(...st.scissor);
+    gl.drawArrays(gl.TRIANGLES, 0, B.n);
+    B.n = 0;
+  }
+
+  efbCopy(v) {
+    this.flush();
+    this.stats.copies++;
+    const gl = this.gl, toXfb = (v >>> 14) & 1, clear = (v >>> 11) & 1;
+    const src = this.bp[0x49], size = this.bp[0x4a], S = this.s;
+    const x0 = Math.floor((src & 0x3ff) * S), y0 = Math.floor(((src >>> 10) & 0x3ff) * S);
+    const w = Math.max(1, Math.min(this.W - x0, Math.round(((size & 0x3ff) + 1) * S))), h = Math.max(1, Math.min(this.H - y0, Math.round((((size >>> 10) & 0x3ff) + 1) * S)));
+    if (toXfb) { this.present(x0, y0, w, h); this.frames.push({ w, h }); }
+    else {
+      const fmt = (v >>> 3) & 15, real = (fmt >> 1) | ((fmt & 1) << 3), inten = (v >>> 15) & 1, dst = (this.bp[0x4b] & 0xffffff) << 5;
+      let e = this.efbTexGL.get(dst);
+      if (!e || e.w !== w || e.h !== h) { if (e) gl.deleteTexture(e.tex); e = { tex: this.newTex(w, h, null, { linear: true }), w, h, mode: null }; this.efbTexGL.set(dst, e); }
+      e.conv = 8 | (inten && real <= 3 ? 1 : (real === 0 || real === 1 || real === 8) ? 2 : real === 7 ? 3 : real === 9 ? 4 : real === 10 ? 5 : real === 4 ? 6 : 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.bindTexture(gl.TEXTURE_2D, e.tex);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, x0, this.H - y0 - h, w, h);
+      // texture rows are bottom-up like the EFB copy, and the GX texture space is top-down: flip via sampling (texcoords use 1-v)
+      e.flipY = true;
+      if (this.efbTexGL.size > 64) { const [k0, v0] = this.efbTexGL.entries().next().value; gl.deleteTexture(v0.tex); this.efbTexGL.delete(k0); }
+    }
+    if (clear) {
+      const cAR = this.bp[0x4f], cGB = this.bp[0x50], zc = (this.bp[0x51] & 0xffffff) / 16777215;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(x0, this.H - y0 - h, w, h);
+      gl.colorMask(true, true, true, true); gl.depthMask(true);
+      gl.clearColor((cAR & 255) / 255, ((cGB >>> 8) & 255) / 255, (cGB & 255) / 255, ((cAR >>> 8) & 255) / 255);
+      gl.clearDepth(zc); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    }
+  }
+  present(x0, y0, w, h) {
+    const gl = this.gl, cv = gl.canvas;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+    gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.colorMask(true, true, true, true);
+    gl.useProgram(this.blit); gl.bindVertexArray(this.blitVao);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.efbColor);
+    gl.uniform1i(gl.getUniformLocation(this.blit, 'uSrc'), 0);
+    gl.uniform4f(gl.getUniformLocation(this.blit, 'uRect'), x0 / this.W, 1 - (y0 + h) / this.H, w / this.W, h / this.H);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.presented++;
+  }
+  // the TEV/texture lookups above use the CPU path only for decoding; per-pixel work is on the GPU
+  prepareTev() {}
+}
