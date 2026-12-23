@@ -162,7 +162,7 @@ static void page_game(bool launcher) {
 static void page_about() {
   para("Nagi (\u51ea) is the calm when the wind drops. It is a native PC port made by recompiling the game from your own disc. It contains no game files and is not connected to Nintendo.");
   para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). Function names come from the zeldaret/tww decompilation. Font: Zen Maru Gothic (SIL Open Font License).");
-  para("Nagi is free software under the GNU GPL, version 2: github.com/coye2/ube, branch recomp.");
+  para("Nagi is free software under the GNU GPL, version 2 or later: github.com/coye2/nagi");
 }
 static bool nav(const char *t, bool on, bool big, ImVec2 size) {
   const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::PushID(t); const bool hit = ImGui::InvisibleButton("n", size, ImGuiButtonFlags_EnableNav); const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused(); ImGui::PopID(); ImDrawList *d = ImGui::GetWindowDrawList();
