@@ -216,9 +216,15 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - Wanted by the owner: everything Nagi has, HD textures with Real-ESRGAN, online co-op through Cloudflare (host streams, guest in a browser). They have one controller: player 2 = keyboard or a remote phone.
 - `test/native-hw.mjs` differs from `src/hw.js` since c5d58f6 (phone sound changes); not a PC fault.
 
+### Magma HD textures (done, checked on the PC in the first level: 59 fps, 868 pictures in 47 s on the GTX 1650)
+- `toshi()` in `tools/hd-pack.mjs` reads the disc's `.ttl` files (layout in its comment; `TOSHI` = kind -> GX format and palette format; 0x30b/0x30c/0x30e are inferred from the numbering, not seen in the game yet).
+- 0x310/0x30d have two IA8 palettes (alpha+red, green+blue) that the game joins: enlarged as one picture, saved as two.
+- `game.exe --seen <file>` (`gxa_seen`) writes every texture the game draws with; the pack maker adds what the .ttl files lack at the next setup run.
+- `pc-run.ps1`: `textures-made/running.txt` marks a run with HD textures; if it is still there next time, they are switched off (`off.txt`) and the Windows error log is sent.
+
 ### Magma widescreen (done, checked on the PC in the first level)
 - `HOOKS` in `tools/native-gen.mjs` wraps the game's SetProjectionParams (7f17e114) with `toshi_projection` (`runtime.c`): the camera and what it leaves out as off screen are widened together (`cam_wide`).
 - Menus: 3D that stays clear of the sides (`gxa_backdrop`) is zoomed evenly (`cam_zoom`) until it fills the width. Tilted full-width panels are narrowed, not taken for backdrops.
 - `gxa_corners`: in levels, flat drawing in the corners goes to the sides; off while a wide panel (menu, message) is open.
 - Videos with black bars are enlarged until they fill the window (`video_bar`, `ui_picture`). Screenshots of videos show the raw frame, not the zoom.
-- Not checked yet: pause menu, two players (split-screen), later levels.
+- Tilted panel seen correct on the PC. Not checked yet: pause menu, two players (split-screen), later levels.
