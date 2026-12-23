@@ -65,3 +65,35 @@ console.log('gx tests OK');
   if (g.bp[0x28] !== 0x6) throw new Error('bp mask ' + g.bp[0x28].toString(16));
   console.log('capture tests OK');
 }
+{ // SI: ID on port 1, no answer on port 2, polling with the page's controller state
+  const gxmem = new Uint8Array(0x440000), h = new Hardware({ gxmem }), P = new Int32Array(gxmem.buffer, 0x9f00, 7);
+  h.write(0xcc003004, 4, 8);                                            // PI mask: SI
+  h.write(0xcc006480, 4, 0x00000000);                                   // command 0x00 (ID)
+  h.write(0xcc006434, 4, 0x40000000 | (3 << 8) | (1 << 16) | 1);        // TCINTMSK, in 3, out 1, ch 0, TSTART
+  if ((h.word(0xcc006480) >>> 8) !== 0x090000 || !(h.pending() & 8)) throw new Error('si id ' + h.word(0xcc006480).toString(16));
+  h.write(0xcc006434, 4, 0x80000000 | 0x40000000);                      // ack
+  if (h.pending()) throw new Error('si ack');
+  h.write(0xcc006434, 4, 0x40000000 | (3 << 8) | (1 << 16) | (1 << 1) | 1); // port 2
+  if (!(h.word(0xcc006434) & 0x08000000) || !(h.word(0xcc006438) & 0x00080000)) throw new Error('si norep');
+  P[0] = 0x0100; P[1] = 0xff; P[2] = 0x80;                              // A + stick right
+  h.write(0xcc006400, 4, 0x00400300); h.write(0xcc006430, 4, 0x80);    // poll port 1
+  h.update(0); h.update(17);
+  if (!(h.word(0xcc006438) & 0x20000000)) throw new Error('si rdst');
+  const hi = h.read(0xcc006404, 4) >>> 0;
+  if (hi !== 0x0180ff80) throw new Error('si poll ' + hi.toString(16));
+  if (h.word(0xcc006438) & 0x20000000) throw new Error('si rdst clear');
+  console.log('si tests OK');
+}
+{ // live frames for the on-screen renderer: record after one screen copy, publish at the next, wait while the renderer is busy
+  const gxmem = new Uint8Array(0x440000), h = new Hardware({ gxmem }), g = h.gx, L = g.live;
+  const w8 = (v) => h.write(0xcc008000, 1, v), w32 = (v) => h.write(0xcc008000, 4, v >>> 0);
+  L[3] = 1;
+  w8(0x61); w32(0x52004000);                                // copy 1: start recording
+  w8(0x08); w8(0x50); w32(0x200); w8(0x61); w32(0x52004000); // copy 2: publish
+  if (L[0] !== 2 || L[2] !== 1 || L[1] !== 11) throw new Error(`live publish ${L[0]} ${L[2]} ${L[1]}`);
+  w8(0x61); w32(0x52004000);                                // renderer still busy: nothing new
+  if (L[2] !== 1) throw new Error('live busy');
+  L[0] = 0; w8(0x61); w32(0x52004000);                      // renderer done: record again
+  if (L[0] !== 1) throw new Error('live restart');
+  console.log('live frame tests OK');
+}

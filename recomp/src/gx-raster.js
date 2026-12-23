@@ -13,17 +13,26 @@ const COLOR = [2, 3, 4, 2, 3, 4, 0, 0];
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
 export class GXRaster {
-  constructor(ram, state = null) {
+  constructor(ram, state = null, { scale = 1 } = {}) {
+    this.s = scale;
     this.ram = ram;                                       // Uint8Array of main RAM (phys 0..)
     this.cp = new Uint32Array(256); this.bp = new Uint32Array(256); this.xf = new Uint32Array(0x1100);
     if (state) { const s = new Uint32Array(state.buffer, state.byteOffset, state.length >> 2); this.cp.set(s.subarray(0, 256)); this.bp.set(s.subarray(256, 512)); this.xf.set(s.subarray(512, 512 + 0x1100)); }
-    this.W = 640; this.H = 528;
+    this.W = Math.round(640 * scale); this.H = Math.round(528 * scale);
     this.color = new Uint8Array(this.W * this.H * 4); this.depth = new Float32Array(this.W * this.H).fill(1);
     this.tmem = new Uint8Array(0x100000);
     this.frames = []; this.log = []; this.stats = { draws: 0, tris: 0, pixels: 0, copies: 0, unknown: 0 };
     this.texCache = new Map();
     this.tregs = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]; this.kregs = [[255, 255, 255, 255], [255, 255, 255, 255], [255, 255, 255, 255], [255, 255, 255, 255]];
     for (let k = 0xe0; k < 0xe8; k++) this.tevRegWrite(k, this.bp[k]);
+  }
+  // Start a new frame from a register snapshot; the EFB and the texture cache carry over (as on hardware)
+  reset(state) {
+    const s = new Uint32Array(state.buffer, state.byteOffset, state.length >> 2);
+    this.cp.set(s.subarray(0, 256)); this.bp.set(s.subarray(256, 512)); this.xf.set(s.subarray(512, 512 + 0x1100));
+    for (let k = 0xe0; k < 0xe8; k++) this.tevRegWrite(k, this.bp[k]);
+    this.frames = []; this.log = []; this.stats = { draws: 0, tris: 0, pixels: 0, copies: 0, unknown: 0 };
+    if (this.texCache.size > 512) this.texCache.clear();
   }
   // TEV colour / konst registers share addresses 0xE0-0xE7 (bit 23 selects konst); keep both copies
   tevRegWrite(reg, v) {
@@ -200,7 +209,8 @@ export class GXRaster {
   toScreen(t) {
     const vp = [0, 1, 2, 3, 4, 5].map((k) => asF(this.xf[0x101a + k]));
     const iw = 1 / t.cw, nx = t.cx * iw, ny = t.cy * iw, nz = t.cz * iw;
-    return { x: vp[3] - 342 + nx * vp[0], y: vp[4] - 342 + ny * vp[1], z: (vp[5] + nz * vp[2]) / 16777215, iw, tc: t.tc, c0: t.c0, c1: t.c1 };
+    const S = this.s;
+    return { x: (vp[3] - 342 + nx * vp[0]) * S, y: (vp[4] - 342 + ny * vp[1]) * S, z: (vp[5] + nz * vp[2]) / 16777215, iw, tc: t.tc, c0: t.c0, c1: t.c1 };
   }
 
   // ---------- primitives ----------
@@ -225,8 +235,9 @@ export class GXRaster {
     this.stats.tris++;
     const sc0 = this.bp[0x20], sc1 = this.bp[0x21], soff = this.bp[0x59];
     const offx = ((soff & 0x3ff) << 1) - 342, offy = (((soff >>> 10) & 0x3ff) << 1) - 342;
-    const sx0 = Math.max(0, (sc0 >>> 12 & 0x7ff) - 342 - offx), sy0 = Math.max(0, (sc0 & 0x7ff) - 342 - offy);
-    const sx1 = Math.min(this.W - 1, (sc1 >>> 12 & 0x7ff) - 342 - offx), sy1 = Math.min(this.H - 1, (sc1 & 0x7ff) - 342 - offy);
+    const S = this.s;
+    const sx0 = Math.max(0, Math.floor(((sc0 >>> 12 & 0x7ff) - 342 - offx) * S)), sy0 = Math.max(0, Math.floor(((sc0 & 0x7ff) - 342 - offy) * S));
+    const sx1 = Math.min(this.W - 1, Math.ceil(((sc1 >>> 12 & 0x7ff) - 342 - offx + 1) * S) - 1), sy1 = Math.min(this.H - 1, Math.ceil(((sc1 & 0x7ff) - 342 - offy + 1) * S) - 1);
     const minx = Math.max(sx0, Math.floor(Math.min(a.x, b.x, c.x))), maxx = Math.min(sx1, Math.ceil(Math.max(a.x, b.x, c.x)));
     const miny = Math.max(sy0, Math.floor(Math.min(a.y, b.y, c.y))), maxy = Math.min(sy1, Math.ceil(Math.max(a.y, b.y, c.y)));
     if (minx > maxx || miny > maxy) return;
@@ -401,7 +412,8 @@ export class GXRaster {
     this.stats.copies++;
     const toXfb = (v >>> 14) & 1, clear = (v >>> 11) & 1;
     const src = this.bp[0x49], size = this.bp[0x4a];
-    const x0 = src & 0x3ff, y0 = (src >>> 10) & 0x3ff, w = (size & 0x3ff) + 1, h = ((size >>> 10) & 0x3ff) + 1;
+    const S = this.s, x0 = Math.floor((src & 0x3ff) * S), y0 = Math.floor(((src >>> 10) & 0x3ff) * S);
+    const w = Math.min(this.W - x0, Math.round(((size & 0x3ff) + 1) * S)), h = Math.min(this.H - y0, Math.round((((size >>> 10) & 0x3ff) + 1) * S));
     if (toXfb) {
       const img = new Uint8Array(w * h * 4);
       for (let y = 0; y < h; y++) img.set(this.color.subarray(((y0 + y) * this.W + x0) * 4, ((y0 + y) * this.W + x0 + w) * 4), y * w * 4);

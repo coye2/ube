@@ -5,7 +5,7 @@ import { execSync } from 'node:child_process';
 let build = 'dev'; try { build = execSync('git rev-parse --short HEAD', { cwd: new URL('..', import.meta.url) }).toString().trim(); } catch {}
 build += ' · ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const root = new URL('..', import.meta.url);
-const files = ['index.html', 'worker.js', 'thread-worker.js', 'lab-worker.js', 'manifest.webmanifest', 'sw.js',
+const files = ['index.html', 'worker.js', 'thread-worker.js', 'gpu-worker.js', 'lab-worker.js', 'manifest.webmanifest', 'sw.js',
   ...readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js')).map((f) => 'src/' + f),
   'test/suite.js', 'test/asm.js', 'test/threads-prog.js', 'test/fixture.iso'].filter((f) => existsSync(new URL(f, root)));
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', webmanifest: 'application/manifest+json', iso: 'application/octet-stream' };

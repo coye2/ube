@@ -6,10 +6,11 @@ import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
 import { exportCode, uploadFile } from './src/export.js';
-import { phys } from './src/ppc.js';
+import { phys, GXS_BASE, GXS_PAD } from './src/ppc.js';
 
 const post = (m) => self.postMessage(m);
 const SECONDS = 20;
+let padView = null;   // controller state shared with the game threads (see Hardware.pad)
 
 async function storedGame() {
   const dir = await navigator.storage.getDirectory();
@@ -33,6 +34,7 @@ async function saveGame(file) {
 }
 
 self.onmessage = async ({ data }) => {
+  if (data.pad) { padView?.set(data.pad); return; }
   try {
     if (data.forget) { const dir = await navigator.storage.getDirectory(); await dir.removeEntry('game.bin').catch(() => {}); post({ forgotten: true }); return; }
     if (data.exportCode) {
@@ -57,11 +59,17 @@ self.onmessage = async ({ data }) => {
     } });
     let probe = null;
     if (disc) {
-      post({ status: `Booting ${name} for ${SECONDS} seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
+      post({ status: data.play ? `Starting ${name}…` : `Booting ${name} for ${SECONDS} seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
       await setupLowMemory(rt, disc, header);
       if (threads) {
         if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 900);
-        probe = await runThreaded(rt, info.entry, { seconds: data.capture ? 90 : SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,
+        padView = new Int32Array(rt.memory.buffer, GXS_BASE + GXS_PAD, 7);
+        if (data.canvas) {   // on-screen renderer
+          const gpu = new Worker(new URL('./gpu-worker.js', import.meta.url), { type: 'module' });
+          gpu.onmessage = ({ data: m }) => post({ gpu: m });
+          gpu.postMessage({ memory: rt.memory, canvas: data.canvas, scale: data.scale ?? 0.5 }, [data.canvas]);
+        }
+        probe = await runThreaded(rt, info.entry, { seconds: data.play ? 6 * 3600 : data.capture ? 90 : SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,
           spawn: () => new Worker(new URL('./thread-worker.js', import.meta.url), { type: 'module' }) });
       } else {
         const frs = new FileReaderSync();
