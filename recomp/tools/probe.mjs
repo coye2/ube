@@ -56,7 +56,7 @@ const arg = (v) => (v === null ? '?' : str(v) !== null ? JSON.stringify(str(v)) 
 const NAME = /^[A-Z][A-Za-z0-9_:<>]{2,48}$/, out = (t) => console.log(t), cap = (l, n) => { l.slice(0, n).forEach((x) => out('  ' + x)); if (l.length > n) out(`  ... ${l.length - n} more`); };
 out(`${id}: ${list.length} functions, r13 ${hx(sda[0])} r2 ${hx(sda[1])}, ${calls.length} calls, ${uses.size} addresses used`);
 for (const line of readFileSync(ask, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#') && l !== 'only')) {
-  const [cmd, a1, a2] = line.split(/\s+/), rest = line.slice(cmd.length).trim(), at = parseInt(a1, 16) >>> 0; out(`\n== ${line}`);
+  const [cmd, a1, a2] = line.replace(/\b(\w+)::(v[0-9a-f]+|create|ctor)\b/g, (m, c, f) => { const k = byName.get(c); return !k ? m : hx(f === 'create' ? k.create : f === 'ctor' ? k.ctor : slots(k.vt).find(([o]) => o === parseInt(f.slice(1), 16))?.[1] ?? 0); }).split(/\s+/), rest = line.slice(cmd.length).trim(), at = parseInt(a1, 16) >>> 0; out(`\n== ${line}`);
   try {
     if (cmd === 'classes') { const by = new Map(); for (const c of calls) c.r.forEach((v, k) => { const s = v !== null && str(v); if (s && NAME.test(s)) { const key = hx(c.t) + ' r' + (k + 3); let m = by.get(key); if (!m) by.set(key, m = new Set()); m.add(s); } });
       cap([...by].filter(([, m]) => m.size > 7).sort((a, b) => b[1].size - a[1].size).slice(0, 14).map(([k, m]) => `${k}: ${m.size} names: ${[...m].slice(0, 400).join(' ').slice(0, 9000)}`), 14); }

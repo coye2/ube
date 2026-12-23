@@ -1,14 +1,16 @@
 only
-calls 7f10d4f4
-calls 7f10dee0
-calls 7f10d81c
-asm 7f00a198,7f00a108,7f00a1d8,7f00a754,7f00a8f8,7f00a9fc,7f00a9ec,7f00aa0c,7f00a4e8,7f00a604 110
-refs 80135098 1
-asm 7f10ef58,7f10ed88,7f10ed3c 30
-asm APropSpawnPoint 40
-table APropSpawnPoint
-calls 7f110eb8
-calls 7f116ea0
-calls 7f112fb8
-list 7f03e000 7f03f0a8
-asm 7f0b0004,7f0afd6c 150
+refs 800ce004 1
+refs 800ce034 1
+refs 800ce170 1
+refs 800ce1a0 1
+refs 800ce2d0 1
+refs 800ce300 1
+refs 80135504 1
+calls 7f16de44
+asm ABob::create 2
+asm ADanny::v30 90
+asm ABob::v30 70
+asm 7f117bfc 200
+asm 7f16de44,7f16dd34 40
+table ADanny
+asm ADanny::v288,ABob::v288 6
