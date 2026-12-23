@@ -6,7 +6,7 @@
 #   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for Wind Waker (USA, Europe, Japan)
 #   -Title    try out another GameCube game: finds the disc image whose title contains this word, builds it without a function list and
 #             runs it for a first look, all in its own folder  port-test  (Nagi and its saves are not touched)
-#   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 4 hours (off by default)
+#   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 12 hours (off by default)
 # Everything goes in  <your user folder>\Nagi  (ww-port before the rename); delete that folder to remove it. Nothing is installed system-wide.
 # The disc image is only read. No game files leave the PC: only text (progress, errors, the run report) and a few small
 # screenshots of the game window.
@@ -172,7 +172,7 @@ $have = $false; try { $have = $mutex.WaitOne(20000) } catch [Threading.Abandoned
 if (-not $have) { Write-Host 'Already running.'; return }
 try {
   Send 'start' "Windows $([Environment]::OSVersion.Version), $([Environment]::ProcessorCount) threads, PowerShell $($PSVersionTable.PSVersion), $Seconds s run, watch $Watch"
-  $end = (Get-Date).AddHours(4); if ($Until) { $end = [DateTime]::FromFileTimeUtc([long]$Until).ToLocalTime() }
+  $end = (Get-Date).AddHours(12); if ($Until) { $end = [DateTime]::FromFileTimeUtc([long]$Until).ToLocalTime() }
   while ($true) {
     $build = ''; try { $build = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {}
     while (Get-Process game -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Work 'build\game.exe') }) { Start-Sleep 15 }   # someone is playing: wait until the game is closed
