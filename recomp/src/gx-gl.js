@@ -135,6 +135,28 @@ precision highp float; in vec2 vUV; uniform highp sampler2D uSrc; out vec4 o;
 void main() { uint z = uint(clamp(texture(uSrc, vUV).r, 0.0, 1.0) * 16777215.0); o = vec4(float(z >> 16) / 255.0, float((z >> 8) & 255u) / 255.0, float(z & 255u) / 255.0, 1.0); }`;
 
 const FLOATS = 4 + 4 + 4 + 8 * 3;   // clip pos, c0, c1, 8 texcoords (u, v, q)
+const COMPS = [1, 1, 2, 2, 4, 0, 0, 0];
+const WHITE = new Float64Array([255, 255, 255, 255]);
+const f32s = new Float32Array(1), u32s = new Uint32Array(f32s.buffer);
+function rdc(a, o, fmt, s) {
+  switch (fmt) {
+    case 0: return a[o] * s;
+    case 1: return ((a[o] << 24) >> 24) * s;
+    case 2: return ((a[o] << 8) | a[o + 1]) * s;
+    case 3: return ((((a[o] << 8) | a[o + 1]) << 16) >> 16) * s;
+    default: u32s[0] = ((a[o] << 24) | (a[o + 1] << 16) | (a[o + 2] << 8) | a[o + 3]) >>> 0; return f32s[0];
+  }
+}
+function rdcol(a, o, fmt, out) {
+  const b0 = a[o], b1 = a[o + 1];
+  switch (fmt) {
+    case 0: { const v = (b0 << 8) | b1; out[0] = ((v >> 11) & 31) * 255 / 31; out[1] = ((v >> 5) & 63) * 255 / 63; out[2] = (v & 31) * 255 / 31; out[3] = 255; return; }
+    case 1: case 2: out[0] = b0; out[1] = b1; out[2] = a[o + 2]; out[3] = 255; return;
+    case 3: out[0] = (b0 >> 4) * 17; out[1] = (b0 & 15) * 17; out[2] = (b1 >> 4) * 17; out[3] = (b1 & 15) * 17; return;
+    case 4: { const v = (b0 << 16) | (b1 << 8) | a[o + 2]; out[0] = ((v >> 18) & 63) * 255 / 63; out[1] = ((v >> 12) & 63) * 255 / 63; out[2] = ((v >> 6) & 63) * 255 / 63; out[3] = (v & 63) * 255 / 63; return; }
+    default: out[0] = b0; out[1] = b1; out[2] = a[o + 2]; out[3] = a[o + 3];
+  }
+}
 
 export class GXGL extends GXRaster {
   constructor(ram, state, gl, { scale = 1 } = {}) {
@@ -181,7 +203,7 @@ export class GXGL extends GXRaster {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
     return t;
   }
-  reset(state) { super.reset(state); this.batch.key = null; this.batch.n = 0; }
+  reset(state) { super.reset(state); this.batch.key = null; this.batch.n = 0; this.xfDirty = true; this.stateVer = (this.stateVer | 0) + 1; }
 
   // texture unit -> { tex, conv }
   glTexture(map) {
@@ -210,7 +232,7 @@ export class GXGL extends GXRaster {
   }
 
   draw(prim, fmt, L, b, start, count) {
-    this.stats.draws++; this.X = this.xfCtx();
+    this.stats.draws++; if (this.xfDirty || !this.X) { this.X = this.xfCtx(); this.xfDirty = false; }
     const tris = [];
     if (prim === 0x80 || prim === 0x88) for (let k = 0; k + 3 < count; k += 4) tris.push(k, k + 1, k + 2, k, k + 2, k + 3);
     else if (prim === 0x90) for (let k = 0; k + 2 < count; k += 3) tris.push(k, k + 1, k + 2);
@@ -222,24 +244,122 @@ export class GXGL extends GXRaster {
     const X = this.X, vp = X.vp, S = X.S, W = this.W, H = this.H;
     const ax = vp[0] * S * 2 / W, bx = (vp[3] - 342) * S * 2 / W - 1, ay = -vp[1] * S * 2 / H, by = 1 - (vp[4] - 342) * S * 2 / H;
     const az = 2 * vp[2] / 16777216, bz = 2 * vp[5] / 16777216 - 1;
-    const vs = [];
-    for (let k = 0; k < count; k++) vs.push(this.transform(this.loadVertex(L, b, start + k * L.size)));
-    const key = this.stateKey();
+    // each vertex is decoded and transformed once into a scratch buffer (no per-vertex objects), then triangles copy from it
+    let tmp = this.vtmp; if (!tmp || tmp.length < count * FLOATS) tmp = this.vtmp = new Float32Array(Math.max(count, 1024) * FLOATS);
+    const v = this.sv ??= { pos: new Float64Array(3), nrm: new Float64Array(3), hasNrm: false, col: [new Float64Array(4), new Float64Array(4)], hasCol: [false, false], tex: [...Array(8)].map(() => new Float64Array(2)), hasTex: 0, texmtx: new Int32Array(8), pnmtx: 0 };
+    for (let k = 0; k < count; k++) {
+      this.loadFast(L, b, start + k * L.size, v);
+      const p = this.transformFast(v), o = k * FLOATS, w = p.cw;
+      tmp[o] = ax * p.cx + bx * w; tmp[o + 1] = ay * p.cy + by * w;
+      let z = az * p.cz + bz * w; if (w > 0 && z > w * 0.999999) z = w * 0.999999;   // no far clipping (GX clamps depth)
+      tmp[o + 2] = z; tmp[o + 3] = w;
+      const c0 = p.c0, c1 = p.c1, tc = p.tc;
+      tmp[o + 4] = c0[0] / 255; tmp[o + 5] = c0[1] / 255; tmp[o + 6] = c0[2] / 255; tmp[o + 7] = c0[3] / 255;
+      tmp[o + 8] = c1[0] / 255; tmp[o + 9] = c1[1] / 255; tmp[o + 10] = c1[2] / 255; tmp[o + 11] = c1[3] / 255;
+      for (let q = 0; q < 24; q++) tmp[o + 12 + q] = tc[q];
+    }
+    const key = this.stateVer | 0;   // any BP write (blend, TEV, textures, ...) starts a new batch
     if (key !== this.batch.key) { this.flush(); this.batch.key = key; this.batchState = this.captureState(); }
     if (((this.bp[0x00] >>> 14) & 3) === 3) return;
-    const B = this.batch;
+    const B = this.batch, d = B.data;
     for (let k = 0; k < tris.length; k += 3) {
       if (B.n + 3 > 65536) this.flush();
-      for (let j = 0; j < 3; j++) {
-        const p = vs[tris[k + j]], o = B.n++ * FLOATS, d = B.data, w = p.cw;
-        d[o] = ax * p.cx + bx * w; d[o + 1] = ay * p.cy + by * w;
-        let z = az * p.cz + bz * w; if (w > 0 && z > w * 0.999999) z = w * 0.999999;   // no far clipping (GX clamps depth)
-        d[o + 2] = z; d[o + 3] = w;
-        for (let q = 0; q < 4; q++) { d[o + 4 + q] = p.c0[q] / 255; d[o + 8 + q] = p.c1[q] / 255; }
-        for (let t = 0; t < 8; t++) { const tc = p.tc[t]; d[o + 12 + 3 * t] = tc ? tc[0] : 0; d[o + 13 + 3 * t] = tc ? tc[1] : 0; d[o + 14 + 3 * t] = tc ? tc[2] : 1; }
-      }
+      for (let j = 0; j < 3; j++) { const src = tris[k + j] * FLOATS, dst = B.n++ * FLOATS; for (let q = 0; q < FLOATS; q++) d[dst + q] = tmp[src + q]; }
       this.stats.tris++;
     }
+  }
+  // Allocation-free vertex decode into the scratch vertex v
+  loadFast(L, b, at, v) {
+    const cp = this.cp, ram = this.ram, cpA = cp[0x30], cpB = cp[0x40];
+    v.pnmtx = cpA & 63;
+    for (let t = 0; t < 4; t++) v.texmtx[t] = (cpA >>> (6 + 6 * t)) & 63;
+    for (let t = 4; t < 8; t++) v.texmtx[t] = (cpB >>> (6 * (t - 4))) & 63;
+    v.hasNrm = false; v.hasCol[0] = v.hasCol[1] = false; v.hasTex = 0; v.pos[2] = 0;
+    const attrs = L.attrs;
+    for (let ai = 0; ai < attrs.length; ai++) {
+      const a = attrs[ai], kind = a.kind;
+      let arr = b, off = at + a.off;
+      if (a.desc >= 2 && a.arr !== undefined) {
+        const idx = a.desc === 2 ? b[off] : (b[off] << 8) | b[off + 1];
+        arr = ram; off = ((cp[0xa0 + a.arr] & 0x1ffffff) + idx * (cp[0xb0 + a.arr] & 0xff)) & 0x1ffffff;
+      }
+      if (kind === 'pos') { const sz = COMPS[a.fmt], s = 2 ** -a.sh; for (let k = 0; k < a.cnt; k++) v.pos[k] = rdc(arr, off + k * sz, a.fmt, s); }
+      else if (kind === 'col0' || kind === 'col1') { const ci = kind === 'col0' ? 0 : 1; rdcol(arr, off, a.fmt, v.col[ci]); v.hasCol[ci] = true; }
+      else if (kind === 'nrm') { const sz = COMPS[a.fmt], s = a.fmt === 1 ? 1 / 64 : a.fmt === 3 ? 1 / 16384 : 1; for (let k = 0; k < 3; k++) v.nrm[k] = rdc(arr, off + k * sz, a.fmt, s); v.hasNrm = true; }
+      else if (kind === 'pnmtx') v.pnmtx = b[at + a.off] & 63;
+      else if (a.t !== undefined && kind[3] === 'm') v.texmtx[a.t] = b[at + a.off] & 63;
+      else if (a.t !== undefined) { const sz = COMPS[a.fmt], s = 2 ** -a.sh, tt = v.tex[a.t]; tt[0] = rdc(arr, off, a.fmt, s); tt[1] = a.cnt > 1 ? rdc(arr, off + sz, a.fmt, s) : 0; v.hasTex |= 1 << a.t; }
+    }
+  }
+  // Allocation-free transform of the scratch vertex (same maths as GXRaster.transform)
+  transformFast(v) {
+    const X = this.X, x = this.xf, p = v.pos, r = v.pnmtx * 4, F = (a) => { u32s[0] = x[a]; return f32s[0]; };
+    const out = this.tout ??= { cx: 0, cy: 0, cz: 0, cw: 0, c0: new Float64Array(4), c1: new Float64Array(4), tc: new Float32Array(24), n: new Float64Array(3) };
+    const ex = F(r) * p[0] + F(r + 1) * p[1] + F(r + 2) * p[2] + F(r + 3);
+    const ey = F(r + 4) * p[0] + F(r + 5) * p[1] + F(r + 6) * p[2] + F(r + 7);
+    const ez = F(r + 8) * p[0] + F(r + 9) * p[1] + F(r + 10) * p[2] + F(r + 11);
+    const P = X.P;
+    if (!X.ortho) { out.cx = P[0] * ex + P[1] * ez; out.cy = P[2] * ey + P[3] * ez; out.cz = P[4] * ez + P[5]; out.cw = -ez; }
+    else { out.cx = P[0] * ex + P[1]; out.cy = P[2] * ey + P[3]; out.cz = P[4] * ez + P[5]; out.cw = 1; }
+    const tc = out.tc;
+    for (let t = 0; t < 8; t++) {
+      const o = 3 * t;
+      if (t >= X.nt) { tc[o] = 0; tc[o + 1] = 0; tc[o + 2] = 1; continue; }
+      const g = X.tg[t];
+      let s0 = 0, s1 = 0, s2 = 1;
+      if (g.src === 0) { s0 = p[0]; s1 = p[1]; s2 = p[2]; }
+      else if (g.src >= 5 && g.src <= 12) { if (v.hasTex & (1 << (g.src - 5))) { const q = v.tex[g.src - 5]; s0 = q[0]; s1 = q[1]; } }
+      else if (g.src === 1 && v.hasNrm) { s0 = v.nrm[0]; s1 = v.nrm[1]; s2 = v.nrm[2]; }
+      else if ((g.src === 2 || g.src === 3) && v.hasCol[g.src - 2]) { const cc = v.col[g.src - 2]; s0 = cc[0] / 255; s1 = cc[1] / 255; }
+      if (g.type !== 0) { tc[o] = s0; tc[o + 1] = s1; tc[o + 2] = 1; continue; }
+      const m = v.texmtx[t] * 4;
+      let u = F(m) * s0 + F(m + 1) * s1 + F(m + 2) * s2 + F(m + 3), w = F(m + 4) * s0 + F(m + 5) * s1 + F(m + 6) * s2 + F(m + 7), q = 1;
+      if (g.proj) q = F(m + 8) * s0 + F(m + 9) * s1 + F(m + 10) * s2 + F(m + 11);
+      if (g.post >= 0) {
+        const pm = 0x500 + g.post * 4;
+        let a = u, b = w, cq = q; if (g.norm) { const l = Math.hypot(a, b, cq) || 1; a /= l; b /= l; cq /= l; }
+        u = F(pm) * a + F(pm + 1) * b + F(pm + 2) * cq + F(pm + 3); w = F(pm + 4) * a + F(pm + 5) * b + F(pm + 6) * cq + F(pm + 7); q = F(pm + 8) * a + F(pm + 9) * b + F(pm + 10) * cq + F(pm + 11);
+      }
+      tc[o] = u; tc[o + 1] = w; tc[o + 2] = q || 1;
+    }
+    let hasN = false; const n = out.n;
+    if (X.lights.length && v.hasNrm) {
+      const nr = 0x400 + (v.pnmtx % 32) * 3, nn = v.nrm;
+      const nx = F(nr) * nn[0] + F(nr + 1) * nn[1] + F(nr + 2) * nn[2], ny = F(nr + 3) * nn[0] + F(nr + 4) * nn[1] + F(nr + 5) * nn[2], nz = F(nr + 6) * nn[0] + F(nr + 7) * nn[1] + F(nr + 8) * nn[2];
+      const l = Math.hypot(nx, ny, nz) || 1; n[0] = nx / l; n[1] = ny / l; n[2] = nz / l; hasN = true;
+    }
+    for (let k = 0; k < 2; k++) {
+      const ch = X.ch[k], dst = k ? out.c1 : out.c0;
+      const vc = v.hasCol[k] ? v.col[k] : (k === 1 && v.hasCol[0]) ? v.col[0] : WHITE;
+      const mat = (ch.ctl & 1) ? vc : ch.mat;
+      dst[0] = mat[0]; dst[1] = mat[1]; dst[2] = mat[2]; dst[3] = (ch.actl & 1) ? vc[3] : ch.mat[3];
+      for (let pass = 0; pass < 2; pass++) {
+        const alpha = pass === 1, ctl = alpha ? ch.actl : ch.ctl;
+        if (!(ctl & 2)) continue;
+        const amb = (ctl & 0x40) ? (v.hasCol[0] ? v.col[0] : WHITE) : ch.amb, mask = alpha ? ch.amask : ch.mask;
+        let ar = alpha ? 0 : amb[0], ag = alpha ? 0 : amb[1], ab = alpha ? 0 : amb[2], aa = alpha ? amb[3] : 0;
+        const dfn = (ctl >>> 7) & 3, attn = (ctl >>> 9) & 3;
+        for (let i = 0; i < 8; i++) {
+          if (!(mask & (1 << i))) continue;
+          const L = X.lights[i]; if (!L) continue;
+          let lx = L.pos[0] - ex, ly = L.pos[1] - ey, lz = L.pos[2] - ez;
+          const d2 = lx * lx + ly * ly + lz * lz, d = Math.sqrt(d2) || 1; lx /= d; ly /= d; lz /= d;
+          let dif = 1;
+          if (dfn && hasN) { dif = n[0] * lx + n[1] * ly + n[2] * lz; if (dfn === 2 && dif < 0) dif = 0; }
+          let at = 1;
+          if (attn === 3) { let cs = -(lx * L.dir[0] + ly * L.dir[1] + lz * L.dir[2]); if (cs < 0) cs = 0;
+            const ang = Math.max(0, L.a[0] + L.a[1] * cs + L.a[2] * cs * cs), den = L.k[0] + L.k[1] * d + L.k[2] * d2; at = den > 0 ? ang / den : ang; }
+          else if (attn === 1 && hasN) { const h = Math.max(0, n[0] * L.dir[0] + n[1] * L.dir[1] + n[2] * L.dir[2]);
+            const ang = Math.max(0, L.a[0] + L.a[1] * h + L.a[2] * h * h), den = L.k[0] + L.k[1] * h + L.k[2] * h * h; at = den > 0 ? ang / den : ang;
+            dif = dfn ? (n[0] * L.pos[0] + n[1] * L.pos[1] + n[2] * L.pos[2] > 0 ? 1 : 0) : 1; }
+          const f = dif * at;
+          if (alpha) aa += L.col[3] * f; else { ar += L.col[0] * f; ag += L.col[1] * f; ab += L.col[2] * f; }
+        }
+        const cl = (q) => (q < 0 ? 0 : q > 255 ? 1 : q / 255);
+        if (alpha) dst[3] *= cl(aa); else { dst[0] *= cl(ar); dst[1] *= cl(ag); dst[2] *= cl(ab); }
+      }
+    }
+    return out;
   }
   stateKey() {
     const bp = this.bp, n = ((bp[0x00] >>> 10) & 15) + 1;
