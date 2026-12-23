@@ -1,12 +1,8 @@
 only
-files entities.*player
-files (danny|bob|patrick|sandy|timmy|sam)[^/]*\.trb$
-files A1L1
-asm 7f0c521c,7f0c5890,7f0c5674,7f0c59e0,7f0c5b0c,7f0c5438 110
-calls 7f0c5674
-calls 7f0c521c
-calls 7f0c59e0
-calls 7f0c5b0c
-asm 7f0c73ac 120
-calls 7f0c73ac
-list 7f0c6b00 7f0c7900
+files A01L01_sandbar
+files CAvatars
+ttl ^(danny|sb\d|bob|timmy|sam(antha|suit|prom)|sandy|patrick)
+strings avatar|\.ttl|A01L01
+asm 7f0c74cc 231
+asm ALoadLevelState::v30 1
+asm 7f0063a0 60
