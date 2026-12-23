@@ -1,0 +1,55 @@
+// Generate the C sources of a native build from a game's main.dol: split into files for parallel compiles,
+// plus the function table the runtime (native/) looks indirect calls up in.
+// usage: node tools/native-gen.mjs <disc.rvz | .iso | .ciso | main.dol> <out dir> [--config <tww>/config/GZLE01]
+// With --config (the decomp's symbols) the disc's REL modules are extracted and generated too (tools/rel-c.mjs).
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { emitC, RT_H, fname } from '../src/recomp-c.js';
+import { Recompiler } from '../src/recomp.js';
+import { parseDol } from '../src/ppc.js';
+import { extractDol } from '../src/disc.js';
+import { openImage, discRels } from './gcdisc.mjs';
+
+export function generate({ dol, out, symbols = null, extra = [], fileInsns = 12000 }) {
+  mkdirSync(out, { recursive: true });
+  const info = parseDol(dol), dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength), text = info.sections.filter((s) => s.text);
+  const inText = (a) => text.some((s) => a >= s.addr && a < s.addr + s.size);
+  const read = (a) => { for (const s of text) if (a >= s.addr && a + 4 <= s.addr + s.size) return dv.getUint32(s.off + a - s.addr); return 0; };
+  // functions: the decomp's symbols when given, else every `bl` target; anything missed runs in the interpreter
+  const fns = new Set([info.entry, ...extra].map((a) => a >>> 0));
+  if (symbols) for (const l of symbols.split('\n')) { const m = l.match(/= \.(?:text|init):0x([0-9A-F]{8}); \/\/ type:function/i); if (m) fns.add(parseInt(m[1], 16)); }
+  else { const rc = new Recompiler(read, inText); rc.scanCalls(text.map((s) => [s.addr, s.addr + s.size])); for (const e of rc.entries) if (inText(e)) fns.add(e >>> 0); }
+  // data words that point at code are switch case labels (when they fall inside a function)
+  const labels = new Set();
+  for (const s of info.sections) if (!s.text) for (let k = 0; k + 4 <= s.size; k += 4) { const v = dv.getUint32(s.off + k); if (!(v & 3) && inText(v) && !fns.has(v)) labels.add(v); }
+  const list = [...fns].sort((a, b) => a - b), unimpl = new Map(), files = [];
+  let count = 0;
+  const sizeOf = (k) => ((list[k + 1] ?? list[k] + 4) - list[k]) / 4;
+  for (let k = 0; k < list.length;) {
+    let n = 0; const part = [];
+    while (k < list.length && (!part.length || n + sizeOf(k) <= fileInsns)) { n += Math.min(sizeOf(k), 1e5); part.push(list[k++]); }
+    const r = emitC(part, read, { unimpl, inText, externs: fns, labels }), f = `dol_${String(files.length).padStart(3, '0')}.c`;
+    writeFileSync(join(out, f), r.code); files.push(f); count += r.count;
+  }
+  writeFileSync(join(out, 'ppc_rt.h'), RT_H);
+  writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\n`);
+  if (!existsSync(join(out, 'rels_table.c'))) writeFileSync(join(out, 'rels_table.c'), '#include "runtime.h"\nconst RelModule ppc_rel_modules[1] = { { 0 } };\nconst int ppc_rel_module_count = 0;\n');
+  return { files, functions: list.length, count, unimpl, labels: labels.size };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const args = process.argv.slice(2), opt = (n) => { const k = args.indexOf(n); return k >= 0 ? args.splice(k, 2)[1] : null; };
+  const config = opt('--config'), sym = opt('--symbols') ?? (config && join(config, 'symbols.txt')), [src, out] = args;
+  if (!src || !out) { console.error('usage: node tools/native-gen.mjs <disc.rvz | .iso | .ciso | main.dol> <out dir> [--config <tww>/config/GZLE01]'); process.exit(2); }
+  const img = openImage(src), { dol, id } = await extractDol(img.slice, img.size), t0 = Date.now();
+  if (existsSync(out)) for (const f of readdirSync(out)) if (/^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)) rmSync(join(out, f));   // a previous run's files
+  const r = generate({ dol, out, symbols: sym && readFileSync(sym, 'utf8') });
+  console.log(`${id ?? 'dol'}: ${r.functions} functions, ${r.count} insns, ${r.files.length} files, ${Date.now() - t0} ms, unsupported ${[...r.unimpl].map(([o, c]) => `${o}:${c}`).join(' ') || 'none'}`);
+  if (id && config) {                                  // RELs, straight from the disc
+    const rels = await discRels(img), dir = join(out, 'rels'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+    for (const [n, b] of rels) writeFileSync(join(dir, n + '.rel'), b);
+    if (rels.size) execFileSync(process.execPath, [fileURLToPath(new URL('./rel-c.mjs', import.meta.url)), dir, config, sym, out], { stdio: 'inherit' });
+  }
+}

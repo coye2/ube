@@ -8,7 +8,7 @@ export const RT_H = String.raw`#pragma once
 #include <string.h>
 #include <math.h>
 typedef struct CPU {
-  uint32_t r[32]; uint32_t lr, ctr, cr, xer, msr, pc, fpscr, resume; int32_t tick, pad;
+  uint32_t r[32]; uint32_t lr, ctr, cr, xer, msr, pc, fpscr, resume; int32_t tick; uint32_t decw; /* decw counts mtdec: every write arms the timer */
   double f[32][2];                              /* paired-single register file: ps0, ps1 */
   uint32_t spr[1024]; uint32_t sr[16];
 } CPU;
@@ -21,13 +21,19 @@ void ppc_sc(CPU *c);                           /* system call */
 void ppc_rfi(CPU *c);                          /* return from interrupt: runtime switches context */
 uint32_t ppc_relbase(uint32_t module, uint32_t section); /* load address of a REL module's section */
 void ppc_tick(CPU *c, uint32_t pc);            /* periodic: interrupts, timers (called on backward branches) */
+void ppc_icbi(CPU *c, uint32_t a);             /* instruction cache invalidate: code at a may have changed */
+void ppc_lcdma(CPU *c);                        /* locked cache DMA (mtspr DMAL) */
+uint32_t ppc_slow_r(uint32_t a, int size);     /* hardware registers (0xCC......) and locked cache (0xE000....) */
+void ppc_slow_w(uint32_t a, int size, uint32_t v);
+/* RAM through any mirror (physical, cached 0x8, uncached 0xC0) is one compare; everything above goes out of line */
+#define FAST(a) __builtin_expect((a) < 0xc8000000u, 1)
 static inline uint32_t PHYS(uint32_t a) { return a & RAM_MASK; }
-static inline uint32_t LD32(uint32_t a) { uint32_t v; memcpy(&v, ppc_mem + PHYS(a), 4); return __builtin_bswap32(v); }
-static inline uint32_t LD16(uint32_t a) { uint16_t v; memcpy(&v, ppc_mem + PHYS(a), 2); return __builtin_bswap16(v); }
-static inline uint32_t LD8(uint32_t a) { return ppc_mem[PHYS(a)]; }
-static inline void ST32(uint32_t a, uint32_t v) { v = __builtin_bswap32(v); memcpy(ppc_mem + PHYS(a), &v, 4); }
-static inline void ST16(uint32_t a, uint32_t v) { uint16_t h = __builtin_bswap16((uint16_t)v); memcpy(ppc_mem + PHYS(a), &h, 2); }
-static inline void ST8(uint32_t a, uint32_t v) { ppc_mem[PHYS(a)] = (uint8_t)v; }
+static inline uint32_t LD32(uint32_t a) { if (!FAST(a)) return ppc_slow_r(a, 4); uint32_t v; memcpy(&v, ppc_mem + PHYS(a), 4); return __builtin_bswap32(v); }
+static inline uint32_t LD16(uint32_t a) { if (!FAST(a)) return ppc_slow_r(a, 2); uint16_t v; memcpy(&v, ppc_mem + PHYS(a), 2); return __builtin_bswap16(v); }
+static inline uint32_t LD8(uint32_t a) { if (!FAST(a)) return ppc_slow_r(a, 1); return ppc_mem[PHYS(a)]; }
+static inline void ST32(uint32_t a, uint32_t v) { if (!FAST(a)) { ppc_slow_w(a, 4, v); return; } v = __builtin_bswap32(v); memcpy(ppc_mem + PHYS(a), &v, 4); }
+static inline void ST16(uint32_t a, uint32_t v) { if (!FAST(a)) { ppc_slow_w(a, 2, v & 0xffff); return; } uint16_t h = __builtin_bswap16((uint16_t)v); memcpy(ppc_mem + PHYS(a), &h, 2); }
+static inline void ST8(uint32_t a, uint32_t v) { if (!FAST(a)) { ppc_slow_w(a, 1, v & 0xff); return; } ppc_mem[PHYS(a)] = (uint8_t)v; }
 static inline uint32_t ROTL(uint32_t x, uint32_t n) { n &= 31; return n ? (x << n) | (x >> (32 - n)) : x; }
 static inline void SETCR(CPU *c, int f, uint32_t nib) { int s = 28 - 4 * f; c->cr = (c->cr & ~(0xfu << s)) | (nib << s); }
 static inline void CMPS(CPU *c, int f, int32_t x, int32_t y) { SETCR(c, f, (x < y ? 8 : x > y ? 4 : 2) | (c->xer >> 31)); }
@@ -52,8 +58,8 @@ static inline uint32_t F32BITS(double x) { uint64_t b = DB(x);
   if (((b >> 52) & 0x7ff) == 0x7ff && (b & 0xfffffffffffffull)) return ((uint32_t)(b >> 63) << 31) | 0x7fc00000u | (uint32_t)((b >> 29) & 0x3fffff);
   float f = (float)x; uint32_t u; memcpy(&u, &f, 4); return u; }
 static inline double LDF32(uint32_t a) { uint32_t u = LD32(a); float f; memcpy(&f, &u, 4); return f; }
-static inline double LDF64(uint32_t a) { uint64_t u; memcpy(&u, ppc_mem + PHYS(a), 8); return BD(__builtin_bswap64(u)); }
-static inline void STF64(uint32_t a, double x) { uint64_t u = __builtin_bswap64(DB(x)); memcpy(ppc_mem + PHYS(a), &u, 8); }
+static inline double LDF64(uint32_t a) { if (!FAST(a)) { uint64_t h = LD32(a); return BD(h << 32 | LD32(a + 4)); } uint64_t u; memcpy(&u, ppc_mem + PHYS(a), 8); return BD(__builtin_bswap64(u)); }
+static inline void STF64(uint32_t a, double x) { if (!FAST(a)) { ST32(a, (uint32_t)(DB(x) >> 32)); ST32(a + 4, (uint32_t)DB(x)); return; } uint64_t u = __builtin_bswap64(DB(x)); memcpy(ppc_mem + PHYS(a), &u, 8); }
 static inline void CMPF(CPU *c, int f, double x, double y) { SETCR(c, f, x < y ? 8 : x > y ? 4 : x == y ? 2 : 1); }
 static inline double FCTIW(double x, int z) { int32_t v;
   if (x != x) v = INT32_MIN; else { double t = z ? trunc(x) : nearbyint(x); v = t >= 2147483647.0 ? INT32_MAX : t <= -2147483648.0 ? INT32_MIN : (int32_t)t; }
@@ -161,7 +167,7 @@ function insn(i, ctx) {
     case 'dcbz': return `{ uint32_t e = ${eax} & ~31u; for (int k = 0; k < 32; k += 4) ST32(e + k, 0); }`;
     case 'stwcx.': return `ST32(${eax}, ${r(D)}); SETCR(c, 0, 2 | (c->xer >> 31));`;
     case 'mfspr': return `${r(D)} = ${i.spr === 8 ? 'c->lr' : i.spr === 9 ? 'c->ctr' : i.spr === 1 ? 'c->xer' : `c->spr[${i.spr}]`};`;
-    case 'mtspr': return `${i.spr === 8 ? 'c->lr' : i.spr === 9 ? 'c->ctr' : i.spr === 1 ? 'c->xer' : `c->spr[${i.spr}]`} = ${r(D)};`;
+    case 'mtspr': return `${i.spr === 8 ? 'c->lr' : i.spr === 9 ? 'c->ctr' : i.spr === 1 ? 'c->xer' : `c->spr[${i.spr}]`} = ${r(D)};${i.spr === 22 ? ' c->decw++;' : i.spr === 923 ? ' ppc_lcdma(c);' : ''}`;
     case 'mfcr': return `${r(D)} = c->cr;`;
     case 'mtcrf': { let m = 0; for (let f = 0; f < 8; f++) if (i.crm & (0x80 >> f)) m |= 0xf << (28 - 4 * f);
       return `c->cr = (${r(D)} & ${hex(m)}) | (c->cr & ${hex(~m)});`; }
@@ -180,6 +186,7 @@ function insn(i, ctx) {
     case 'mfsr': return `${r(D)} = c->sr[${i.a & 15}];`;
     case 'mfsrin': return `${r(D)} = c->sr[${r(B)} >> 28];`;
   }
+  if (i.op === 'icbi') return `ppc_icbi(c, ${eax});`;
   if (NOPS.has(i.op)) return `/* ${i.op} */`;
   return fp(i, r, A0, ea, eax);
 }
@@ -280,7 +287,7 @@ function cond(i) {
 }
 
 // Discover the body of the function at `entry`: follow fallthrough and intra-function branches.
-export function discover(entry, read, isEntry, inText = () => true, decodeAt = (pc) => decode(read(pc), pc)) {
+export function discover(entry, read, isEntry, inText = () => true, decodeAt = (pc) => decode(read(pc), pc), tableTargets = () => []) {
   const seen = new Set(), leaders = new Set([entry]), work = [entry], falls = new Set();
   while (work.length) {
     let pc = work.pop();
@@ -299,6 +306,7 @@ export function discover(entry, read, isEntry, inText = () => true, decodeAt = (
         leaders.add((pc + 4) >>> 0); pc = (pc + 4) >>> 0; continue;
       }
       if (i.op === 'bclr' || i.op === 'bcctr') {
+        if (i.op === 'bcctr' && !i.lk) for (const t of tableTargets()) { leaders.add(t); work.push(t); }   // switch statement
         if ((i.d & 0x14) === 0x14 && !i.lk) break;      // unconditional return / jump
         leaders.add((pc + 4) >>> 0); pc = (pc + 4) >>> 0; continue;
       }
@@ -310,14 +318,21 @@ export function discover(entry, read, isEntry, inText = () => true, decodeAt = (
 }
 
 // Emit C for the given function entries. read(pc) -> instruction word.
-export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (pc) => decode(read(pc), pc), externs = null, header = '#include "ppc_rt.h"' } = {}) {
+// externs: Set of function entries emitted in other files. labels: Set of code addresses the data sections point at;
+// those inside a function are the case labels of its `bctr` switches. ctrAddr: C expression giving CTR in the address
+// space used here (REL code runs at a load address that differs from its generated one).
+export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (pc) => decode(read(pc), pc), externs = null, labels = null, ctrAddr = 'c->ctr & ~3u', header = '#include "ppc_rt.h"' } = {}) {
   const entrySet = new Set(entries.map((e) => e >>> 0)), isEntry = (a) => entrySet.has(a >>> 0) || (externs?.has(a >>> 0) ?? false);
   const usedExt = new Set(), callName = (t) => { if (!entrySet.has(t >>> 0)) usedExt.add(t >>> 0); return fname(t); };
+  const bounds = labels ? [...new Set([...entrySet, ...(externs ?? [])])].sort((a, b) => a - b) : [], labelList = labels ? [...labels].sort((a, b) => a - b) : [];
+  const above = (arr, v) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] > v) hi = m; else lo = m + 1; } return lo; };
   const out = [], protos = [];
   let count = 0;
   for (const entry of entries) {
     protos.push(`void ${fname(entry)}(CPU *c);`);
-    const { insns, leaders, falls } = discover(entry, read, isEntry, inText, decodeAt);
+    const end = bounds[above(bounds, entry)] ?? Infinity;
+    const cases = labelList.slice(above(labelList, entry), above(labelList, end - 1));
+    const { insns, leaders, falls } = discover(entry, read, isEntry, inText, decodeAt, () => cases);
     const body = [], have = new Set(insns), sites = new Set();
     let prev = null;
     // backward branches poll ppc_tick (interrupts); after anything that can switch threads, a pending resume pc
@@ -343,7 +358,10 @@ export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (p
         const { pre, test } = cond(i), tgt = i.op === 'bclr' ? 'c->lr' : 'c->ctr';
         if (i.lk) s = `${pre}if (${test}) { uint32_t t = ${tgt} & ~3u; c->lr = ${hex(next)}; ppc_call(c, t); }${CHK}`;
         else if (i.op === 'bclr') s = `${pre}if (${test}) return;`;
-        else s = `${pre}if (${test}) { ppc_call(c, c->ctr & ~3u); return; }`;
+        else {
+          const sw = cases.filter((t) => have.has(t)).map((t) => `case ${hex(t)}: goto L_${t.toString(16)};`).join(' ');
+          s = `${pre}if (${test}) { ${sw ? `switch (${ctrAddr}) { ${sw} } ` : ''}ppc_call(c, c->ctr & ~3u); return; }`;
+        }
       } else {
         s = insn(i, {});
         if (i.op === 'sc' || i.op === 'mtmsr') s += CHK;

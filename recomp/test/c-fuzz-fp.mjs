@@ -57,16 +57,27 @@ uint8_t *ppc_mem;
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { fprintf(stderr, "unimpl %08x @%08x\\n", w, pc); exit(2); }
 void ppc_call(CPU *c, uint32_t t) { fprintf(stderr, "call %08x\\n", t); exit(3); }
 void ppc_tick(CPU *c, uint32_t pc) { c->tick = 1 << 30; }
+void ppc_icbi(CPU *c, uint32_t a) {}
+void ppc_lcdma(CPU *c) {}
+void ppc_rfi(CPU *c) {}
+void ppc_sc(CPU *c) {}
+uint32_t ppc_mftb(CPU *c, uint32_t s) { return 0; }
+int ppc_has_fn(uint32_t a) { return 0; }
+uint32_t ppc_slow_r(uint32_t a, int n) { fprintf(stderr, "slow read %08x\\n", a); exit(4); }
+void ppc_slow_w(uint32_t a, int n, uint32_t v) { fprintf(stderr, "slow write %08x\\n", a); exit(4); }
+void ppc_interp(CPU *c, uint32_t pc);
 ${entries.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}
+static const uint32_t E[] = { ${entries.map((e) => e + 'u').join(', ')} }, W[] = { ${words.map((w) => w + 'u').join(', ')} };
 static void (*const F[])(CPU *) = { ${entries.map(fname).join(', ')} };
 int main(int argc, char **argv) {
   ppc_mem = calloc(1, RAM_MASK + 1);
-  FILE *in = fopen(argv[1], "rb"), *out = fopen(argv[2], "wb");
+  FILE *in = fopen(argv[1], "rb"), *out = fopen(argv[2], "wb"); const int interp = argc > 3;
+  for (unsigned k = 0; k < sizeof W / 4; k++) ST32(${base}u + 4 * k, W[k]);
   for (int p = 0; p < ${COUNT}; p++) {
     static CPU c; memset(&c, 0, sizeof c);
     uint32_t h[42]; fread(h, 4, 42, in); fread(c.f, 8, 64, in); fread(ppc_mem + (${DATA} & RAM_MASK), 1, ${DLEN}, in);
     memcpy(c.r, h, 128); c.cr = h[32]; c.fpscr = h[33]; for (int k = 0; k < 8; k++) c.spr[912 + k] = h[34 + k]; c.lr = ${SENTINEL}u;
-    c.tick = 1 << 30; F[p](&c);
+    c.tick = 1 << 30; if (interp) ppc_interp(&c, E[p]); else F[p](&c);
     memcpy(h, c.r, 128); h[32] = c.cr; h[33] = c.fpscr;
     fwrite(h, 4, 42, out); fwrite(c.f, 8, 64, out); fwrite(ppc_mem + (${DATA} & RAM_MASK), 1, ${DLEN}, out);
   }
@@ -74,7 +85,7 @@ int main(int argc, char **argv) {
 }
 `);
 const t0 = Date.now();
-execFileSync('gcc', ['-O2', '-w', '-ffp-contract=off', '-o', dir + 'progfp', dir + 'mainfp.c', dir + 'progfp.c', '-lm']);
+execFileSync('gcc', ['-O2', '-w', '-ffp-contract=off', '-o', dir + 'progfp', '-I' + dir, new URL('../native/interp.c', import.meta.url).pathname, dir + 'mainfp.c', dir + 'progfp.c', '-lm']);
 const buildMs = Date.now() - t0;
 const mem = new Uint8Array(phys(0) + 0x02000000 + 0x10000), mdv = new DataView(mem.buffer);
 words.forEach((w, k) => mdv.setUint32(phys(base + 4 * k), w));
@@ -101,9 +112,10 @@ for (let p = 0; p < COUNT; p++) {
     f: Array.from({ length: 64 }, (_, j) => (j & 1 ? it.f.b1(j >> 1) : it.f.b0(j >> 1))), data: mem.slice(phys(DATA), phys(DATA) + DLEN) });
 }
 writeFileSync(dir + 'infp.bin', Buffer.concat(inBuf));
-execFileSync(dir + 'progfp', [dir + 'infp.bin', dir + 'outfp.bin']);
-const ob = readFileSync(dir + 'outfp.bin'), rec = 168 + 512 + DLEN;
 let fails = 0;
+for (const mode of ['generated', 'interp.c']) {
+execFileSync(dir + 'progfp', [dir + 'infp.bin', dir + 'outfp.bin', ...(mode === 'interp.c' ? ['i'] : [])]);
+const ob = readFileSync(dir + 'outfp.bin'), rec = 168 + 512 + DLEN;
 const nanAt = (m, j) => j >= 0 && ((m[j] & 0x7f) === 0x7f) && (m[j + 1] & 0x80) && ((m[j + 1] & 0x7f) | m[j + 2] | m[j + 3]);
 for (let p = 0; p < COUNT; p++) {
   const o = Buffer.from(ob.subarray(p * rec, (p + 1) * rec)), e = expect[p], diffs = [];
@@ -113,7 +125,8 @@ for (let p = 0; p < COUNT; p++) {
   for (let j = 0; j < 64; j++) { const x = o.readBigUInt64LE(168 + 8 * j), y = e.f[j]; if (x !== y && !(isNaN64(x) && isNaN64(y))) diffs.push(`f${j >> 1}.ps${j & 1} C ${x.toString(16)} interp ${y.toString(16)}`); }
   const d = o.subarray(680);
   for (let k = 0; k < DLEN; k++) if (d[k] !== e.data[k]) { let nan = false; for (let j = k - 3; j <= k; j++) if (nanAt(d, j) && nanAt(e.data, j)) nan = true; if (!nan) { diffs.push(`mem+${k} C ${d[k]} interp ${e.data[k]}`); break; } }
-  if (diffs.length && ++fails <= 6) console.log(`c-fuzz-fp#${p} WRONG: ${diffs.slice(0, 4).join(', ')}`);
+  if (diffs.length && ++fails <= 6) console.log(`c-fuzz-fp#${p} ${mode} WRONG: ${diffs.slice(0, 4).join(', ')}`);
 }
-console.log(`c-fuzz-fp: ${COUNT} programs, ${count} insns, gcc ${buildMs} ms, ${fails ? fails + ' WRONG' : 'all match OK'}`);
+}
+console.log(`c-fuzz-fp: ${COUNT} programs, ${count} insns, gcc ${buildMs} ms, ${fails ? fails + ' WRONG' : 'generated C and interp.c match OK'}`);
 if (fails) process.exit(1);

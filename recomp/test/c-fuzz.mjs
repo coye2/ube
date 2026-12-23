@@ -52,17 +52,28 @@ uint8_t *ppc_mem;
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { fprintf(stderr, "unimpl %08x @%08x\\n", w, pc); exit(2); }
 void ppc_call(CPU *c, uint32_t t) { fprintf(stderr, "call %08x\\n", t); exit(3); }
 void ppc_tick(CPU *c, uint32_t pc) { c->tick = 1 << 30; }
+void ppc_icbi(CPU *c, uint32_t a) {}
+void ppc_lcdma(CPU *c) {}
+void ppc_rfi(CPU *c) {}
+void ppc_sc(CPU *c) {}
+uint32_t ppc_mftb(CPU *c, uint32_t s) { return 0; }
+int ppc_has_fn(uint32_t a) { return 0; }
+uint32_t ppc_slow_r(uint32_t a, int n) { fprintf(stderr, "slow read %08x\\n", a); exit(4); }
+void ppc_slow_w(uint32_t a, int n, uint32_t v) { fprintf(stderr, "slow write %08x\\n", a); exit(4); }
+void ppc_interp(CPU *c, uint32_t pc);
 ${entries.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}
+static const uint32_t E[] = { ${entries.map((e) => e + 'u').join(', ')} }, W[] = { ${words.map((w) => w + 'u').join(', ')} };
 static void (*const F[])(CPU *) = { ${entries.map(fname).join(', ')} };
 int main(int argc, char **argv) {
   ppc_mem = calloc(1, RAM_MASK + 1);
-  FILE *in = fopen(argv[1], "rb"), *out = fopen(argv[2], "wb");
+  FILE *in = fopen(argv[1], "rb"), *out = fopen(argv[2], "wb"); const int interp = argc > 3;
+  for (unsigned k = 0; k < sizeof W / 4; k++) ST32(${base}u + 4 * k, W[k]);
   for (int p = 0; p < ${COUNT}; p++) {
     static CPU c; memset(&c, 0, sizeof c);
     uint32_t hdr[36]; fread(hdr, 4, 36, in);
     memcpy(c.r, hdr, 128); c.cr = hdr[32]; c.xer = hdr[33]; c.ctr = hdr[34]; c.lr = hdr[35];
     fread(ppc_mem + (${DATA} & RAM_MASK), 1, 128, in);
-    c.tick = 1 << 30; F[p](&c);
+    c.tick = 1 << 30; if (interp) ppc_interp(&c, E[p]); else F[p](&c);
     hdr[32] = c.cr; hdr[33] = c.xer; hdr[34] = c.ctr; memcpy(hdr, c.r, 128);
     fwrite(hdr, 4, 35, out); fwrite(ppc_mem + (${DATA} & RAM_MASK), 1, 128, out);
   }
@@ -70,7 +81,7 @@ int main(int argc, char **argv) {
 }
 `);
 const t0 = Date.now();
-execFileSync('gcc', ['-O2', '-w', '-o', dir + 'prog', dir + 'main.c', dir + 'prog.c']);
+execFileSync('gcc', ['-O2', '-w', '-o', dir + 'prog', '-I' + dir, dir + 'main.c', dir + 'prog.c', new URL('../native/interp.c', import.meta.url).pathname, '-lm']);
 const buildMs = Date.now() - t0;
 
 // inputs + interpreter results (one full-size guest memory, like the C side)
@@ -90,15 +101,17 @@ for (let p = 0; p < COUNT; p++) {
   expect.push({ r: [...it.r].map((x) => x >>> 0), cr: it.cr >>> 0, xer: it.xer >>> 0, ctr: it.ctr >>> 0, data: mem.slice(phys(DATA), phys(DATA) + 128) });
 }
 writeFileSync(dir + 'in.bin', Buffer.concat(inBuf));
-execFileSync(dir + 'prog', [dir + 'in.bin', dir + 'out.bin']);
-const ob = readFileSync(dir + 'out.bin'), rec = 35 * 4 + 128;
 let fails = 0;
+for (const mode of ['generated', 'interp.c']) {
+execFileSync(dir + 'prog', [dir + 'in.bin', dir + 'out.bin', ...(mode === 'interp.c' ? ['i'] : [])]);
+const ob = readFileSync(dir + 'out.bin'), rec = 35 * 4 + 128;
 for (let p = 0; p < COUNT; p++) {
   const o = ob.subarray(p * rec, (p + 1) * rec), u = new Uint32Array(o.buffer.slice(o.byteOffset, o.byteOffset + 140)), e = expect[p], diffs = [];
   for (let k = 0; k < 32; k++) if (u[k] !== e.r[k]) diffs.push(`r${k} C ${u[k].toString(16)} interp ${e.r[k].toString(16)}`);
   for (const [n, k] of [['cr', 32], ['xer', 33], ['ctr', 34]]) if (u[k] !== e[n]) diffs.push(`${n} C ${u[k].toString(16)} interp ${e[n].toString(16)}`);
   const d = o.subarray(140); for (let k = 0; k < 128; k++) if (d[k] !== e.data[k]) { diffs.push(`mem+${k}`); break; }
-  if (diffs.length) { if (++fails <= 5) console.log(`c-fuzz#${p} WRONG: ${diffs.slice(0, 4).join(', ')}`); }
+  if (diffs.length) { if (++fails <= 5) console.log(`c-fuzz#${p} ${mode} WRONG: ${diffs.slice(0, 4).join(', ')}`); }
 }
-console.log(`c-fuzz: ${COUNT} programs, ${count} insns, gcc ${buildMs} ms, ${fails ? fails + ' WRONG' : 'all match OK'}`);
+}
+console.log(`c-fuzz: ${COUNT} programs, ${count} insns, gcc ${buildMs} ms, ${fails ? fails + ' WRONG' : 'generated C and interp.c match OK'}`);
 if (fails) process.exit(1);

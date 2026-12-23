@@ -94,19 +94,34 @@ Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` 
 - Game files for building: the phone uploaded main.dol, RELS.arc, rels/*.rel to D1 table `gamefiles` (private,
   write-only endpoint `/__recomp/file`); a decomp build (zeldaret/tww) from them matches byte-for-byte.
 
-### Next: native runtime (`recomp/native/`, C)
-1. Guest threads = one fiber per OS context (ucontext on Linux for tests, Windows Fibers); single host thread, so no
-   shared-state serialization. Port `threadSwitch` / `rfi` frames from runtime.js: 'exc' frames via setjmp/longjmp,
-   'jump' frames = nested `ppc_call(target)`, context load to another ctx = switch fiber, same ctx at a non-entry pc =
-   set `c->resume` and return.
-2. RAM code with no precompiled function (exception vectors copied by OSInit to 0x80000x00): small C interpreter
-   fallback, or precompile `__OSExceptionVector` as a template.
-3. Port `hw.js` (EXI SRAM/RTC/UART, DI, ARAM DMA 16 MiB no wrap, DSP mail HLE, AI counter, VI 60 Hz, PI cause) and
-   the GX FIFO parse (draw-done/token interrupts) to C; port `setupLowMemory` from boot.js; disc = ISO/CISO, then RVZ
-   (user has a .rvz; Dolphin's DiscIO is the reference).
-4. Graphics: feed the FIFO to Dolphin's VideoCommon (or extend `src/gx-raster.js` concepts) → window via SDL.
-5. GitHub Actions: build with MSVC/clang-cl or mingw, split the ~120 MB of generated C into many files for parallel
-   compiles; the generated C must be built from the user's files at build time (never commit game code).
+### Native runtime (`native/`, C) — runs guest programs; not yet tried with the real game
+- `runtime.c`: one host thread, one CPU state, **one fiber per OS thread** (`fiber.c`: Windows Fibers / ucontext). Polls,
+  interrupts, rfi frames (`__builtin_setjmp`), thread switches, function lookup (page table, filled on demand for loaded
+  RELs by walking OSLink's module list at 0x800030C8; `icbi` drops stale entries), `ppc_relbase`, locked cache + its DMA,
+  idle sleep, DOL/disc boot, `rt_report`. `rt.virtual_ms > 0` = virtual time, fully deterministic runs.
+- `interp.c`: full interpreter for code without a generated function (exception vectors in RAM, jumps into the middle of
+  a function). "interpreted calls" in the report should stay about equal to the interrupt count; much more = missed functions/labels.
+- `hw.c`, `gx.c`: ports of `src/hw.js`, `src/gx.js`. `gx.c` hands whole draw calls to `on_draw` and frames to `on_frame`
+  (nothing listens yet). `disc.c`: .iso/.gcm/.ciso, `rvz.c`: **.rvz (the user's disc is
+  .rvz; use it directly, no converting)**, zstd or uncompressed, decoder vendored in `third_party/`. `main.c`: `game <disc> [--seconds N] [--virtual]`, no window.
+- C backend fixes made for this: 0xCC registers and 0xE000 locked cache now go through `ppc_slow_r/w` (they used to hit
+  RAM), `mtdec` counts in `c->decw`, `icbi` calls the runtime, and `bctr` switches jump to local labels (case labels =
+  data words that point into a function; pass `labels` to `emitC`).
+- `test/rvz-test.mjs`: RVZ readers (C + JS) and .rvz → C → boot. Cross-checked both ways with `nodtool` 2.0.0-alpha.9.
+- Tests (`npm run test:native`): `test/native-hw.mjs` = random device traffic, C vs JS, with ASan/UBSan;
+  `test/native-test.mjs` = boot from .iso/.ciso, interrupts, real-mode call, thread switches, preemption with both threads at the
+  same address, switch table, a linked REL. The fuzzers also run every program through `interp.c`.
+- Build: `node tools/native-gen.mjs game.rvz gen --config <tww>/config/GZLE01` (needs Node 22.15+ for .rvz) does main.dol and
+  all RELs straight from the disc (`tools/gcdisc.mjs`: RVZ, FST, Yaz0, RARC; no dtk needed),
+  then `cmake -S native -B build -G Ninja -DGEN=gen`. GCC/Clang only (no MSVC). `zig cc -target x86_64-windows-gnu`
+  compiles it for Windows without warnings; the .exe has not been run yet.
+
+### Next
+1. Build Wind Waker on the user's PC from their own disc (never commit or upload game code) and run
+   `game game.rvz --seconds 30`; compare the report with the phone's (threads, switches, disc reads, GX bytes, frames).
+2. Window + renderer: SDL window, `gx.on_draw` → GPU. Indexed XF loads (0x20–0x38) are skipped in `gx.c` and needed here.
+3. SI controller input, audio out, memory card (EXI EXT).
+4. Speed: measure first (`tick_every`, guest registers in locals per block).
 
 ## Browser renderer
 `src/gx-raster.js`: software GX renderer used offline against frames the phone captures (`/__recomp/file` names

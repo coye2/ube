@@ -1,0 +1,76 @@
+/* Native runtime for recompiled GameCube code: guest threads on fibers, interrupts, hardware model, disc. */
+#pragma once
+#include "ppc_rt.h"
+#include <stddef.h>
+#include <stdio.h>
+
+/* ---- tables emitted next to the generated code (tools/native-gen.mjs, tools/rel-c.mjs) ---- */
+typedef struct { uint32_t addr; void (*fn)(CPU *); } DolFn;
+extern const DolFn ppc_dol_fns[];
+extern const int ppc_dol_fn_count;
+typedef struct { uint32_t off; void (*fn)(CPU *); } RelFn;
+typedef struct { uint32_t id, text_section, text_size, count; const RelFn *fns; const char *name; } RelModule;
+extern const RelModule ppc_rel_modules[];
+extern const int ppc_rel_module_count;
+
+/* ---- disc.c, rvz.c: .iso/.gcm, .ciso and .rvz ---- */
+typedef struct Disc Disc;
+Disc *disc_open(const char *path, char *err, size_t errn);
+void disc_read(Disc *d, uint64_t off, uint32_t len, uint8_t *dst);   /* past the end / missing blocks read as zeros */
+
+/* ---- gx.c: graphics FIFO parser ---- */
+typedef struct GX {
+  uint32_t cp[256], bp[256], xf[0x1100];
+  uint8_t *q; size_t n, cap, need;
+  struct { uint64_t bytes, vertices; uint32_t draws, bp, cp, xf, lists, draw_done, tokens, xfb_copies, bad; } stats;
+  void (*on_bp)(void *u, uint32_t reg, uint32_t v);
+  void (*on_draw)(void *u, const struct GX *g, uint32_t op, uint32_t count, uint32_t vsize, const uint8_t *data);
+  void (*on_frame)(void *u, const struct GX *g);                      /* EFB -> XFB copy */
+  void *user;
+} GX;
+void gx_push(GX *g, int size, uint32_t v);
+uint32_t gx_vertex_size(const GX *g, int fmt);
+
+/* ---- hw.c: registers at 0xCC000000 ---- */
+enum { INT_DI = 0x4, INT_SI = 0x8, INT_EXI = 0x10, INT_AI = 0x20, INT_DSP = 0x40, INT_VI = 0x100, INT_PE_TOKEN = 0x200, INT_PE_FINISH = 0x400 };
+typedef struct HW {
+  uint32_t regs[0x2000];                                                /* 0xCC000000-0xCC007FFF */
+  double now;                                                           /* host clock in ms, set by the runtime */
+  uint32_t rtc;                                                         /* seconds since 2000-01-01 at now == 0 */
+  uint8_t sram[64], *aram;
+  struct { int dev; uint32_t cursor, cmd; } exi[3];
+  uint32_t vi_line, pe_isr, pe_token, dsp_mail; int dsp_full;
+  struct { int running; uint32_t prev, cmd0, got; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
+  struct { double base, start; int playing, fired; } ai;
+  double next_vi; int vi_on; uint32_t retraces;
+  uint64_t fifo_bytes; uint32_t di_reads; uint64_t di_bytes;
+  void (*on_console)(char ch);
+  void (*on_di)(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar);
+  Disc *disc; GX gx;
+} HW;
+extern HW hw;
+void hw_init(Disc *disc);
+uint32_t hw_read(uint32_t a, int size);
+void hw_write(uint32_t a, int size, uint32_t v);
+void hw_update(void);                                                   /* video retrace, audio frame; uses hw.now */
+uint32_t hw_pending(void);
+
+/* ---- runtime.c ---- */
+typedef struct RT {
+  int32_t tick_every;                 /* loop iterations between polls */
+  double virtual_ms;                  /* > 0: time advances by this much per poll (deterministic runs), else host clock */
+  double limit_ms;                    /* stop after this much guest time (0 = never) */
+  void (*on_sc)(CPU *c);
+  int (*on_poll)(void);               /* called on every poll; nonzero stops the run (window closed) */
+  uint64_t ticks, interp_calls, idle; uint32_t exceptions, decrementers, switches, lossy, rfi_jumps, threads;
+  char reason[160];
+} RT;
+extern RT rt;
+extern CPU cpu;
+void rt_init(void);                                                     /* allocates guest memory, indexes the function tables */
+int rt_boot(Disc *d, uint32_t *entry, char *err, size_t errn);          /* low memory + main.dol, as the boot ROM leaves them */
+int rt_load_dol(const uint8_t *dol, size_t n, uint32_t *entry);
+void rt_run(uint32_t entry);                                            /* returns when the guest stops; see rt.reason */
+void rt_stop(const char *fmt, ...);                                     /* from guest context: ends rt_run, does not return */
+void rt_report(FILE *f);
+double rt_clock(void);

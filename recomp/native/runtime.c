@@ -1,0 +1,312 @@
+/* Runs recompiled guest code natively. One host thread; each guest (OS) thread is a fiber, so a guest context switch
+ * is a fiber switch and there is one CPU state. Same model as src/runtime.js + src/threads.js:
+ *  - interrupts are taken at polls (backward branches): the handler runs as a nested call ("exc" frame);
+ *  - an rfi to a frame's address unwinds to it, any other rfi is a jump ("jump" frame, OS real-mode calls and entering
+ *    handlers) or, with the MMU on and another OS context current, a thread switch;
+ *  - a context load that continues inside our own stack sets c->resume and returns up to the matching resume site. */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include "runtime.h"
+#include "fiber.h"
+#include <stdlib.h>
+#include <stdarg.h>
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+typedef void (*Fn)(CPU *);
+enum { SRR0 = 26, SRR1 = 27, DEC = 22, DMAU = 922, DMAL = 923 };
+#define LOCKED 0x01800000u                       /* 16 KiB locked cache lives past the 24 MiB of RAM */
+#define OS_CTX 0x800000d4u                       /* OS globals: current context, active thread list, current thread */
+#define OS_THREADS 0x800000dcu
+#define OS_THREAD 0x800000e4u
+#define OS_MODULES 0x800030c8u                   /* OSLink's list of loaded RELs */
+
+uint8_t *ppc_mem;
+CPU cpu;
+RT rt = { .tick_every = 2000 };
+void ppc_interp(CPU *c, uint32_t pc);
+
+/* ---- clock ---- */
+static double vnow, t_start;
+static double host_ms(void) {
+#ifdef _WIN32
+  LARGE_INTEGER f, t; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t); return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
+#else
+  struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+#endif
+}
+double rt_clock(void) { return rt.virtual_ms > 0 ? vnow : host_ms() - t_start; }
+static double timebase(void) { return rt_clock() * 40500.0; }      /* 40.5 MHz: bus clock / 4 */
+uint32_t ppc_mftb(CPU *c, uint32_t spr) {
+  (void)c; if (rt.virtual_ms > 0) vnow += 0.0005;
+  const uint64_t t = (uint64_t)timebase(); return spr == 269 ? (uint32_t)(t >> 32) : (uint32_t)t;
+}
+
+/* ---- function lookup: 4 KiB pages of function pointers, filled from the DOL table and, on demand, loaded RELs ---- */
+static Fn *page[0x01800000 >> 12];
+static uint32_t dol_lo = 0xffffffff, dol_hi;
+static const RelModule *rel_by_id[4096];
+static struct { uint32_t secs; } rel_cache[4096];
+static int rel_dirty;
+
+static void map_fn(uint32_t a, Fn f) {
+  const uint32_t p = (a & RAM_MASK) >> 12; if (p >= sizeof page / sizeof *page) return;
+  if (!page[p] && !(page[p] = calloc(1024, sizeof(Fn)))) abort();
+  page[p][(a >> 2) & 1023] = f;
+}
+/* physical (MMU off) and uncached RAM addresses run the same code as 0x8xxxxxxx */
+static uint32_t norm(uint32_t a) { return a < 0x01800000 || (a >= 0xc0000000 && a < 0xc1800000) ? (a & RAM_MASK) | 0x80000000 : a; }
+static int is_ram(uint32_t a) { return a >= 0x80000000 && a < 0x81800000; }
+static uint32_t ram32(uint32_t a) { return is_ram(a) ? LD32(a) : 0; }
+
+static Fn rel_fn(const RelModule *m, uint32_t off) {
+  uint32_t lo = 0, hi = m->count;
+  while (lo < hi) { const uint32_t k = (lo + hi) / 2; if (m->fns[k].off < off) lo = k + 1; else hi = k; }
+  return lo < m->count && m->fns[lo].off == off ? m->fns[lo].fn : NULL;
+}
+/* OSModuleInfo: id @0, next @4, section count @0xC, section table @0x10 (made absolute by OSLink) */
+static uint32_t rel_sections(uint32_t id) {
+  if (rel_dirty) { memset(rel_cache, 0, sizeof rel_cache); rel_dirty = 0; }
+  if (id >= 4096) return 0;
+  if (rel_cache[id].secs) return rel_cache[id].secs;
+  int guard = 0;
+  for (uint32_t m = ram32(OS_MODULES); is_ram(m) && guard++ < 1024; m = LD32(m + 4)) if (LD32(m) == id) return rel_cache[id].secs = LD32(m + 0x10);
+  return 0;
+}
+uint32_t ppc_relbase(uint32_t module, uint32_t section) {
+  const uint32_t s = rel_sections(module);
+  return s ? LD32(s + 8 * section) & ~1u : 0;
+}
+static Fn lookup(uint32_t a) {
+  if (is_ram(a)) {
+    Fn *p = page[(a & RAM_MASK) >> 12], f;
+    if (p && (f = p[(a >> 2) & 1023])) return f;
+    if (a < dol_hi || !ppc_rel_module_count) return NULL;
+    int guard = 0;                                                    /* code of a loaded REL */
+    for (uint32_t m = ram32(OS_MODULES); is_ram(m) && guard++ < 1024; m = LD32(m + 4)) {
+      const uint32_t id = LD32(m); const RelModule *r = id < 4096 ? rel_by_id[id] : NULL; if (!r) continue;
+      const uint32_t base = LD32(LD32(m + 0x10) + 8 * r->text_section) & ~1u;
+      if (a >= base && a - base < r->text_size) { if ((f = rel_fn(r, a - base))) map_fn(a, f); return f; }
+    }
+    return NULL;
+  }
+  if (a >= 0xa0000000 && a < 0xc0000000) {                            /* generated address of REL code */
+    const uint32_t id = (a - 0xa0000000) >> 20; return rel_by_id[id] ? rel_fn(rel_by_id[id], a & 0xfffff) : NULL;
+  }
+  return NULL;
+}
+int ppc_has_fn(uint32_t a) { return lookup(norm(a)) != NULL; }
+void ppc_icbi(CPU *c, uint32_t a) {                                   /* OSLink / OSUnlink flush the code they change */
+  (void)c; a = norm(a); if (!is_ram(a) || a < dol_hi) return;
+  const uint32_t p = (a & RAM_MASK) >> 12; if (page[p]) { free(page[p]); page[p] = NULL; }
+  rel_dirty = 1;
+}
+static uint32_t trail[16]; static unsigned ntrail;
+void ppc_call(CPU *c, uint32_t target) {
+  uint32_t a = norm(target);
+  trail[ntrail++ & 15] = a;
+  const Fn f = lookup(a);
+  if (f) { f(c); return; }
+  /* REL code reached by its generated address in the middle of a function: interpret it where it is loaded */
+  if (a >= 0xa0000000 && a < 0xc0000000) { const uint32_t id = (a - 0xa0000000) >> 20; const RelModule *r = rel_by_id[id]; const uint32_t b = r ? ppc_relbase(id, r->text_section) : 0; if (b) a = b + (a & 0xfffff); }
+  if (!is_ram(a) || (a & 3)) rt_stop("jump to non-code address %08x (lr %08x)", target, c->lr);
+  rt.interp_calls++; ppc_interp(c, a);
+}
+void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { rt_stop("unsupported instruction %08x at %08x (lr %08x)", w, pc, c->lr); }
+
+/* ---- memory outside RAM ---- */
+static unsigned stray;
+uint32_t ppc_slow_r(uint32_t a, int size) {
+  if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); return hw_read(a, size); }
+  if (a >> 24 == 0xe0) { const uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }
+  if (a >> 26 != 0x32 && stray++ < 8) fprintf(stderr, "[rt] stray read%d %08x lr %08x\n", size * 8, a, cpu.lr);  /* 0xC8: EFB peeks */
+  return 0;
+}
+void ppc_slow_w(uint32_t a, int size, uint32_t v) {
+  if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); hw_write(a, size, v); return; }
+  if (a >> 24 == 0xe0) { uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); for (int k = 0; k < size; k++) p[k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
+  if (a >> 26 != 0x32 && stray++ < 8) fprintf(stderr, "[rt] stray write%d %08x lr %08x\n", size * 8, a, cpu.lr);
+}
+void ppc_lcdma(CPU *c) {                                              /* locked cache <-> RAM, 32-byte lines */
+  const uint32_t u = c->spr[DMAU], l = c->spr[DMAL]; if (!(l & 2)) return;
+  uint32_t n = (u & 31) << 2 | ((l >> 2) & 3); if (!n) n = 128;
+  for (uint32_t k = 0; k < n * 32; k += 32) {
+    uint8_t *m = ppc_mem + (((u & ~31u) + k) & RAM_MASK), *q = ppc_mem + LOCKED + (((l & ~31u) + k) & 0x3fff);
+    if (l & 0x10) memcpy(q, m, 32); else memcpy(m, q, 32);
+  }
+  c->spr[DMAL] &= ~2u;
+}
+
+/* ---- guest threads ---- */
+enum { EXC, JUMP };
+typedef struct Frame { uint32_t pc; int kind; struct Frame *prev; void *jb[5]; } Frame;
+typedef struct Thread { uint32_t ctx, start; int id; Frame *top; Fiber *fib; } Thread;
+#define MAX_THREADS 256
+static Thread threads[MAX_THREADS]; static int nthreads;
+static Thread *cur; static Fiber *host;
+
+static Thread *owner_of(uint32_t ctx) { for (int k = 0; k < nthreads; k++) if (ctx && threads[k].ctx == ctx) return &threads[k]; return NULL; }
+void rt_stop(const char *fmt, ...) {
+  va_list ap; va_start(ap, fmt); vsnprintf(rt.reason, sizeof rt.reason, fmt, ap); va_end(ap);
+  fiber_switch(cur->fib, host); abort();
+}
+static void thread_main(void *p) {
+  Thread *t = p; uint32_t pc = t->start;
+  while (pc) {
+    cpu.resume = 0; ppc_call(&cpu, pc);
+    if (cpu.resume) { pc = cpu.resume; rt.lossy++; }                  /* the continuation is not on our stack: restart there */
+    else pc = cpu.lr;
+    cpu.resume = 0;
+    if (pc) { ppc_tick(&cpu, pc); if (cpu.resume) pc = cpu.resume; }   /* keep polling even if the guest only ever returns to here */
+  }
+  rt_stop("guest entry function returned");
+}
+static Thread *thread_new(uint32_t ctx, uint32_t pc) {
+  if (nthreads == MAX_THREADS) rt_stop("too many guest threads");
+  Thread *t = &threads[nthreads]; *t = (Thread){ .ctx = ctx, .start = pc, .id = nthreads }; nthreads++; rt.threads = nthreads;
+  t->fib = fiber_new(thread_main, t); return t;
+}
+/* The OS loaded context ctx, which continues at target. Returns 1 when that has been taken care of. */
+static int thread_switch(CPU *c, uint32_t target, uint32_t ctx) {
+  if (ctx == cur->ctx) { if (ppc_has_fn(target)) return 0; c->resume = target; return 1; }
+  Thread *me = cur, *to = owner_of(ctx);
+  rt.switches++;
+  if (to) c->resume = target; else { c->resume = 0; to = thread_new(ctx, target); }
+  cur = to; fiber_switch(me->fib, to->fib);
+  cur = me;                                                         /* loaded again: c->resume holds our continuation */
+  return 1;
+}
+
+/* setjmp and longjmp live in functions of their own: the builtins may not share one */
+static __attribute__((noinline, noreturn)) void unwind(Frame *f) { __builtin_longjmp(f->jb, 1); }
+static __attribute__((noinline)) void framed_call(CPU *c, uint32_t target, uint32_t back, int kind) {
+  Frame f; f.pc = norm(back & ~3u); f.kind = kind; f.prev = cur->top; cur->top = &f;
+  if (!__builtin_setjmp(f.jb)) ppc_call(c, target);
+  cur->top = f.prev;
+}
+static void exception(CPU *c, uint32_t vec, uint32_t pc) {
+  rt.exceptions++; c->spr[SRR0] = pc; c->spr[SRR1] = c->msr & 0x87c0ffff; c->msr &= ~0xa030u;   /* EE, FP, IR, DR off */
+  framed_call(c, 0x80000000 | vec, pc, EXC);
+}
+void ppc_rfi(CPU *c) {
+  const uint32_t target = norm(c->spr[SRR0] & ~3u), ctx = LD32(OS_CTX);
+  const int mmu = (c->spr[SRR1] & 0x30) == 0x30;
+  c->msr = c->spr[SRR1];
+  if (!cur->ctx) {                                                  /* boot thread: the OS's default thread heads the active list */
+    const uint32_t t = ram32(OS_THREADS); if (is_ram(t)) cur->ctx = t;
+  }
+  /* another thread interrupted at the same address must not be mistaken for a return to our own frame */
+  const Thread *o = mmu ? owner_of(ctx) : NULL;
+  if (!o || o == cur) {
+    int lossy = 0;
+    for (Frame *f = cur->top; f; f = f->prev) { if (f->pc == target) { rt.lossy += lossy; unwind(f); } lossy |= f->kind == EXC; }
+  }
+  const int entering = cur->top && cur->top->kind == EXC;            /* the vector's rfi into the handler is a jump */
+  if (mmu && !entering && cur->ctx && is_ram(ctx) && thread_switch(c, target, ctx)) return;
+  rt.rfi_jumps++; framed_call(c, target, c->lr, JUMP);
+}
+void ppc_sc(CPU *c) { if (rt.on_sc) rt.on_sc(c); }
+
+/* ---- polls: time, interrupts ---- */
+static uint32_t dec_seen; static double dec_at = INFINITY;
+static struct { uint32_t pc; uint64_t n; } hot[256];
+void ppc_tick(CPU *c, uint32_t pc) {
+  c->tick = rt.tick_every; rt.ticks++;
+  hot[(pc >> 2) & 255].pc = pc; hot[(pc >> 2) & 255].n++;
+  if (rt.virtual_ms > 0) vnow += rt.virtual_ms;
+  if (rt.on_poll && rt.on_poll()) rt_stop("stopped by the user");
+  hw.now = rt_clock();
+  if (rt.limit_ms > 0 && hw.now >= rt.limit_ms) rt_stop("time limit");
+  hw_update();
+  if (c->decw != dec_seen) { dec_seen = c->decw; const uint32_t d = c->spr[DEC]; dec_at = d >> 31 ? INFINITY : timebase() + d; }   /* every mtdec arms the timer, even with EE off */
+  if (!(c->msr & 0x8000)) return;
+  if (timebase() >= dec_at) { dec_at = INFINITY; c->spr[DEC] = 0xffffffff; rt.decrementers++; exception(c, 0x900, pc); return; }
+  if (hw_pending()) { exception(c, 0x500, pc); return; }
+  if (ram32(OS_THREADS) && !ram32(OS_THREAD)) {                      /* no thread is runnable: nothing happens before the next event */
+    rt.idle++;
+    double next = hw.next_vi; if (dec_at / 40500.0 < next) next = dec_at / 40500.0;
+    const double wait = next - hw.now;
+    if (wait > 0) {
+      if (rt.virtual_ms > 0) vnow = next;
+#ifdef _WIN32
+      else if (wait > 2) Sleep(1);
+#else
+      else { struct timespec t = { 0, (long)((wait > 1 ? 1 : wait) * 1e6) }; nanosleep(&t, NULL); }
+#endif
+    }
+    c->tick = 1;
+  }
+}
+
+/* ---- setup ---- */
+void rt_init(void) {
+  if (!ppc_mem && !(ppc_mem = malloc(RAM_MASK + 1u + 64))) { fprintf(stderr, "out of memory\n"); exit(1); }
+  memset(ppc_mem, 0, RAM_MASK + 1u + 64);
+  memset(&cpu, 0, sizeof cpu);
+  for (int k = 0; k < ppc_dol_fn_count; k++) {
+    const uint32_t a = ppc_dol_fns[k].addr; map_fn(a, ppc_dol_fns[k].fn);
+    if (a < dol_lo) dol_lo = a;
+    if (a + 4 > dol_hi) dol_hi = a + 4;
+  }
+  for (int k = 0; k < ppc_rel_module_count; k++) if (ppc_rel_modules[k].id < 512) rel_by_id[ppc_rel_modules[k].id] = &ppc_rel_modules[k];
+}
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+int rt_load_dol(const uint8_t *d, size_t n, uint32_t *entry) {
+  if (n < 0x100) return 0;
+  for (int k = 0; k < 18; k++) {
+    const uint32_t off = be32(d + 4 * k), a = be32(d + 0x48 + 4 * k), size = be32(d + 0x90 + 4 * k); if (!size) continue;
+    if (!is_ram(a) || size > 0x81800000 - a || off > n || size > n - off) return 0;
+    memcpy(ppc_mem + PHYS(a), d + off, size);
+    if (k < 7 && a + size > dol_hi) dol_hi = a + size;
+  }
+  *entry = be32(d + 0xe0); return is_ram(*entry);
+}
+int rt_boot(Disc *disc, uint32_t *entry, char *err, size_t errn) {
+  uint8_t h[0x440], dh[0x100]; disc_read(disc, 0, sizeof h, h);
+  memcpy(ppc_mem, h, 0x20);                                          /* game ID, maker, disc, version */
+  const uint32_t dol = be32(h + 0x420); uint32_t size = 0x100;
+  disc_read(disc, dol, sizeof dh, dh);
+  for (int k = 0; k < 18; k++) { const uint32_t o = be32(dh + 4 * k), s = be32(dh + 0x90 + 4 * k); if (s && o < 0x1800000 && s < 0x1800000 && o + s > size) size = o + s; }
+  uint8_t *b = malloc(size); if (!b) { snprintf(err, errn, "out of memory"); return 0; }
+  disc_read(disc, dol, size, b);
+  const int ok = rt_load_dol(b, size, entry); free(b);
+  if (!ok) { snprintf(err, errn, "the disc's main.dol looks damaged"); return 0; }
+  ST32(0x80000020, 0x0d15ea5e); ST32(0x80000024, 1); ST32(0x80000028, 0x01800000); ST32(0x8000002c, 3);
+  ST32(0x800000f8, 162000000); ST32(0x800000fc, 486000000);             /* bus / CPU clock */
+  ST32(0x800000cc, 0); ST32(0x800000d0, 0x01000000);                    /* NTSC, 16 MiB ARAM */
+  const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t hi = 0x81800000;
+  if (fs && room < 0x400000) { hi = (0x81800000 - room - 0x20) & ~31u; disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, room); }
+  ST32(0x80000034, hi);
+  cpu.msr = 0x2032;                                                  /* FP available, MMU on, recoverable */
+  return 1;
+}
+void rt_run(uint32_t entry) {
+  t_start = host_ms(); if (!host) host = fiber_host();
+  if (rt.virtual_ms <= 0) hw.rtc = (uint32_t)(time(NULL) - 946684800);
+  cpu.tick = rt.tick_every;
+  Thread *t = thread_new(ram32(OS_CTX), entry);
+  cur = t; fiber_switch(host, t->fib);
+}
+
+/* ---- diagnostics ---- */
+void rt_report(FILE *f) {
+  fprintf(f, "stopped: %s\n", rt.reason);
+  fprintf(f, "guest time %.0f ms, %llu polls (%llu idle), %u interrupts (%u timer), %u thread switches, %u threads, %u lossy, %u rfi jumps, %llu interpreted calls, %u stray accesses\n",
+    rt_clock(), (unsigned long long)rt.ticks, (unsigned long long)rt.idle, rt.exceptions, rt.decrementers, rt.switches, rt.threads, rt.lossy, rt.rfi_jumps, (unsigned long long)rt.interp_calls, stray);
+  fprintf(f, "disc: %u reads, %llu bytes; retraces %u; GX: %llu bytes, %u draws, %llu vertices, %u frames, %u unknown bytes\n", hw.di_reads, (unsigned long long)hw.di_bytes, hw.retraces,
+    (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, (unsigned long long)hw.gx.stats.vertices, hw.gx.stats.xfb_copies, hw.gx.stats.bad);
+  fprintf(f, "last indirect calls:"); for (unsigned k = ntrail > 16 ? ntrail - 16 : 0; k < ntrail; k++) fprintf(f, " %08x", trail[k & 15]);
+  fprintf(f, "\nstack: %08x", cpu.lr);
+  for (uint32_t sp = cpu.r[1], n = 0; n < 16 && is_ram(sp); n++) { const uint32_t nx = LD32(sp); if (!is_ram(nx) || nx <= sp) break; fprintf(f, " %08x", LD32(nx + 4)); sp = nx; }
+  fprintf(f, "\nhot loops:");
+  for (int k = 0; k < 6; k++) { int b = 0; for (int j = 1; j < 256; j++) if (hot[j].n > hot[b].n) b = j; if (!hot[b].n) break; fprintf(f, " %08x x%llu", hot[b].pc, (unsigned long long)hot[b].n); hot[b].n = 0; }
+  fprintf(f, "\n");
+  int guard = 0;                                                     /* OSThread: state @0x2C8, priority @0x2D0, queue @0x2DC, next @0x2FC */
+  for (uint32_t t = ram32(OS_THREADS); is_ram(t) && guard++ < 64; t = LD32(t + 0x2fc)) {
+    const uint32_t st = LD16(t + 0x2c8);
+    fprintf(f, "thread %08x %s pri %d queue %08x pc %08x lr %08x\n", t, st == 1 ? "ready" : st == 2 ? "running" : st == 4 ? "waiting" : st == 8 ? "moribund" : "?", (int)LD32(t + 0x2d0), LD32(t + 0x2dc), LD32(t + 0x198), LD32(t + 0x84));
+  }
+}

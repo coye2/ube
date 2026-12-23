@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "test": "node test/run.mjs 2000 && node test/disc-test.mjs && node test/hw-test.mjs && node test/threads-test.mjs && node test/report-test.mjs && node test/gx-test.mjs && node test/export-test.mjs && node test/c-fuzz.mjs 200 && node test/c-fuzz-fp.mjs 200",
+    "test": "node test/run.mjs 2000 && node test/disc-test.mjs && node test/hw-test.mjs && node test/threads-test.mjs && node test/report-test.mjs && node test/gx-test.mjs && node test/export-test.mjs && node test/c-fuzz.mjs 200 && node test/c-fuzz-fp.mjs 200 && node test/native-hw.mjs && node test/native-test.mjs && node test/rvz-test.mjs",
+    "test:native": "node test/native-hw.mjs && node test/native-test.mjs && node test/rvz-test.mjs",
     "test:browser": "node test/browser-test.mjs"
   }
 }

@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, readdirSync, mkdirSync, statSync } from 'n
 import { join, basename } from 'node:path';
 import { decode } from '../src/ppc.js';
 import { emitC, fname } from '../src/recomp-c.js';
+import { yaz0 } from './gcdisc.mjs';
 
 const [relDir, cfgDir, dolSyms, outDir] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
@@ -22,24 +23,6 @@ for (const l of readFileSync(dolSyms, 'utf8').split('\n')) { const m = l.match(/
 
 const VA = (id, off) => (0xa0000000 + id * 0x100000 + off) >>> 0;
 const table = [], stats = { rels: 0, fns: 0, insns: 0, relocs: 0, multiExec: 0, unimpl: new Map() };
-// Yaz0 (the loose files/rels/*.rel are compressed)
-function yaz0(src) {
-  if (src[0] !== 0x59 || src[1] !== 0x61 || src[2] !== 0x7a || src[3] !== 0x30) return src;
-  const n = (src[4] << 24 | src[5] << 16 | src[6] << 8 | src[7]) >>> 0, out = Buffer.alloc(n);
-  let s = 16, d = 0;
-  while (d < n) {
-    const code = src[s++];
-    for (let bit = 7; bit >= 0 && d < n; bit--) {
-      if (code & (1 << bit)) out[d++] = src[s++];
-      else {
-        const b1 = src[s++], b2 = src[s++], dist = ((b1 & 15) << 8 | b2) + 1;
-        let len = b1 >> 4; len = len ? len + 2 : src[s++] + 0x12;
-        for (let k = 0; k < len; k++, d++) out[d] = out[d - dist];
-      }
-    }
-  }
-  return out;
-}
 for (const path of files.sort()) {
   const b = yaz0(readFileSync(path)), dv = new DataView(b.buffer, b.byteOffset, b.byteLength), u32 = (o) => dv.getUint32(o);
   const id = u32(0), nsec = u32(0x0c), secOff = u32(0x10), relOff = u32(0x24), impOff = u32(0x28), impSize = u32(0x2c);
@@ -49,7 +32,7 @@ for (const path of files.sort()) {
   if (execSecs.length !== 1) { stats.multiExec++; if (!execSecs.length) continue; }
   const tsec = execSecs[0], text = secs[tsec];
   // relocations that patch the text section: offset -> { type, module, section, addend }
-  const rel = new Map();
+  const rel = new Map(), labels = new Set();
   for (let k = 0; k < impSize; k += 8) {
     const mod = u32(impOff + k); let p = u32(impOff + k + 4), sec = -1, off = 0;
     for (;; p += 8) {
@@ -57,6 +40,7 @@ for (const path of files.sort()) {
       if (type === 203) break;
       if (type === 202) { sec = s; off = 0; continue; }
       off += dOff;
+      if (type === 1 && sec !== tsec && mod === id && s === tsec) labels.add(VA(id, add));   // data word pointing at code: function pointer or switch case
       if (type === 201 || type === 0 || sec !== tsec) continue;
       rel.set(off & ~3, { type, mod, sec: s, add, off });
     }
@@ -87,7 +71,7 @@ for (const path of files.sort()) {
     return i;
   };
   const unimpl = new Map();
-  const { code, count } = emitC(entries, read, { unimpl, inText, decodeAt, externs: dolFns });
+  const { code, count } = emitC(entries, read, { unimpl, inText, decodeAt, externs: dolFns, labels, ctrAddr: `(c->ctr & ~3u) - ppc_relbase(${id}, ${tsec}) + ${hex(VA(id, 0))}` });
   for (const [k, v] of unimpl) stats.unimpl.set(k, (stats.unimpl.get(k) ?? 0) + v);
   writeFileSync(join(outDir, `rel_${name}.c`), code);
   table.push({ id, name, tsec, size: text.size, fns: entries });
