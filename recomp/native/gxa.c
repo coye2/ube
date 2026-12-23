@@ -267,7 +267,7 @@ static void people_frame(void) {
   for (int k = 0; k < 6; k++) { if (hero[k].n > 12) { const float x = (hero[k].l + hero[k].r) / 2, y = hero[k].top, f = hero[k].seen ? 0.45f : 1; hero[k].x += (x - hero[k].x) * f; hero[k].y += (y - hero[k].y) * f; hero[k].seen = 4; } else if (hero[k].seen) hero[k].seen--; hero[k].n = 0; }
   for (int k = 0; k < 2; k++) if (own_seen[k] && !--own_seen[k]) own[k] = -1;
 }
-void gxa_tags(GxaTag t[2]) { for (int k = 0; k < 2; k++) { const int w = own[k]; t[k].on = w >= 0 && hero[w].seen && fabsf(hero[w].x) < 1.05f && fabsf(hero[w].y) < 1.05f; if (t[k].on) { t[k].x = hero[w].x; t[k].y = -hero[w].y; } } }
+void gxa_tags(GxaTag t[2]) { for (int k = 0; k < 2; k++) { const int w = own[k]; t[k].who = w; t[k].on = w >= 0 && hero[w].seen && fabsf(hero[w].x) < 1.05f && fabsf(hero[w].y) < 1.05f; if (t[k].on) { t[k].x = hero[w].x; t[k].y = -hero[w].y; } } }
 static void people_draw(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo, uint32_t hi, uint32_t A) {
   const int who = tex_who[bp[0x28] & 7]; if (who < 0 || !(bp[0x28] & 0x40) || fabsf(xff(0x101a)) < 300) return;
   const int solid = xf[0x1026] == 0; if (who == 100 ? solid || count > 8 : !solid) return;

@@ -1,6 +1,7 @@
 #include "view.h"
 #include "ui/ui.h"
 #include "online/online.h"
+#include "discord.h"
 #include <aurora/aurora.h>
 #include <aurora/event.h>
 #include <aurora/gfx.h>
@@ -48,8 +49,8 @@ static bool net_load() {
 #endif
   return net.host != nullptr;
 }
-bool net_start() { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.name(set.name.c_str()); net.host(t ? t : SERVER, !t); return true; }   /* MAGMA_SERVER: tests, without encryption */
-bool net_join(const char *code) { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.name(set.name.c_str()); net.join(t ? t : SERVER, !t, code); return true; }
+bool net_start() { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); { const OnlineStyle y = name_style(true); net.name(set.name.c_str(), &y); } net.host(t ? t : SERVER, !t); return true; }   /* MAGMA_SERVER: tests, without encryption */
+bool net_join(const char *code) { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); { const OnlineStyle y = name_style(true); net.name(set.name.c_str(), &y); } net.join(t ? t : SERVER, !t, code); return true; }
 std::string net_link(const char *code) { const char *t = std::getenv("MAGMA_SERVER"); return std::string(t ? "http://" : "https://") + (t ? t : SERVER) + "/magma/?c=" + code; }
 static void (*s_log)(int, const char *);
 static bool s_open, s_frame, s_closed;
@@ -210,8 +211,11 @@ static void collect() {
   }
 }
 namespace aurora::gfx { void shutdown_pipeline_cache(); namespace render_worker { void synchronize(); } }
+static const char *const APP_ID = "";                                       /* Magma's own Discord application; until there is one, the one typed into the settings */
+std::string discord_id() { return APP_ID; }
 extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
+  if (const char *t = std::getenv("VIEW_TITLE")) title = t;               /* tests: another game's menu */
   ui_brand(s_magma_game = !std::strcmp(title, "Magma"));
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
   AuroraConfig c{}; c.appName = title; c.logCallback = log_cb; c.logLevel = LOG_INFO; c.emulateXfb = true; c.gxProcessingMode = GX_PROCESSING_DRAIN;
@@ -252,9 +256,10 @@ void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
 uint32_t view_audio_gaps(void) { return s_gaps; }
 int view_shot(const char *path) { s_shot = path; return 1; }
 static bool s_skipping; static double s_paused_ms;
+static void tell_discord(int hero1, int hero2, bool in_game);
 static bool menu_frame(bool launcher, bool *play, int (*check)(const char *, char *, int)) {
   static Uint64 next; const Uint64 now = SDL_GetTicksNS(); if (now < next) SDL_DelayNS(next - now); next = std::max(now, next) + 16666666;
-  the_pad(); if (s_frame) { ui_draw(launcher, play, check); aurora_end_frame(); } s_frame = false; collect(); return events() && begin();
+  the_pad(); if (launcher) tell_discord(-1, -1, false); if (s_frame) { ui_draw(launcher, play, check); aurora_end_frame(); } s_frame = false; collect(); return events() && begin();
 }
 void view_settings(const char *file, const char *folder) { if (file) settings_file(file); if (folder) s_folder = folder; }
 const char *view_disc(const char *use) { if (use && *use && set.disc.empty()) { set.disc = use; settings_save(); } return set.disc.c_str(); }
@@ -280,7 +285,7 @@ static bool client_loop() {
     if (const uint32_t n = net.sound(pcm, 4800)) view_audio(pcm, n, 48000);
     const Uint64 now = SDL_GetTicksNS(); if (now - sent > 4000000) { sent = now; uint32_t p[7]; read_pad(p, the_pad(), true); net.send_pad(p); }
     if (!fresh && now - drawn < 30000000) { SDL_DelayNS(500000); continue; } drawn = now;
-    if (o.paused) ui_note("Your friend opened the menu");
+    tell_discord(-1, -1, false); if (o.paused) ui_note("Your friend opened the menu");
     if (s_frame) { if (pic) ui_picture(pic, 1, aspect); if (!ui_open && !o.paused && net.tags) { OnlineTags t; net.tags(&t, 0); ui_names(t, aspect); } if (ui_open) { SDL_ShowCursor(); ui_draw(false, nullptr, nullptr); } else { SDL_HideCursor(); ui_overlay(false); } aurora_end_frame(); } s_frame = false;
     if (!events() || !begin()) return false; if (ui_quit) return false;
   }
@@ -310,9 +315,20 @@ static unsigned long long s_picture; static float s_zoom = 1;
 void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h, float zoom) { s_zoom = zoom; if (net.wants && net.wants()) net.frame(rgba, w, h, 4.0f / 3, zoom); if (s_open && s_menu_ok) s_picture = picture_texture(w, h, rgba); }
 int view_idle(void) { return s_open && events() ? 1 : 0; }
 static OnlineTags s_tags;
-void view_tags(const int on[2], const float xy[4]) {
+static void tell_discord(int hero1, int hero2, bool in_game) {
+  static Uint64 next; const Uint64 n = SDL_GetTicks(); if (!s_magma_game || n < next) return; next = n + 1000; const std::string id = set.discord_id.empty() ? APP_ID : set.discord_id; if (id.empty()) return;
+  static const char *const HERO[] = {"Danny Phantom", "SpongeBob", "Timmy Turner", "Sam Manson", "Sandy Cheeks", "Patrick"}; DiscordInfo i{}; OnlineState o{}; if (net.state) net.state(&o); const auto h = [&](int k) { return k >= 0 && k < 6 ? HERO[k] : nullptr; };
+  std::snprintf(i.image, sizeof i.image, "https://%s/magma/icon.png", SERVER); const char *a = h(hero1), *b = h(hero2);
+  if (o.joining && o.state == ONLINE_PLAYING) { std::snprintf(i.details, sizeof i.details, "In a friend's game"); std::snprintf(i.state, sizeof i.state, "Online co-op"); i.players = 2; }
+  else if (!in_game) std::snprintf(i.details, sizeof i.details, "In the menu");
+  else { if (a && b) std::snprintf(i.details, sizeof i.details, "%s and %s", a, b); else if (a) std::snprintf(i.details, sizeof i.details, "Playing as %s", a); else std::snprintf(i.details, sizeof i.details, "Battle for Volcano Island");
+    if (o.state == ONLINE_PLAYING) { std::snprintf(i.state, sizeof i.state, "Online co-op"); i.players = 2; } else if (o.state == ONLINE_WAITING) { std::snprintf(i.state, sizeof i.state, "Waiting for a friend"); i.players = 1; if (set.discord_join) std::snprintf(i.join, sizeof i.join, "https://%s/magma/?c=%s", SERVER, o.code); } else std::snprintf(i.state, sizeof i.state, b ? "Two players" : "Solo"); }
+  discord_show(id.c_str(), set.discord ? &i : nullptr);
+}
+void view_tags(const int on[2], const float xy[4], const int who[2]) {
+  tell_discord(who[0], who[1], true);
   OnlineTags t{}; for (int k = 0; k < 2; k++) { t.on[k] = on[k]; t.x[k] = xy[2 * k]; t.y[k] = xy[2 * k + 1]; } bool here = false; if (net.tags) { net.tags(&t, 1); OnlineState o; net.state(&o); here = o.state == ONLINE_PLAYING; }
-  std::snprintf(t.name[0], sizeof t.name[0], "%s", set.name.c_str()); if (!here) std::snprintf(t.name[1], sizeof t.name[1], "%s", set.name2.c_str()); s_tags = t;
+  std::snprintf(t.name[0], sizeof t.name[0], "%s", set.name.c_str()); t.style[0] = name_style(true); if (!here) { std::snprintf(t.name[1], sizeof t.name[1], "%s", set.name2.c_str()); t.style[1] = name_style(false); } s_tags = t;
 }
 int view_frame(uint32_t w, uint32_t h) {
   if (!s_open || s_closed) return 0;

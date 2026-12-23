@@ -3,6 +3,7 @@
 #include <imgui_internal.h>
 #include <SDL3/SDL_clipboard.h>
 #include "fonts.h"
+#include "name_fonts.h"
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_misc.h>
@@ -29,14 +30,14 @@ Settings::Settings() {
 struct Num { const char *n; int Settings::*v; int lo, hi; };
 static const Num NUMS[] = {{"fullscreen", &Settings::fullscreen, 0, 1}, {"scale", &Settings::scale, 0, 8}, {"msaa", &Settings::msaa, 0, 1}, {"anisotropy", &Settings::aniso, 1, 16}, {"vsync", &Settings::vsync, 0, 1}, {"shape", &Settings::shape, 0, 2}, {"hud_edge", &Settings::hud_edge, 0, 1}, {"fps", &Settings::fps, 0, 1},
   {"volume", &Settings::volume, 0, 100}, {"quiet_background", &Settings::quiet_background, 0, 1}, {"buttons", &Settings::style, 0, 4}, {"rumble", &Settings::rumble, 0, 1}, {"deadzone", &Settings::deadzone, 0, 50}, {"invert_x", &Settings::invert_x, 0, 1}, {"invert_y", &Settings::invert_y, 0, 1},
-  {"player2", &Settings::player2, 0, 1}, {"textures", &Settings::textures, 0, 1}, {"cutscenes", &Settings::cutscenes, 0, 2}, {"skip_speed", &Settings::skip_speed, 2, 16}, {"language", &Settings::language, 0, 4}};
+  {"player2", &Settings::player2, 0, 1}, {"name_font", &Settings::font, 0, 7}, {"name_effect", &Settings::effect, 0, 4}, {"name_color", &Settings::color1, 0, 0xffffff}, {"name_color2", &Settings::color2, 0, 0xffffff}, {"name2_font", &Settings::font2, 0, 7}, {"name2_effect", &Settings::effect2, 0, 4}, {"name2_color", &Settings::color12, 0, 0xffffff}, {"name2_color2", &Settings::color22, 0, 0xffffff}, {"discord", &Settings::discord, 0, 1}, {"discord_join", &Settings::discord_join, 0, 1}, {"textures", &Settings::textures, 0, 1}, {"cutscenes", &Settings::cutscenes, 0, 2}, {"skip_speed", &Settings::skip_speed, 2, 16}, {"language", &Settings::language, 0, 4}};
 void settings_file(const char *path) {
   s_file = path; FILE *f = std::fopen(path, "rb"); if (!f) return;
   char line[2048];
   while (std::fgets(line, sizeof line, f)) {
     line[std::strcspn(line, "\r\n")] = 0; char *eq = std::strchr(line, '='); if (!eq) continue;
     *eq = 0; const std::string k = line; const char *v = eq + 1;
-    if (k == "disc") set.disc = v; if (k == "name") set.name = std::string(v).substr(0, 48); if (k == "name2") set.name2 = std::string(v).substr(0, 48);
+    if (k == "disc") set.disc = v; if (k == "name") set.name = std::string(v).substr(0, 48); if (k == "discord_id") set.discord_id = v; if (k == "name2") set.name2 = std::string(v).substr(0, 48);
     for (const Num &n : NUMS) if (k == n.n) set.*n.v = std::clamp(std::atoi(v), n.lo, n.hi);
     for (int a = 0; a < A_COUNT; a++) { if (k == std::string("key_") + ACT_ID[a]) set.key[a] = std::clamp(std::atoi(v), -1, SDL_SCANCODE_COUNT - 1); if (k == std::string("pad_") + ACT_ID[a]) set.pad[a] = std::clamp(std::atoi(v), -1, TRIGGER + SDL_GAMEPAD_AXIS_COUNT - 1); }
   }
@@ -45,7 +46,7 @@ void settings_file(const char *path) {
 void settings_save() {
   if (s_file.empty()) return;
   const std::string tmp = s_file + ".new"; FILE *f = std::fopen(tmp.c_str(), "wb"); if (!f) return;
-  std::fprintf(f, "disc=%s\nname=%s\nname2=%s\n", set.disc.c_str(), set.name.c_str(), set.name2.c_str());
+  std::fprintf(f, "disc=%s\ndiscord_id=%s\nname=%s\nname2=%s\n", set.disc.c_str(), set.discord_id.c_str(), set.name.c_str(), set.name2.c_str());
   for (const Num &n : NUMS) std::fprintf(f, "%s=%d\n", n.n, set.*n.v);
   for (int a = 0; a < A_COUNT; a++) std::fprintf(f, "key_%s=%d\npad_%s=%d\n", ACT_ID[a], set.key[a], ACT_ID[a], set.pad[a]);
   const bool ok = !std::ferror(f); std::fclose(f); if (ok) { std::remove(s_file.c_str()); std::rename(tmp.c_str(), s_file.c_str()); }
@@ -57,10 +58,33 @@ static bool s_magma; void ui_brand(bool magma) { s_magma = magma; }
 /* ---- look: a calm sea at dusk; Magma: a volcano at night ---- */
 static const ImU32 FOAM = IM_COL32(236, 245, 242, 255), MIST = IM_COL32(168, 196, 198, 255), LAMP = IM_COL32(244, 184, 96, 255), DEEP = IM_COL32(10, 32, 42, 255), SHELF = IM_COL32(20, 54, 66, 235);
 static ImFont *s_body, *s_title; static float U = 1;                                             /* U: one unit = 1/720 of the window's height */
+static ImFont *s_fonts[8];
+static const char *const FONTS[] = {"Magma", "Round", "Chunky", "Comic", "Pixel", "Script", "Sci-fi", "Spooky"}, *const EFFECTS[] = {"Plain", "Gradient", "Neon", "Toon", "Pop"};
+static const float FONT_SCALE[] = {1.0f, 1.12f, 1.05f, 1.15f, 0.72f, 1.15f, 0.92f, 1.15f};
+static ImU32 rgb(const uint8_t *c, int a = 255) { return IM_COL32(c[0], c[1], c[2], a); }
+static uint8_t mix(int a, int b, float t) { return (uint8_t)(a + (b - a) * t); }
+OnlineStyle name_style(bool mine) { const int c = mine ? set.color1 : set.color12, d = mine ? set.color2 : set.color22; return {(uint8_t)(mine ? set.font : set.font2), (uint8_t)(mine ? set.effect : set.effect2), {(uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c}, {(uint8_t)(d >> 16), (uint8_t)(d >> 8), (uint8_t)d}}; }
+/* a name in its style; p = the middle of its lower edge. Returns its size */
+static ImVec2 styled(ImDrawList *d, ImVec2 p, float size, const char *t, const OnlineStyle &y) {
+  const int fi = y.font < 8 ? y.font : 0; ImFont *f = s_fonts[fi] ? s_fonts[fi] : s_body; size *= FONT_SCALE[fi]; const ImVec2 z = f->CalcTextSizeA(size, 1e9f, 0, t); p.x = std::floor(p.x - z.x / 2); p.y = std::floor(p.y - z.y);
+  const auto ring = [&](float o, ImU32 c, int n) { for (int i = 0; i < n; i++) d->AddText(f, size, {p.x + o * std::cos(i * 6.2832f / n), p.y + o * std::sin(i * 6.2832f / n)}, c, t); };
+  const auto fill = [&](const uint8_t *a, const uint8_t *b, bool down) { const int v0 = d->VtxBuffer.Size; d->AddText(f, size, p, IM_COL32_WHITE, t); ImGui::ShadeVertsLinearColorGradientKeepAlpha(d, v0, d->VtxBuffer.Size, p, down ? ImVec2{p.x, p.y + z.y} : ImVec2{p.x + z.x, p.y}, rgb(a), rgb(b)); };
+  const float o = std::max(1.0f, size * 0.055f);
+  switch (y.effect) {
+    case 1: ring(o, IM_COL32(0, 0, 0, 200), 8); fill(y.c1, y.c2, false); break;
+    case 2: { ring(o * 3.6f, rgb(y.c1, 26), 12); ring(o * 2.4f, rgb(y.c1, 44), 12); ring(o * 1.2f, rgb(y.c1, 130), 10); const uint8_t w[3] = {mix(y.c1[0], 255, 0.78f), mix(y.c1[1], 255, 0.78f), mix(y.c1[2], 255, 0.78f)}; fill(w, w, true); break; }
+    case 3: { ring(o * 1.9f, IM_COL32(16, 10, 14, 255), 16); const uint8_t w[3] = {mix(y.c1[0], 255, 0.55f), mix(y.c1[1], 255, 0.55f), mix(y.c1[2], 255, 0.55f)}; fill(w, y.c1, true); break; }
+    case 4: ring(o, IM_COL32(0, 0, 0, 150), 8); for (float k = 3; k > 0; k--) d->AddText(f, size, {p.x + k * o * 0.8f, p.y + k * o * 0.8f}, rgb(y.c2), t); fill(y.c1, y.c1, true); break;
+    default: ring(o, IM_COL32(0, 0, 0, 200), 8); fill(y.c1, y.c1, true);
+  }
+  return z;
+}
 void ui_fonts() {
   ImGuiIO &io = ImGui::GetIO(); io.IniFilename = nullptr; io.LogFilename = nullptr; io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
   static const ImWchar range[] = {0x20, 0xff, 0x2010, 0x2026, 0x2190, 0x2193, 0x51ea, 0x51ea, 0}; ImFontConfig c; c.FontDataOwnedByAtlas = false; c.OversampleH = 2;
   s_body = io.Fonts->AddFontFromMemoryTTF((void *)font_body, sizeof font_body, 40, &c, range); s_title = io.Fonts->AddFontFromMemoryTTF((void *)font_title, sizeof font_title, 110, &c, range); io.FontDefault = s_body;
+  { static const ImWchar latin[] = {0x20, 0xff, 0}; const struct { const unsigned char *d; int n; float size; } f[] = {{font_name_fredoka, sizeof font_name_fredoka, 52}, {font_name_lilitaone, sizeof font_name_lilitaone, 50}, {font_name_bangers, sizeof font_name_bangers, 54}, {font_name_pressstart2p, sizeof font_name_pressstart2p, 32}, {font_name_pacifico, sizeof font_name_pacifico, 56}, {font_name_orbitron, sizeof font_name_orbitron, 44}, {font_name_creepster, sizeof font_name_creepster, 54}};
+    ImFontConfig q; q.FontDataOwnedByAtlas = false; q.OversampleH = 1; s_fonts[0] = s_title; for (int k = 0; k < 7; k++) s_fonts[k + 1] = s_magma ? io.Fonts->AddFontFromMemoryTTF((void *)f[k].d, f[k].n, f[k].size, &q, latin) : s_title; }
   ImGuiStyle &s = ImGui::GetStyle(); s.WindowBorderSize = 0; s.FrameBorderSize = 0; s.PopupBorderSize = 0; s.WindowRounding = 0; s.ScrollbarRounding = 6;
   const auto col = [&](ImGuiCol i, ImU32 v) { s.Colors[i] = ImGui::ColorConvertU32ToFloat4(v); };
   col(ImGuiCol_Text, FOAM); col(ImGuiCol_TextDisabled, MIST); col(ImGuiCol_WindowBg, 0); col(ImGuiCol_ChildBg, 0); col(ImGuiCol_PopupBg, IM_COL32(16, 46, 58, 250)); col(ImGuiCol_FrameBg, IM_COL32(8, 28, 37, 255)); col(ImGuiCol_FrameBgHovered, IM_COL32(18, 58, 70, 255)); col(ImGuiCol_FrameBgActive, IM_COL32(24, 72, 86, 255));
@@ -132,7 +156,7 @@ static void take_disc(int (*check)(const char *, char *, int)) {
 }
 
 /* ---- pages ---- */
-enum { HOME, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT, ONLINE, PAGES }; static const int ORDER[] = {ONLINE, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT}; static const char *PAGE[PAGES] = {"", "Picture", "Sound", "Controls", "Cutscenes", "HD textures", "Game", "About", "Play online"}; static int s_page = HOME; static bool s_focus = true;
+enum { HOME, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT, ONLINE, NAMES, DISCORD, PAGES }; static const int ORDER[] = {ONLINE, NAMES, DISCORD, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT}; static const char *PAGE[PAGES] = {"", "Picture", "Sound", "Controls", "Cutscenes", "HD textures", "Game", "About", "Play online", "Names", "Discord"}; static int s_page = HOME; static bool s_focus = true;
 void ui_open_page(int p) { s_page = std::clamp(p, 0, PAGES - 1); s_focus = true; }
 static void page_video() {
   static const char *const scale[] = {"As sharp as the window", "1x   640 x 480 (original)", "2x   1280 x 960", "3x   1920 x 1440", "4x   2560 x 1920", "5x   3200 x 2400", "6x   3840 x 2880"}, *const shape[] = {"Widescreen (fills the window)", "4:3, as made", "4:3 stretched"}, *const aa[] = {"Off", "4x"}, *const an[] = {"Off", "2x", "4x", "8x", "16x"};
@@ -185,12 +209,33 @@ static void page_game(bool launcher) {
   if (!s_msg.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, s_msg_ok ? FOAM : LAMP); ImGui::TextWrapped("%s", s_msg.c_str()); ImGui::PopStyleColor(); }
   para("Saves are on a memory card file in the saves folder. A copy from the last start is kept next to it.");
 }
-static void name_field(const char *what, const char *id, std::string &v, bool mine) {
-  static char b[2][52]; char *t = b[mine]; static bool on[2]; if (!on[mine]) { std::snprintf(t, 52, "%s", v.c_str()); on[mine] = true; }
-  ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(what); ImGui::SameLine(230 * U); ImGui::SetNextItemWidth(280 * U); if (ImGui::InputTextWithHint(id, "Up to 16 letters", t, 49) && std::strlen(t) <= 48) { v = t; if (mine && net.name) net.name(t); } if (ImGui::IsItemDeactivatedAfterEdit()) settings_save();
+static void page_names() {
+  static int who; static char b[2][52]; static bool loaded; if (!loaded) { loaded = true; std::snprintf(b[0], 52, "%s", set.name.c_str()); std::snprintf(b[1], 52, "%s", set.name2.c_str()); } if (s_client) who = 0;
+  if (!s_client) { for (int k = 0; k < 2; k++) { if (k) ImGui::SameLine(); const bool on = who == k; if (on) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(150, 72, 36, 255)); if (button(k ? "Player 2 on this PC" : "You", {k ? 230 * U : 110 * U, 42 * U})) who = k; if (on) ImGui::PopStyleColor(); } }
+  std::string &v = who ? set.name2 : set.name; int &font = who ? set.font2 : set.font, &effect = who ? set.effect2 : set.effect, *c[2] = {who ? &set.color12 : &set.color1, who ? &set.color22 : &set.color2}; bool ch = false;
+  ImGui::Dummy({1, 4 * U}); const ImVec2 p = ImGui::GetCursorScreenPos(); const float w = ImGui::GetContentRegionAvail().x - 14 * U, h = 104 * U; ImDrawList *d = ImGui::GetWindowDrawList(); d->AddRectFilledMultiColor(p, {p.x + w, p.y + h}, IM_COL32(58, 92, 132, 255), IM_COL32(58, 92, 132, 255), IM_COL32(196, 140, 112, 255), IM_COL32(196, 140, 112, 255));
+  styled(d, {p.x + w / 2, p.y + 72 * U}, 42 * U, v.empty() ? "Your name" : v.c_str(), name_style(!who)); ImGui::Dummy({w, h + 6 * U});
+  if (begin_rows()) {
+    name("Name", nullptr); ImGui::PushID(who); if (ImGui::InputTextWithHint("##n", "Up to 16 letters", b[who], 49)) { v = b[who]; ch = true; } ImGui::PopID();
+    ch |= choice("Font", &font, FONTS, 8); ch |= choice("Effect", &effect, EFFECTS, 5);
+    for (int k = 0; k < 2; k++) {
+      if (k && effect != 1 && effect != 4) break; name(k ? "Second colour" : "Colour"); ImGui::PushID(k + 2 * who); static const int preset[] = {0xffffff, 0xffb040, 0xff4d4d, 0xff5fa8, 0xb07cff, 0x5865f2, 0x60d6ff, 0x7be04a, 0xffe14d}; ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4 * U);
+      ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2{5 * U, 5 * U}); for (const int q : preset) { ImGui::PushID(q); if (ImGui::ColorButton("##p", ImGui::ColorConvertU32ToFloat4(IM_COL32(q >> 16, q >> 8 & 255, q & 255, 255)), ImGuiColorEditFlags_NoTooltip | (q == *c[k] ? 0 : ImGuiColorEditFlags_NoBorder), {21 * U, 21 * U})) { *c[k] = q; ch = true; } ImGui::PopID(); ImGui::SameLine(); }
+      float f[3] = {(*c[k] >> 16) / 255.0f, (*c[k] >> 8 & 255) / 255.0f, (*c[k] & 255) / 255.0f}; if (ImGui::ColorEdit3("##any", f, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) { *c[k] = (int)(f[0] * 255 + 0.5f) << 16 | (int)(f[1] * 255 + 0.5f) << 8 | (int)(f[2] * 255 + 0.5f); ch = true; } ImGui::PopStyleVar(); ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  para("Names float above the players' heads on both screens. A friend who joins online brings their own name and style.");
+  static bool dirty; if (ch) { dirty = true; if (net.name) { const OnlineStyle y = name_style(true); net.name(set.name.c_str(), &y); } } if (dirty && !ImGui::IsAnyItemActive()) { dirty = false; settings_save(); }
+}
+static void page_discord() {
+  static char id[24]; static bool loaded; if (!loaded) { loaded = true; std::snprintf(id, sizeof id, "%s", set.discord_id.c_str()); }
+  para("Shows in Discord that you are playing Magma, as which hero, for how long, and whether a friend is with you. Discord has to run on this PC."); if (!begin_rows()) return; bool ch = toggle("Show it in Discord", &set.discord);
+  if (!s_client) ch |= toggle("Let friends join from Discord", &set.discord_join, "While you wait for a friend, everyone who sees your status gets a button to join");
+  if (discord_id().empty() || !set.discord_id.empty()) { name("Application ID", "From discord.com/developers, only once"); if (ImGui::InputTextWithHint("##id", "Digits only", id, sizeof id, ImGuiInputTextFlags_CharsDecimal)) { set.discord_id = id; ch = true; } }
+  ImGui::EndTable(); if (ch) settings_save();
 }
 static void page_online() {
-  name_field("Your name", "##me", set.name, true); if (!s_client) name_field("Player 2 on this PC", "##two", set.name2, false); para("Names float above the players' heads. A friend who joins online brings their own.");
   OnlineState o{}; if (net.state) net.state(&o); static bool missing; static Uint64 copied; ImDrawList *d = ImGui::GetWindowDrawList();
   if (o.joining && o.state != ONLINE_FAILED && o.state != ONLINE_OFF) {
     if (o.state != ONLINE_PLAYING) para(o.message[0] ? o.message : o.state == ONLINE_CONNECTING ? "Looking for the game..." : "Found it. Connecting to your friend...");
@@ -244,13 +289,13 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::SetCursorPos({left, 168 * U}); ImGui::BeginChild("nav", {colw, s.y - 190 * U}, ImGuiChildFlags_NavFlattened);
   const bool ready = !launcher || !set.disc.empty() || s_client; if (s_focus) { ImGui::SetKeyboardFocusHere(); s_focus = false; }
   if (nav(!ready ? "Choose disc" : s_client && launcher ? "Join a friend" : launcher ? "Play" : "Resume", false, true, {colw, 62 * U})) { if (s_client && launcher) s_page = ONLINE; else if (!ready) pick_disc(); else if (launcher) *play = true; else ui_open = false; }
-  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i == ONLINE) && !(s_client && (i == TEXTURES || i == GAME || (launcher && i == ONLINE))) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
+  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i >= ONLINE) && !(s_client && (i == TEXTURES || i == GAME || (launcher && i == ONLINE))) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
   if (nav("Quit", false, false, {colw, 42 * U})) ui_quit = true;
   ImGui::EndChild();
   if (s_page != HOME) {
     const float x = left + colw + 34 * U, w = std::min(s.x - x - 40 * U, 720 * U); const ImVec2 a{x, 44 * U}, b{x + w, s.y - 40 * U}; d->AddRectFilled(a, b, s_magma ? IM_COL32(38, 24, 30, 244) : SHELF, 16 * U); text(d, s_title, 34, {a.x + 30 * U, a.y + 16 * U}, FOAM, PAGE[s_page]);
     ImGui::SetCursorPos({a.x + 30 * U, a.y + 78 * U}); ImGui::BeginChild(PAGE[s_page], {w - 48 * U, b.y - a.y - 98 * U}, ImGuiChildFlags_NavFlattened); ImGui::SetWindowFontScale(1);
-    switch (s_page) { case VIDEO: page_video(); break; case SOUND: page_sound(); break; case CONTROLS: page_controls(); break; case CUTSCENES: page_cutscenes(); break; case TEXTURES: page_textures(); break; case GAME: page_game(launcher); break; case ONLINE: page_online(); break; default: page_about(); }
+    switch (s_page) { case VIDEO: page_video(); break; case SOUND: page_sound(); break; case CONTROLS: page_controls(); break; case CUTSCENES: page_cutscenes(); break; case TEXTURES: page_textures(); break; case GAME: page_game(launcher); break; case ONLINE: page_online(); break; case NAMES: page_names(); break; case DISCORD: page_discord(); break; default: page_about(); }
     ImGui::EndChild();
   } else if (!ready || !s_msg.empty()) {
     const ImVec2 p{left + colw + 40 * U, 178 * U}; const char *t = !s_msg.empty() ? s_msg.c_str() : s_magma ? "Pick your own copy of the game (.rvz, .iso or .ciso)." : "Pick your own copy of The Wind Waker (.rvz, .iso or .ciso)."; d->AddText(s_body, 20 * U, p, s_msg.empty() || s_msg_ok ? FOAM : LAMP, t, nullptr, s.x - p.x - 40 * U);
@@ -273,11 +318,10 @@ bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {
 }
 void ui_names(const OnlineTags &t, float aspect) {
   if (!ImGui::GetCurrentContext() || !s_body) return; const ImVec2 s = ImGui::GetIO().DisplaySize; const float u = std::min(s.y / 720, s.x / 960), h = std::min(s.y, s.x / aspect), w = h * aspect; ImDrawList *d = ImGui::GetBackgroundDrawList();
-  static const ImU32 col[2] = {IM_COL32(255, 176, 64, 255), IM_COL32(96, 214, 255, 255)};
   for (int k = 0; k < 2; k++) {
-    if (!t.on[k] || !t.name[k][0]) continue; const float size = 29 * u; const ImVec2 z = s_body->CalcTextSizeA(size, 1e9f, 0, t.name[k]); ImVec2 p{s.x / 2 + t.x[k] * w / 2 - z.x / 2, s.y / 2 + t.y[k] * h / 2 - z.y - 14 * u};
-    p.x = std::clamp(p.x, 6 * u, std::max(6 * u, s.x - z.x - 6 * u)); p.y = std::clamp(p.y, 4 * u, s.y - z.y - 4 * u); const float o = 1.6f * u; for (int i = 0; i < 8; i++) d->AddText(s_body, size, {p.x + o * std::cos(i * 0.785f), p.y + o * std::sin(i * 0.785f)}, IM_COL32(0, 0, 0, 200), t.name[k]);
-    d->AddText(s_body, size, p, col[k], t.name[k]); const float x = p.x + z.x / 2, y = p.y + z.y + 2 * u; d->AddTriangleFilled({x - 5 * u, y}, {x + 5 * u, y}, {x, y + 6 * u}, col[k]);
+    if (!t.on[k] || !t.name[k][0]) continue; const float size = 30 * u; ImFont *f = s_fonts[t.style[k].font < 8 ? t.style[k].font : 0]; const ImVec2 z = (f ? f : s_body)->CalcTextSizeA(size * FONT_SCALE[t.style[k].font & 7], 1e9f, 0, t.name[k]); ImVec2 p{s.x / 2 + t.x[k] * w / 2, s.y / 2 + t.y[k] * h / 2 - 14 * u};
+    p.x = std::clamp(p.x, z.x / 2 + 8 * u, std::max(z.x / 2 + 8 * u, s.x - z.x / 2 - 8 * u)); p.y = std::clamp(p.y, z.y + 6 * u, s.y - 6 * u); styled(d, p, size, t.name[k], t.style[k]);
+    d->AddTriangleFilled({p.x - 5 * u, p.y + 2 * u}, {p.x + 5 * u, p.y + 2 * u}, {p.x, p.y + 8 * u}, rgb(t.style[k].c1));
   }
 }
 static std::string s_note; static Uint64 s_note_at;

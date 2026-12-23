@@ -7,7 +7,7 @@
 int main(int argc, char **argv) {
   HMODULE m = LoadLibraryA("online.dll"); if (!m) { printf("no dll %lu\n", GetLastError()); return 1; }
 #define F(n) __typeof__(&online_##n) n = (void *)GetProcAddress(m, "online_" #n)
-  F(host); F(stop); F(state); F(wants); F(frame); F(audio); F(pad); F(name); F(tags); name("Host"); host(argv[1], 0); static uint8_t px[1920 * 1080 * 4]; static int16_t pcm[2 * 640]; double ph = 0; int was = -1; const int secs = atoi(argv[2]); setvbuf(stdout, 0, _IONBF, 0);
+  F(host); F(stop); F(state); F(wants); F(frame); F(audio); F(pad); F(name); F(tags); { const OnlineStyle y = { 3, 3, { 255, 176, 64 }, { 255, 90, 31 } }; name("Host", &y); } host(argv[1], 0); static uint8_t px[1920 * 1080 * 4]; static int16_t pcm[2 * 640]; double ph = 0; int was = -1; const int secs = atoi(argv[2]); setvbuf(stdout, 0, _IONBF, 0);
   LARGE_INTEGER q, t0, t; QueryPerformanceFrequency(&q); QueryPerformanceCounter(&t0); long audio_at = 0;
   for (int f = 0;; f++) {
     do { Sleep(1); QueryPerformanceCounter(&t); } while ((t.QuadPart - t0.QuadPart) * 60.0 / q.QuadPart < f); const double s = f / 60.0; if (s > secs) break;

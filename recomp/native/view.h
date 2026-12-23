@@ -30,7 +30,7 @@ VIEW_API int view_pad2(uint32_t pad[7], int motor);                       /* con
 VIEW_API void view_pad(uint32_t pad[7]);                                  /* controller 1 from keyboard + first gamepad: buttons, stick x y, C-stick x y, L, R */
 VIEW_API void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate);   /* sound to play next, left then right */
 VIEW_API uint32_t view_audio_gaps(void);                                 /* times the speaker ran dry */
-VIEW_API void view_tags(const int on[2], const float xy[4]);              /* where the players' heads are, for their names: before every view_frame */
+VIEW_API void view_tags(const int on[2], const float xy[4], const int who[2]);              /* where the players' heads are, for their names: before every view_frame */
 VIEW_API void view_join(const char *code);                                /* the small launcher: joins friends' games until the window is closed; code: join this one at once, or NULL */
 VIEW_API void view_close(void);
 #ifdef __cplusplus

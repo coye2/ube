@@ -15,6 +15,8 @@ struct Settings {
   int style = 0;                                                           /* button pictures: 0 automatic, 1 Xbox, 2 PlayStation, 3 keyboard, 4 GameCube */
   int rumble = 1, deadzone = 15, invert_x = 0, invert_y = 0;
   int textures = 1;
+  int font = 0, effect = 0, color1 = 0xffb040, color2 = 0xff5a1f, font2 = 0, effect2 = 0, color12 = 0x60d6ff, color22 = 0x4a6bff;   /* names: how both look */
+  int discord = 1, discord_join = 0; std::string discord_id;               /* presence; a button for friends to join; the application's ID */
   int player2 = 0;                                                         /* 1 = the keyboard is player 2 (F2) while a gamepad is player 1 */
   int cutscenes = 1, skip_speed = 10;                                      /* 0 play, 1 hold a button to speed through, 2 always speed through */
   int language = 0;
@@ -29,7 +31,7 @@ extern bool ui_open, ui_quit;                                              /* me
 extern int ui_capture;                                                     /* waiting for a key or button to bind: action + 1, negative = pad */
 void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int));
 bool ui_splash(unsigned long long picture, float aspect, double seconds, bool cut);   /* false once it is over */
-void ui_names(const OnlineTags &t, float aspect);
+void ui_names(const OnlineTags &t, float aspect); OnlineStyle name_style(bool mine); std::string discord_id();
 void ui_client();                                                          /* the small launcher that only joins: no disc, no game settings */
 void ui_picture(unsigned long long picture, float zoom, float aspect = 4.0f / 3);                   /* a 4:3 picture filling the height; zoom: how far its black bars may leave the window at the top and bottom */
 void ui_overlay(bool skipping);                                            /* small signs over the game: skipping, frame rate */

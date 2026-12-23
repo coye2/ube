@@ -54,14 +54,15 @@ static std::shared_ptr<Guest> guest() { Lock l(s_m); return s_guest; }
 static std::vector<string> s_out; static HANDLE s_wake;                    /* messages for the server */
 static void to_server(string s) { { Lock l(s_m); s_out.push_back(std::move(s)); } SetEvent(s_wake); }
 
-static string s_name, s_their_name; static OnlineTags s_tags;
+static string s_name, s_their_name; static OnlineStyle s_style, s_their_style; static OnlineTags s_tags; static_assert(sizeof(OnlineStyle) == 8);
 static string clean(const char *p, size_t n) { string o; for (size_t k = 0; k < n && k < 48; k++) if ((unsigned char)p[k] >= 32 && p[k] != 127) o += p[k]; while (!o.empty() && ((unsigned char)o.back() & 0xc0) == 0x80 && o.size() > 46) o.pop_back(); return o; }
 static void on_input(Guest &g, const rtc::binary &b) {
   if (b.empty()) return; const auto u = [&](size_t i) { return (uint32_t)std::to_integer<uint8_t>(b[i]); }; g.heard = now_ms();
   if (u(0) == 1 && b.size() >= 11) {                                       /* 1, number (2), buttons (2), stick x y, C-stick x y, L, R */
     const uint16_t seq = (uint16_t)(u(1) << 8 | u(2)); Lock l(s_m); if ((int16_t)(seq - s_pad_seq) <= 0 && now_ms() - s_pad_at < 1000) return;
     s_pad_seq = seq; s_pad_at = g.heard; s_pad[0] = (u(3) << 8 | u(4)) & 0x1f7f; for (int k = 0; k < 6; k++) s_pad[1 + k] = u(5 + k);
-  } else if (u(0) == 3) { const string n = clean((const char *)b.data() + 1, b.size() - 1); Lock l(s_m); s_their_name = n; }                       /* 3, the friend's name */
+  } else if (u(0) == 3) { const string n = clean((const char *)b.data() + 1, b.size() - 1); Lock l(s_m); s_their_name = n; s_their_style = {0, 0, {0x60, 0xd6, 0xff}, {0x4a, 0x6b, 0xff}};   /* 3, the name alone, from older versions */
+  } else if (u(0) == 5 && b.size() >= 9) { const string n = clean((const char *)b.data() + 9, b.size() - 9); Lock l(s_m); s_their_name = n; std::memcpy(&s_their_style, b.data() + 1, 8); }      /* 5, how it looks (8), the friend's name */
   else if (u(0) == 2 && b.size() >= 7) {                                 /* 2, time (4): sent back at once; then the ping it worked out last (2) */
     if (g.dc && g.dc->isOpen()) { rtc::binary r(b.begin(), b.begin() + 5); r.push_back(std::byte(s_paused ? 1 : 0)); try { g.dc->send(std::move(r)); } catch (...) {} }
     Lock l(s_m); s_state.ping_ms = (int)(u(5) << 8 | u(6));
@@ -203,9 +204,9 @@ struct Rx {
 };
 static std::shared_ptr<Rx> s_rx; static std::thread s_dec; static std::shared_ptr<Rx> rx() { Lock l(s_m); return s_rx; }
 static std::mutex s_out_m; static std::vector<uint8_t> s_pic[3]; static uint32_t s_pic_w, s_pic_h; static bool s_pic_new; static std::vector<int16_t> s_pcm; static std::atomic<int> s_rtt{0};
-static void got_tags(const rtc::binary &b) {                               /* 4, which are on, x1 y1 x2 y2 (2 each, 1/10000), length and name of player 1, then of player 2 */
+static void got_tags(const rtc::binary &b) {                               /* 6, which are on, x1 y1 x2 y2 (2 each, 1/10000), looks (8), length and name of player 1, then of player 2 */
   const uint8_t *p = (const uint8_t *)b.data(); OnlineTags t{}; for (int k = 0; k < 2; k++) { t.on[k] = p[1] >> k & 1; t.x[k] = (float)(int16_t)(p[2 + 4 * k] << 8 | p[3 + 4 * k]) / 10000; t.y[k] = (float)(int16_t)(p[4 + 4 * k] << 8 | p[5 + 4 * k]) / 10000; }
-  size_t o = 10; for (int k = 0; k < 2 && o < b.size(); k++) { const size_t n = p[o++]; if (o + n > b.size()) break; std::snprintf(t.name[k], sizeof t.name[k], "%s", clean((const char *)p + o, n).c_str()); o += n; } Lock l(s_m); s_tags = t;
+  size_t o = 10; for (int k = 0; k < 2 && o + 9 <= b.size(); k++) { std::memcpy(&t.style[k], p + o, 8); o += 8; const size_t n = p[o++]; if (o + n > b.size()) break; std::snprintf(t.name[k], sizeof t.name[k], "%s", clean((const char *)p + o, n).c_str()); o += n; } Lock l(s_m); s_tags = t;
 }
 static void fail(const string &t) { Lock l(s_m); if (s_state.state == ONLINE_FAILED) return; s_state.state = ONLINE_FAILED; std::snprintf(s_state.message, sizeof s_state.message, "%s", t.c_str()); }
 static void joined_message(const string &m) {
@@ -222,7 +223,7 @@ static void joined_message(const string &m) {
     r->audio->onMessage([w](rtc::binary b) { if (auto r = w.lock()) { Lock l(r->m); if (r->in_audio.size() < 500) r->in_audio.emplace_back(now_ms(), std::move(b)); } }, [](string) {});
     rtc::DataChannelInit di; di.reliability.unordered = true; di.reliability.maxRetransmits = 0; r->dc = r->pc->createDataChannel("pad", di);
     r->dc->onOpen([w] { auto r = w.lock(); if (!r) return; r->heard = now_ms(); r->up = true; Lock l(s_m); s_state.state = ONLINE_PLAYING; s_state.message[0] = 0; });
-    r->dc->onMessage([w](rtc::binary b) { auto r = w.lock(); if (r && b.size() >= 12 && b[0] == std::byte(4)) return got_tags(b); if (!r || b.size() < 6 || b[0] != std::byte(2)) return; const uint8_t *p = (const uint8_t *)b.data(); r->heard = now_ms(); const int ms = (int)((uint32_t)(int64_t)now_ms() - rd32(p + 1)), old = s_rtt; if (ms >= 0 && ms < 10000) s_rtt = old ? (old * 7 + ms * 3) / 10 : ms; Lock l(s_m); s_state.ping_ms = s_rtt; s_state.paused = p[5] & 1; }, [](string) {});
+    r->dc->onMessage([w](rtc::binary b) { auto r = w.lock(); if (r && b.size() >= 28 && b[0] == std::byte(6)) return got_tags(b); if (!r || b.size() < 6 || b[0] != std::byte(2)) return; const uint8_t *p = (const uint8_t *)b.data(); r->heard = now_ms(); const int ms = (int)((uint32_t)(int64_t)now_ms() - rd32(p + 1)), old = s_rtt; if (ms >= 0 && ms < 10000) s_rtt = old ? (old * 7 + ms * 3) / 10 : ms; Lock l(s_m); s_state.ping_ms = s_rtt; s_state.paused = p[5] & 1; }, [](string) {});
     r->pc->setLocalDescription(rtc::Description::Type::Offer); std::thread([offer] { Sleep(1500); offer(); }).detach();
   } else if (head == "answer") {
     if (rest == "full") return fail("Somebody else is already playing as player 2."); if (rest == "error") return fail("The game could not take this connection."); auto r = rx(); if (!r) return;
@@ -269,7 +270,7 @@ static void receiving() {
       if (atop >= 0) for (int64_t k = atop + 1; k < s && k < atop + 6; k++) { const int c = opus_decode(op, nullptr, 0, pcm, 480, 0); if (c > 0) s_pcm.insert(s_pcm.end(), pcm, pcm + 2 * c); }
       atop = s; const int c = opus_decode(op, p + o, (opus_int32)(n - o), pcm, 5760, 0); if (c > 0) s_pcm.insert(s_pcm.end(), pcm, pcm + 2 * c); if (s_pcm.size() > 96000) s_pcm.erase(s_pcm.begin(), s_pcm.end() - 9600);
     }
-    if (r->up && now - named > 1500) { named = now; string n; { Lock l(s_m); n = s_name; } rtc::binary b{std::byte(3)}; for (char c : n) b.push_back(std::byte((uint8_t)c)); try { if (r->dc->isOpen()) r->dc->send(b); } catch (...) {} }
+    if (r->up && now - named > 1500) { named = now; string n; OnlineStyle y; { Lock l(s_m); n = s_name; y = s_style; } rtc::binary b{std::byte(5)}; for (int i = 0; i < 8; i++) b.push_back(std::byte(((const uint8_t *)&y)[i])); for (char c : n) b.push_back(std::byte((uint8_t)c)); try { if (r->dc->isOpen()) r->dc->send(b); } catch (...) {} }
     if (r->up && now - ping > 400) { ping = now; const uint32_t t = (uint32_t)(int64_t)now; rtc::binary b{std::byte(2), std::byte(t >> 24), std::byte(t >> 16 & 255), std::byte(t >> 8 & 255), std::byte(t & 255), std::byte(s_rtt >> 8 & 255), std::byte(s_rtt & 255)}; try { if (r->dc->isOpen()) r->dc->send(b); } catch (...) {} }
     if (r->up && now - tick > 500) {                                        /* how much fits: down when packets are lost or pile up, else slowly up */
       const double share = got + lost ? (double)lost / (got + lost) : 0; if (share > 0.04 || delay > 45 + s_rtt * 0.3) est = (uint32_t)(est * 0.8); else if (share < 0.01 && delay < 20) est = (uint32_t)(est * 1.06); est = std::clamp(est, 700000u, 13500000u); bases.push_back(base); if (bases.size() > 20) bases.erase(bases.begin()); base = 1e18;
@@ -282,13 +283,13 @@ static void receiving() {
   vpx_codec_destroy(&dec); opus_decoder_destroy(op);
 }
 /* ---- what view.dll calls ---- */
-void online_name(const char *m) { const string n = clean(m, std::strlen(m)); Lock l(s_m); s_name = n; }
+void online_name(const char *m, const OnlineStyle *y) { const string n = clean(m, std::strlen(m)); Lock l(s_m); s_name = n; s_style = *y; }
 void online_tags(OnlineTags *t, int set) {
   if (!set) { Lock l(s_m); *t = s_tags; return; }
-  { Lock l(s_m); std::snprintf(t->name[0], sizeof t->name[0], "%s", s_name.c_str()); std::snprintf(t->name[1], sizeof t->name[1], "%s", s_their_name.c_str()); }
-  auto g = guest(); if (!s_run || !g || !g->up || !g->dc) return; rtc::binary b{std::byte(4), std::byte((t->on[0] ? 1 : 0) | (t->on[1] ? 2 : 0))};
+  { Lock l(s_m); std::snprintf(t->name[0], sizeof t->name[0], "%s", s_name.c_str()); std::snprintf(t->name[1], sizeof t->name[1], "%s", s_their_name.c_str()); t->style[0] = s_style; t->style[1] = s_their_style; }
+  auto g = guest(); if (!s_run || !g || !g->up || !g->dc) return; rtc::binary b{std::byte(6), std::byte((t->on[0] ? 1 : 0) | (t->on[1] ? 2 : 0))};
   for (int k = 0; k < 2; k++) for (float f : {t->x[k], t->y[k]}) { const int v = (int)std::lround(std::clamp(f, -3.0f, 3.0f) * 10000); b.push_back(std::byte(v >> 8 & 255)); b.push_back(std::byte(v & 255)); }
-  for (int k = 0; k < 2; k++) { const size_t n = std::strlen(t->name[k]); b.push_back(std::byte(n)); for (size_t i = 0; i < n; i++) b.push_back(std::byte((uint8_t)t->name[k][i])); }
+  for (int k = 0; k < 2; k++) { for (int i = 0; i < 8; i++) b.push_back(std::byte(((const uint8_t *)&t->style[k])[i])); const size_t n = std::strlen(t->name[k]); b.push_back(std::byte(n)); for (size_t i = 0; i < n; i++) b.push_back(std::byte((uint8_t)t->name[k][i])); }
   try { if (g->dc->isOpen()) g->dc->send(std::move(b)); } catch (...) {}
 }
 int online_host(const char *server, int secure) {
