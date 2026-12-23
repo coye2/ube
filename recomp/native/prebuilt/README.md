@@ -12,3 +12,7 @@ Copyright notices: see `NOTICES.txt`.
 Rebuild: cmake with a zig toolchain file (CMAKE_C_COMPILER = `zig cc -target x86_64-windows-gnu -DNTDDI_VERSION=0x0A000000`), Release,
 `-DAURORA_ENABLE_DVD=OFF -DAURORA_ENABLE_CARD=OFF -DAURORA_ENABLE_THP=OFF -DAURORA_ENABLE_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE`,
 build target `simple`; then its link line with `-shared view.o dawn_gnu.o` instead of simple.c.obj, `-ldxgi` for `-lDXGI`, no `-lcomsuppw`.
+
+One Dawn header needs a change before the build: in `include/dawn/native/DawnNative.h`, `DawnInstanceDescriptor`, write
+`alignas(8) uint32_t additionalRuntimeSearchPathsCount`. `webgpu_dawn.dll` is built with MSVC, which puts that field at offset 16; clang's
+gnu target puts it at 12 (tail padding of the base struct), and Dawn then reads a garbage pointer and crashes in `CreateInstance`.

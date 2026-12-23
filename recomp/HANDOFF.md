@@ -144,7 +144,10 @@ reruns on every new deployed build. Crashes and hangs are reported by the progra
    - The frame captured by the phone (D1 gamefiles capture/*) is an all-black loading frame: no use as a picture test.
    - `native/prebuilt/windows-x64/view.dll` = view.cpp + Aurora for Windows (how: `native/prebuilt/README.md`). `main.c --window` loads it, feeds the
      controller (`view_pad`: keyboard + first gamepad), `--shot SEC FILE.bmp`. `test/gxa-boot.mjs` = guest program that streams the scene through
-     the FIFO (whole program with `-DVIEW_STATIC`, headless, matches the reference). Not verified under Wine (hangs requesting an adapter).
+     the FIFO (whole program with `-DVIEW_STATIC`, headless, matches the reference). Under Wine, game.exe `--window` with
+     `VIEW_BACKEND=vulkan VIEW_CPU=1` (allow the software GPU) draws the test scene with 0 pixels different from `--headless`. Without VIEW_CPU
+     Aurora refuses llvmpipe and falls back to Wine's D3D12, which shows black: a fault of the test setup, not of the port. `VIEW_WAIT=1|0`
+     makes draws wait for their shaders or not.
    - `pc-run.ps1` runs with a window for 60 s and posts JPEG screenshots: D1 `recomp-pc` rows with `$.stage` = `shot`, `$.image` = base64.
    To do: fix what looks wrong in the real game.
 3. Audio out (controller port 1 is done, ported from hw.js), memory card (EXI EXT).

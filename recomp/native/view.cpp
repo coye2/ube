@@ -51,13 +51,13 @@ extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
   AuroraConfig c{}; c.appName = title; c.logCallback = log_cb; c.logLevel = LOG_INFO; c.emulateXfb = true; c.gxProcessingMode = GX_PROCESSING_DRAIN;
-  c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = false; c.allowCpuAdapter = headless != 0;
+  c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = false; c.allowCpuAdapter = headless != 0 || std::getenv("VIEW_CPU") != nullptr;   /* VIEW_CPU=1: tests in a window on a machine with no GPU */
   if (const char *b = std::getenv("VIEW_BACKEND")) c.desiredBackend = b[0] == 'v' ? BACKEND_VULKAN : b[0] == 'd' ? (std::string(b) == "d3d11" ? BACKEND_D3D11 : BACKEND_D3D12) : BACKEND_AUTO;   /* vulkan, d3d12, d3d11 */
   if (headless) { c.surface.type = AURORA_SURFACE_HEADLESS; c.surface.width = w; c.surface.height = h; }
   aurora_initialize(1, argv, &c); s_open = true; size(640, 480);
   s_stream = AuroraReadbackCreateStream();
   if (!events() || !begin()) return 0;
-  if (headless) { const uint8_t wait[] = {0x50, 0, 0x42, 1}; GXCallDisplayList(wait, sizeof wait); }   /* tests: draws wait for their shaders */
+  if (std::getenv("VIEW_WAIT") ? std::getenv("VIEW_WAIT")[0] == (char)49 : headless) { const uint8_t wait[] = {0x50, 0, 0x42, 1}; GXCallDisplayList(wait, sizeof wait); }   /* tests: draws wait for their shaders */
   return 1;
 }
 void view_commands(const void *data, uint32_t n) { if (s_frame) GXCallDisplayList(data, n); }
