@@ -35,6 +35,7 @@
   #copy.show { display:block; }
   #copybox { width:100%; height:160px; margin-top:10px; display:none; background:var(--card); color:var(--ink); border-radius:12px; border:0; padding:10px; font:12px ui-monospace, Menlo, monospace; }
   #screen { margin: 0 -20px 12px; }
+  #screen { position:relative; }
   #tv { display:block; width:100%; aspect-ratio: 640 / 480; background:#000; image-rendering: pixelated; }
   #tvinfo { color:var(--dim); font-size:12px; text-align:center; margin:4px 0 0; min-height:1.2em; }
   #pad { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; gap:10px; padding:10px 14px 0; user-select:none; -webkit-user-select:none; touch-action:none; }
@@ -59,6 +60,7 @@
 <main>
   <section id="screen" hidden>
     <canvas id="tv" width="320" height="240"></canvas>
+    <button id="sound" hidden style="position:absolute;top:8px;right:8px;z-index:5;font-size:15px;padding:6px 10px;border-radius:14px;border:0;background:rgba(0,0,0,.55);color:#fff">🔇 Tap for sound</button>
     <p id="tvinfo"></p>
     <div class="shoulders"><button data-b="64">L</button><button data-b="16">Z</button><button data-b="32">R</button></div>
     <div id="pad">
@@ -251,6 +253,50 @@
     run({ stored: true, play: true, canvas, scale: 2, captureHeavy: heavy });
   }
 
+  // ---- sound: the game's AI DMA blocks land in a shared ring (src/audio.js); an AudioWorklet plays it ----
+  let actx = null, anode = null, aHdr = null, aUnder = 0;
+  const AUD_OFF = 0x6e0000, AUD_RING = 16384, GXS_BASE_PAGE = null;
+  function audioStats() { return aHdr ? { state: actx?.state, rate: actx?.sampleRate, dspFrames: aHdr[3], voices: aHdr[2], buffered: (aHdr[0] - aHdr[1]) | 0, underruns: aUnder } : null; }
+  async function startAudio(memory) {
+    try {
+      const src = `class P extends AudioWorkletProcessor {
+        constructor(o) { super(); const { buf, off, ring } = o.processorOptions; this.h = new Int32Array(buf, off, 4); this.r = new Int16Array(buf, off + 0x40, ring * 2); this.n = ring; this.step = 32000 / sampleRate; this.f = 0; this.on = false; this.u = 0;
+          this.port.onmessage = () => this.port.postMessage(this.u); }
+        process(_, outs) {
+          const L = outs[0][0], R = outs[0][1] || outs[0][0], h = this.h, n = this.n, len = L.length;
+          let w = Atomics.load(h, 0), rd = h[1], have = (w - rd) | 0;
+          if (have > n - 2048 || have < 0) { rd = (w - 3200) | 0; have = 3200; }          // overrun: jump near the write position
+          if (!this.on) { if (have < 2400) { L.fill(0); R.fill(0); return true; } this.on = true; }  // ~75 ms of lead before starting
+          const need = Math.ceil(len * this.step) + 2;
+          if (have < need) { this.on = false; this.u++; L.fill(0); R.fill(0); return true; }
+          const drift = have > 6400 ? 1.01 : have < 1600 ? 0.99 : 1;                  // keep latency steady
+          const st = this.step * drift, r = this.r, m = n - 1;
+          let f = this.f;
+          for (let i = 0; i < len; i++) {
+            const k0 = (rd & m) * 2, k1 = ((rd + 1) & m) * 2;
+            L[i] = (r[k0] + (r[k1] - r[k0]) * f) / 32768; R[i] = (r[k0 + 1] + (r[k1 + 1] - r[k0 + 1]) * f) / 32768;
+            f += st; const adv = f | 0; f -= adv; rd = (rd + adv) | 0;
+          }
+          this.f = f; Atomics.store(h, 1, rd); return true;
+        } }
+        registerProcessor('gc-audio', P);`;
+      try { actx = new AudioContext({ sampleRate: 32000, latencyHint: 'interactive' }); } catch { actx = new AudioContext({ latencyHint: 'interactive' }); }
+      await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      const off = (await GXS()) + AUD_OFF;
+      aHdr = new Int32Array(memory.buffer, off, 4);
+      anode = new AudioWorkletNode(actx, 'gc-audio', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { buf: memory.buffer, off, ring: AUD_RING } });
+      anode.port.onmessage = ({ data }) => { aUnder = data; };
+      setInterval(() => anode.port.postMessage(0), 5000);
+      anode.connect(actx.destination);
+      const evs = ['pointerdown', 'touchend', 'keydown', 'click'];
+      const unlock = () => { if (actx.state === 'running') { evs.forEach((ev) => document.removeEventListener(ev, unlock, true)); return; } actx.resume().then(() => { if (actx.state === 'running') evs.forEach((ev) => document.removeEventListener(ev, unlock, true)); }).catch(() => {}); };
+      evs.forEach((ev) => document.addEventListener(ev, unlock, true));
+      unlock();
+      const sb = $('#sound'); if (sb) { sb.hidden = false; const upd = () => { sb.textContent = actx.state === 'running' ? '🔊' : '🔇 Tap for sound'; }; actx.onstatechange = upd; upd(); sb.onclick = () => { if (actx.state === 'running') actx.suspend(); else actx.resume(); }; }
+    } catch (e) { console.warn('audio', e); sendReport('error', 'audio: ' + (e.message ?? e), null); }
+  }
+  async function GXS() { const m = await import('./src/ppc.js'); return m.GXS_BASE; }
+
   function run(msg) {
     $('#out').innerHTML = ''; $('#status').className = ''; $('#status').textContent = 'Starting…';
     const w = new Worker('worker.js', { type: 'module' });
@@ -261,8 +307,9 @@
         $('#status').className = 'err'; $('#status').textContent = m.error;
         lastReport = `Nagi error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
       }
+      if (m.audio) startAudio(m.audio);
       if (m.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} banner('✅ Frame sent — thanks!', '#1a7f37'); setTimeout(() => banner(''), 4000); }
-      if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}`, m.gpu); }
+      if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}\naudio ${JSON.stringify(audioStats())}`, { ...m.gpu, audio: audioStats() }); }
       if (m.gpu) { const g = m.gpu; $('#tvinfo').textContent = g.error ? 'Renderer error: ' + g.error : `${g.fps} fps · ${g.draws.toLocaleString()} draws · ${g.tris.toLocaleString()} triangles · ${g.mode ?? 'software'} · ${g.cpuMs ?? '?'} ms/frame`; }
       if (m.status) { $('#status').textContent = m.status; if (/captured frame/i.test(m.status)) { clearInterval(bannerTimer); banner('📤 Sending the captured frame…\nKeep this page open', '#bf8700'); } }
       if (m.done) {

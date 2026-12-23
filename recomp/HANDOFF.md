@@ -182,3 +182,9 @@ Capture is armed by bumping `CAPTURE_V` in index.html (frame N = N-th EFB→XFB 
 - Next: (1) move vertex transforms to the vertex shader (XF memory in a UBO, dirty ranges) for busy scenes; (2) audio = HLE of
   the JAudio/Zelda DSP ucode (mixing PBs from ARAM, AI DMA out through an AudioWorklet), see Dolphin `ZeldaHLE`; (3) memory card
   on EXI channel 0 (image in OPFS) so saving works and the "no Memory Card" notice goes away.
+
+### Audio (Dec 23)
+- `src/audio.js`: HLE of the JAudio/Zelda DSP ucode. DsetupTable (0x81) gives the 64-voice table (CH_BUF) and the AFC coefficient table; each DsyncFrame (0x82, 7 sub-frames × 80 samples) mixes every enabled voice (AFC 4-bit/2-bit ADPCM, PCM8, PCM16 from ARAM; pitch 0x1000 = 1.0; per-bus volume ramps; loop/end; sets the `done` flag) into the game's L/R frame buffers, then mails 0xF355FF00 once per sub-frame (the audio thread counts them).
+- AI DMA (0x5030/0x5032/0x5036) is now modelled: each latched block plays for its length at 32 kHz, latching raises AIDINT, and the block's samples go to a ring in shared memory (GXS + 0x6e0000). The page plays that ring with an AudioWorklet (resampled, ~75 ms lead, drift-corrected). GXS_SIZE grew to 0x700000.
+- Not modelled yet: reverb/FX buffers (reverb sends are folded into the dry mix at 30%), voice filters, oscillator sources. Play reports now include `audio {dspFrames, voices, buffered, underruns}`.
+- Test: `node test/audio-test.mjs`.

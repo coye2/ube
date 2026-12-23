@@ -87,6 +87,7 @@ self.onmessage = async ({ data }) => {
               post({ captured: true, status: `Playing ${name}` });
             } catch (e) { post({ gpu: { error: 'capture upload: ' + (e.message ?? e) } }); }
           };
+          post({ audio: rt.memory });   // the page plays the AI DMA ring (src/audio.js) through an AudioWorklet
           gpu.postMessage({ memory: rt.memory, canvas: data.canvas, scale: data.scale ?? 0.5, captureHeavy: data.captureHeavy ?? 0 }, [data.canvas]);
         }
         probe = await runThreaded(rt, info.entry, { seconds: data.play ? 6 * 3600 : data.capture ? 90 : SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,
