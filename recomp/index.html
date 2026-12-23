@@ -237,6 +237,12 @@
   { const K = { ArrowLeft: 0x10000, ArrowRight: 0x20000, ArrowUp: 0x40000, ArrowDown: 0x80000, x: 256, z: 512, s: 1024, a: 2048, Enter: 4096, q: 64, w: 32, e: 16, i: 8, k: 4, j: 1, l: 2 };
     addEventListener('keydown', (e) => { const b = K[e.key]; if (b) { pad.keys |= b; e.preventDefault(); } });
     addEventListener('keyup', (e) => { const b = K[e.key]; if (b) pad.keys &= ~b; }); }
+  // Leaving the page stops the game completely (no hidden game running in the background); coming back restarts it
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && curWorker) { curWorker.terminate(); curWorker = null; sessionStorage.setItem('stoppedInBackground', '1'); }
+    else if (document.visibilityState === 'visible' && sessionStorage.getItem('stoppedInBackground')) { sessionStorage.removeItem('stoppedInBackground'); location.reload(); }
+  });
+  addEventListener('pagehide', () => { try { curWorker?.terminate(); } catch {} });
   function startPlay() {
     $('#screen').hidden = false;
     const tv = $('#tv');
