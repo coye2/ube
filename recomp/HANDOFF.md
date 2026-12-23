@@ -94,7 +94,7 @@ Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` 
 - Game files for building: the phone uploaded main.dol, RELS.arc, rels/*.rel to D1 table `gamefiles` (private,
   write-only endpoint `/__recomp/file`); a decomp build (zeldaret/tww) from them matches byte-for-byte.
 
-### Native runtime (`native/`, C) — runs guest programs; first real-game run pending
+### Native runtime (`native/`, C) — **runs Wind Waker** (Dec 22: user's PC, GZLP01, 25 fps in real time)
 - `runtime.c`: one host thread, one CPU state, **one fiber per OS thread** (`fiber.c`: Windows Fibers / ucontext). Polls,
   interrupts, rfi frames (`jump.h`; never __builtin_setjmp: broken on Win64 with clang), thread switches, function lookup (page table, filled on demand for loaded
   RELs by walking OSLink's module list at 0x800030C8; `icbi` drops stale entries), `ppc_relbase`, locked cache + its DMA,
@@ -127,8 +127,13 @@ read D1 `reports` where kind = `recomp-pc` (`$.stage` = tools/disc/generate/buil
 reruns on every new deployed build. Crashes and hangs are reported by the program itself (`native/main.c`).
 
 ### Next
-1. Read the first `recomp-pc` rows, fix what stops the game, and compare with the phone's report (threads, switches, disc
-   reads, GX bytes, frames).
+0. State at build 2a4a6b0 (D1 report id 569), 30 s run on the user's PC (12 threads, GTX 1650, disc **GZLP01, Europe**, 50 Hz):
+   15 threads, 6,197 switches, 0 lossy, 2,020 disc reads, 824 frames (25 fps from about 7 s on, the game's own PAL rate), 6.8 M draws,
+   0 unknown GX bytes, 0 stray accesses, interpreted calls = interrupts, almost all polls idle (lots of CPU headroom).
+   No input is modelled, so it should be sitting in the opening / title sequence; nothing has been drawn to check that yet.
+   Found on the way: __builtin_setjmp is broken on Win64/clang (`jump.h`); PAL needs VI running at boot (`rt_boot`).
+1. Watch loop: with `-Watch` on the PC, push here, wait about 2 min (runtime-only change) or 5 min (generated code changed),
+   then read the newest `recomp-pc` rows with stage `run`.
 2. Window + renderer: SDL window, `gx.on_draw` → GPU. Indexed XF loads (0x20–0x38) are skipped in `gx.c` and needed here.
 3. SI controller input, audio out, memory card (EXI EXT).
 4. Speed: measure first (`tick_every`, guest registers in locals per block).
