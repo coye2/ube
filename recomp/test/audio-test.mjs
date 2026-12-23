@@ -91,3 +91,14 @@ console.log('audio tests OK');
   assert.equal(dv.getUint32(TBL + 0x6c) >>> 16, 1000 - 120, 'wrapped');
   console.log('direct pcm OK');
 }
+// auto mixer (sound effects): volume at 0x54/0x56, pan in 0x50's high byte
+{
+  const c = new AudioDSP(gx, aram); c.setup(ram, [0x81000040, 0x80000000 | TBL, 0, 0, 0]);
+  for (let v = 0; v < 4; v++) dv.setUint16(TBL + v * 0x180, 0);
+  voice(0); const o = TBL; for (let m = 0; m < 6; m++) dv.setUint16(o + 0x10 + m * 8, m ? 0 : 0x4861);
+  dv.setUint16(o + 0x50, 0x0000); dv.setUint16(o + 0x54, 0x7fff); dv.setUint16(o + 0x56, 0x7fff); dv.setUint16(o + 0x58, 1);  // hard left
+  c.frame(ram, 560, 0x80200000, 0x80201000, 0x1000);
+  let l = 0, r = 0; for (let i = 0; i < 560; i++) { l += Math.abs(dv.getInt16(0x200000 + 2 * i)); r += Math.abs(dv.getInt16(0x201000 + 2 * i)); }
+  assert.ok(l / 560 > 3000 && r / 560 < 50, 'auto mixer pan left ' + l / 560 + ' ' + r / 560);
+  console.log('auto mixer OK');
+}

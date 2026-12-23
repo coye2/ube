@@ -115,6 +115,13 @@ export class AudioDSP {
       wl.push(c0 * w[2]); wr.push(c0 * w[3]); el.push((c1 - c0) * w[2] / n); er.push((c1 - c0) * w[3] / n);
       dv.setInt16(q + 4, tgt);
     }
+    if (dv.getUint16(o + 0x58)) {                               // "auto mixer" (setAutoMixer): one volume + pan + effect send, used by sound effects
+      const cur = dv.getUint16(o + 0x54) / 32768, tgt = dv.getUint16(o + 0x56) / 32768, pm = dv.getUint16(o + 0x50), fx = (dv.getUint16(o + 0x52) >>> 8) / 127;
+      const pan = Math.min(127, (pm >>> 8) & 0x7f) / 127, pl = Math.cos(pan * Math.PI / 2), pr = Math.sin(pan * Math.PI / 2);
+      gl.push(cur * pl); gr.push(cur * pr); dl.push((tgt - cur) * pl / n); dr.push((tgt - cur) * pr / n);
+      wl.push(cur * fx * pl); wr.push(cur * fx * pr); el.push((tgt - cur) * fx * pl / n); er.push((tgt - cur) * fx * pr / n);
+      dv.setUint16(o + 0x54, dv.getUint16(o + 0x56));
+    }
     let vl = 0, vr = 0, sl = 0, sr = 0, ul = 0, ur = 0, tl = 0, tr = 0;
     for (let k = 0; k < gl.length; k++) { vl += gl[k]; vr += gr[k]; sl += dl[k]; sr += dr[k]; ul += wl[k]; ur += wr[k]; tl += el[k]; tr += er[k]; }
     const WL = this.WL, WR = this.WR, wet = ul !== 0 || ur !== 0 || tl !== 0 || tr !== 0;

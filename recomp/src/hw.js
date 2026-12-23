@@ -82,7 +82,7 @@ export class Hardware {
     if (r === 0xcc001008 && (size === 4 || (a & 2))) { const c = nw & 0xffff; this.peIsr = (c & 3) | (this.peIsr & 0xc & ~c); } // enables; status bits write-1-to-clear
     if (r >= 0xcc006800 && r < 0xcc00683c) this.exiWrite(r, nw, old);
     else if (r === 0xcc00601c) this.diWrite(nw);
-    else if (r === 0xcc006000) this.setWord(r, (old & ~(nw & 0x54)) | (nw & 0x2a)); // DISR: ack (w1c) interrupt bits, keep masks
+    else if (r === 0xcc006000) { this.diTrace(0xac000000 | (nw & 0xffff), old, this.word(0xcc003004)); this.setWord(r, (old & ~(nw & 0x54)) | (nw & 0x2a)); } // DISR: ack (w1c) interrupt bits, keep masks
     else if (r === 0xcc005008) this.dspCrWrite(a, size, v, old);
     else if (r === 0xcc005028 && (size === 4 || (a & 2))) this.aramDma(nw);
     else if (r === 0xcc006434) this.siComcsr(nw, old);
@@ -234,10 +234,7 @@ export class Hardware {
     if (!(cr & 1)) return;
     const cmd = this.word(0xcc006008), op = cmd >>> 24;
     const H = this.audio.hdr; if (H) { H[8]++; H[9] = this.word(0xcc00600c) * 4; H[10] = this.word(0xcc006010); H[11] = cmd; } // for stuck-game reports
-    const g = this.gx.mem; if (g.byteLength >= 0x6fe000 + 0x110) {          // last 16 disc commands (GXS + 0x6fe000): count, then [cmd, offset, length, ms]
-      const D = new Int32Array(g.buffer, g.byteOffset + 0x6fe000, 68), k = (D[0] & 15) * 4 + 4;
-      D[k] = cmd; D[k + 1] = this.word(0xcc00600c) * 4; D[k + 2] = this.word(0xcc006010); D[k + 3] = Math.round(this.aiNow() % 1e9); D[0]++;
-    }
+    this.diTrace(cmd, this.word(0xcc00600c) * 4, this.word(0xcc006010));
     if (op === 0xa8) { // read: offset = BUF1 << 2, length = BUF2, DMA to MAR
       const off = this.word(0xcc00600c) * 4, len = this.word(0xcc006010), mar = this.word(0xcc006014) & 0x03ffffe0;
       const data = this.disc ? this.disc.readSync(off, len) : new Uint8Array(len);
@@ -267,7 +264,14 @@ export class Hardware {
     // ("An error has occurred")
     if (this.lean) this.diAt = this.aiNow() + 0.4; else this.diComplete();
   }
+  // last 16 disc events (GXS + 0x6fe000): count, then [what, a, b, ms] — commands, completions (0xC0..., a = PI mask) and acks (0xAC...)
+  diTrace(what, a, b) {
+    const g = this.gx.mem; if (g.byteLength < 0x6fe000 + 0x110) return;
+    const D = new Int32Array(g.buffer, g.byteOffset + 0x6fe000, 68), k = (D[0] & 15) * 4 + 4;
+    D[k] = what; D[k + 1] = a; D[k + 2] = b; D[k + 3] = Math.round(this.aiNow() % 1e9); D[0]++;
+  }
   diComplete() {
+    this.diTrace(0xc0000000 | (this.word(0xcc006000) & 0xffff), this.word(0xcc003004), this.word(0xcc00601c));
     this.diAt = 0;
     this.setWord(0xcc00601c, this.word(0xcc00601c) & ~1);
     this.setWord(0xcc006000, this.word(0xcc006000) | 0x10); // TCINT
