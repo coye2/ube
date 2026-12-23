@@ -216,6 +216,10 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - Wanted by the owner: everything Nagi has, HD textures with Real-ESRGAN, online co-op through Cloudflare (host streams, guest in a browser). They have one controller: player 2 = keyboard or a remote phone.
 - `test/native-hw.mjs` differs from `src/hw.js` since c5d58f6 (phone sound changes); not a PC fault.
 
+### Magma two players (done, seen on the PC in the first level)
+- `hw.pad[4]` (port on/off, input, rumble); `view_pad2`: second gamepad, or the keyboard when `player2=1` (F2) and a gamepad is player 1. Player 2 joins with Start.
+- The game keeps both players in one picture: there is no split-screen. `game.exe --two SEC` plays a stand-in player 2 from SEC on.
+
 ### Magma HD textures (done, checked on the PC in the first level: 59 fps, 868 pictures in 47 s on the GTX 1650)
 - `toshi()` in `tools/hd-pack.mjs` reads the disc's `.ttl` files (layout in its comment; `TOSHI` = kind -> GX format and palette format; 0x30b/0x30c/0x30e are inferred from the numbering, not seen in the game yet).
 - 0x310/0x30d have two IA8 palettes (alpha+red, green+blue) that the game joins: enlarged as one picture, saved as two.
@@ -227,4 +231,4 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - Menus: 3D that stays clear of the sides (`gxa_backdrop`) is zoomed evenly (`cam_zoom`) until it fills the width. Tilted full-width panels are narrowed, not taken for backdrops.
 - `gxa_corners`: in levels, flat drawing in the corners goes to the sides; off while a wide panel (menu, message) is open.
 - Videos with black bars are enlarged until they fill the window (`video_bar`, `ui_picture`). Screenshots of videos show the raw frame, not the zoom.
-- Tilted panel seen correct on the PC. Not checked yet: pause menu, two players (split-screen), later levels.
+- Tilted panel seen correct on the PC. Not checked yet: pause menu, later levels.
