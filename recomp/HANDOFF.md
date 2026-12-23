@@ -166,3 +166,19 @@ Capture is armed by bumping `CAPTURE_V` in index.html (frame N = N-th EFB→XFB 
   texture in the synthetic scene under Wine; no real pack tried on the real game yet.
 - Open: memory card saves, audio, setup + settings UI, Xbox/PlayStation button pictures (own artwork, as texture replacements for the game's
   button textures, picked by the connected controller), cutscene option.
+
+## Phone (PWA) play mode — status Dec 23
+- Default page = play: canvas + touch pad (stick, A B X Y, L Z R, START, C-stick toggle), keyboard, Bluetooth gamepads → SI port 1
+  (`Hardware.pad()` reads shared memory `GXS_BASE + GXS_PAD`). `?probe` = the old timed test run. Page hidden → game stops.
+- Frames: `src/gx.js` records every frame (EFB→XFB copy to the next) at `GXS_BASE+0x220000` and hands the finished one to
+  `0x440000` whenever the renderer took the last (double buffer, no skipping). `gpu-worker.js` renders it.
+- Renderer: `src/gx-gl.js` (WebGL2, 2× EFB). CPU does vertex decode/transform/lighting (allocation-free `loadFast`/`transformFast`),
+  GPU does TEV (16 stages, konst, swaps, compare modes), fog, Z textures, alpha test, blending, culling, clipping. EFB copies stay
+  on the GPU (`efbTexGL`, by RAM address; depth copies via `DEPTH_FS`; two-byte copies read back as IA8 via `uConv`).
+  `src/gx-raster.js` = software reference (same parsing). Play mode reports fps/draws/cpuMs to D1 kind `recomp-play` every 30 s.
+- Offline checking: phone uploads one busy frame (`capture/*` in D1 `gamefiles`, bump `CAPTURE_V`); render it in headless Chrome:
+  `node test/gl-frame.mjs <dir with fifo.bin gxstate.bin ram.bin> out.png [scale] [stopAtCopy | -stopAtDraw]`.
+- Numbers on iPhone 14: menus/story ~27 fps (game-limited), title scene ~11 fps before the last CPU speedup (≈56 ms → ≈half).
+- Next: (1) move vertex transforms to the vertex shader (XF memory in a UBO, dirty ranges) for busy scenes; (2) audio = HLE of
+  the JAudio/Zelda DSP ucode (mixing PBs from ARAM, AI DMA out through an AudioWorklet), see Dolphin `ZeldaHLE`; (3) memory card
+  on EXI channel 0 (image in OPFS) so saving works and the "no Memory Card" notice goes away.
