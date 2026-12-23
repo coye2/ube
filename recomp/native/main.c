@@ -21,7 +21,7 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 static struct { void (*tags)(const int *, const float *, const int *); int (*pad2)(uint32_t *, int); void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
-static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
+static struct { double at; const char *file; } shots[16]; static int nshots; static double snap = -1; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
@@ -68,10 +68,11 @@ static void on_frame(uint32_t w, uint32_t h) {
   const double t = clk(); if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
   last_frame = t; shown++;
   const int left_out = gxa_skip; gxa_skip = speed_now > 1 && shown % 4 != 3;                  /* fast forward draws and shows one frame in four */
-  if (!gxa_skip) for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
+  if (!gxa_skip) for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; snap = shots[k].at; break; }
   if (left_out) { steer_light(); return; }
   if (view.tags) { GxaTag g[2]; gxa_tags(g); const int on[2] = { g[0].on, g[1].on }; const float xy[4] = { g[0].x, g[0].y, g[1].x, g[1].y }; const int who[2] = { g[0].who, g[1].who }; view.tags(on, xy, who);
-    for (int k = 0; k < nshots; k++) if (viewing && t >= shots[k].at * 1000 && t < shots[k].at * 1000 + 17) fprintf(stderr, "names at %.0f s: hero %d %s %.2f %.2f | hero %d %s %.2f %.2f\n", shots[k].at, who[0], on[0] ? "at" : "unseen", xy[0], xy[1], who[1], on[1] ? "at" : "unseen", xy[2], xy[3]); }
+    if (snap >= 0) fprintf(stderr, "names at %.0f s: hero %d %s %.2f %.2f | hero %d %s %.2f %.2f\n", snap, who[0], on[0] ? "at" : "unseen", xy[0], xy[1], who[1], on[1] ? "at" : "unseen", xy[2], xy[3]); }
+  snap = -1;
   if (!view.frame(w, h)) rt_stop("window closed");
   input(t);
 }
