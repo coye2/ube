@@ -187,7 +187,7 @@
     });
   }
 
-  const CAPTURE_V = '6'; // bump to ask the phone for a new captured frame
+  const CAPTURE_V = '7'; // bump to ask the phone for a new captured frame
   // Big banner for the frame capture, so it's obvious when the page can be closed
   let bannerTimer = null;
   function banner(text, color = '#1f6feb') { const b = $('#banner'); b.hidden = !text; b.textContent = text || ''; b.style.background = color; }
@@ -240,7 +240,8 @@
     $('#screen').hidden = false;
     const tv = $('#tv');
     let canvas = null; try { canvas = tv.transferControlToOffscreen(); } catch { $('#tvinfo').textContent = 'This browser cannot draw from a worker (OffscreenCanvas).'; }
-    run({ stored: true, play: true, canvas, scale: 0.5 });
+    let heavy = 0; try { if (localStorage.getItem('captureV') !== CAPTURE_V) heavy = 2000; } catch {}
+    run({ stored: true, play: true, canvas, scale: 0.5, captureHeavy: heavy });
   }
 
   function run(msg) {
@@ -253,6 +254,7 @@
         $('#status').className = 'err'; $('#status').textContent = m.error;
         lastReport = `GC Recomp error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
       }
+      if (m.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} }
       if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}`, m.gpu); }
       if (m.gpu) { const g = m.gpu; $('#tvinfo').textContent = g.error ? 'Renderer error: ' + g.error : `${g.fps} fps · ${g.draws.toLocaleString()} draws · ${g.tris.toLocaleString()} triangles (software renderer, half resolution)`; }
       if (m.status) { $('#status').textContent = m.status; if (/captured frame/i.test(m.status)) { clearInterval(bannerTimer); banner('📤 Sending the captured frame…\nKeep this page open', '#bf8700'); } }
