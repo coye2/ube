@@ -1,8 +1,7 @@
 only
-files A01L01_sandbar
-files CAvatars
+text (A01L01_sandbar|CAvatars|A01L02_cliffship)/filelist
 ttl ^(danny|sb\d|bob|timmy|sam(antha|suit|prom)|sandy|patrick)
-strings avatar|\.ttl|A01L01
-asm 7f0c74cc 231
-asm ALoadLevelState::v30 1
-asm 7f0063a0 60
+strings filelist|\.tkl|\.trj|matlib|avatars|players
+asm 7f007474 200
+asm 7f006778,7f006a38,7f006d18,7f0071b0 150
+list 7f006000 7f008100
