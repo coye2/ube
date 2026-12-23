@@ -2,6 +2,10 @@
 #pragma once
 #include <SDL3/SDL_gamepad.h>
 #include <string>
+#include "../online/online.h"
+struct Net { decltype(&online_host) host; decltype(&online_stop) stop; decltype(&online_state) state; decltype(&online_wants) wants; decltype(&online_frame) frame; decltype(&online_audio) audio; decltype(&online_pad) pad; decltype(&online_paused) paused; };   /* online.dll's functions, or nothing */
+extern Net net; bool net_start(); std::string net_link(const char *code);
+#include <string>
 enum Act { A_A, A_B, A_X, A_Y, A_Z, A_L, A_R, A_START, A_DU, A_DD, A_DL, A_DR, A_SKIP, A_MENU, A_SU, A_SD, A_SL, A_SR, A_CU, A_CD, A_CL, A_CR, A_COUNT };
 enum { TRIGGER = 100 };                                                    /* pad binding: SDL button, or TRIGGER + axis */
 struct Settings {

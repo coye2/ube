@@ -166,6 +166,18 @@ function One-Run {
   if ($Title -and (Test-Path $flag)) { Remove-Item $flag }
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s"; if ($Title -and $s -in 60, 90, 140) { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s close" $true } } catch { Send 'error' "screenshot at $s s: $_" } }
+  # playing online, on this PC alone: the game hosts, Edge joins it without a window and reports what it receives
+  if ($Title) { try {
+    $sum = (Get-FileHash "$bld/online.dll").Hash + (Get-FileHash "$bld/view.dll").Hash; $seen = "$Work/online-checked.txt"; $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($edge -and -not ((Test-Path $seen) -and (Get-Content $seen -Raw).Trim() -eq $sum)) {
+      if (Test-Path "$Work/saves/test-card.raw") { Remove-Item "$Work/saves/test-card.raw" }
+      $env:MAGMA_HOST = '1'; $o = Join-Path $Work 'online.log'; $q = (@($img, '--window', '--folder', $Work, '--settings', "$Work/port.ini", '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', '135') | ForEach-Object { '"' + $_ + '"' }) -join ' '
+      $g = Start-Process -FilePath "$bld/game.exe" -ArgumentList $q -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError "$o.err"; $env:MAGMA_HOST = $null; $null = $g.Handle; $code = ''
+      for ($i = 0; $i -lt 40 -and -not $code; $i++) { Start-Sleep 1; $m = Select-String -Path "$o.err" -Pattern 'online: state 2 code ([A-Z0-9]{6})' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($m) { $code = $m.Matches[0].Groups[1].Value } }
+      if ($code) { $e = Start-Process -FilePath $edge -PassThru -ArgumentList @('--headless=new', '--mute-audio', '--no-first-run', '--autoplay-policy=no-user-gesture-required', "`"--user-data-dir=$Work\online-browser`"", "`"$Site/magma/?c=$code&auto=1&run=$([uri]::EscapeDataString($Run))`"") }
+      if (-not $g.WaitForExit(170000)) { $g.Kill() }; if ($code) { try { Stop-Process -Id $e.Id -Force -ErrorAction SilentlyContinue } catch {} }
+      Send 'online-host' "code found: $([bool]$code), exit $($g.ExitCode)`n$((Select-String -Path "$o.err" -Pattern 'online:' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }) -join "`n")`n$(Tail "$o.err" 6)"; Set-Content $seen $sum
+    } } catch { $env:MAGMA_HOST = $null; Send 'error' "online check: $_" } }
 }
 $mutex = New-Object Threading.Mutex($false, $(if ($Title) { 'port-test-run' } else { 'ww-port-pc-run' }))
 $have = $false; try { $have = $mutex.WaitOne(20000) } catch [Threading.AbandonedMutexException] { $have = $true }

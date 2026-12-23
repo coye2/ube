@@ -216,6 +216,13 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - Wanted by the owner: everything Nagi has, HD textures with Real-ESRGAN, online co-op through Cloudflare (host streams, guest in a browser). They have one controller: player 2 = keyboard or a remote phone.
 - `test/native-hw.mjs` differs from `src/hw.js` since c5d58f6 (phone sound changes); not a PC fault.
 
+### Magma online (host streams, the friend plays in a browser on another PC)
+- `native/online/online.cpp` -> `online.dll` (libdatachannel + Mbed TLS, libvpx VP8, Opus): the friend's offer arrives through the room, the answer goes back; picture (`online_frame`, fixed 1280x720, steps down when the PC is too slow), sound, and the friend's controller (`online_pad` -> controller 2). `view.cpp` loads it (`Net net`), captures the picture before our own menus are drawn over it.
+- `deploy/room.js`: Durable Object `Room`, one per code, WebSocket text messages, only introduces the two. Optional relay: secrets TURN_ID and TURN_TOKEN (Cloudflare Realtime TURN); not set.
+- `magma/index.html`: the friend's page, served at `/magma/?c=CODE`. `?auto=1&run=` = hands-free check, used by `pc-run.ps1` (Edge joins on the same PC; report stages `online-host`, `online`).
+- Tests: `test/online-host.c` (picture + tone without the game), env `MAGMA_SERVER=127.0.0.1:8787` with `wrangler dev`, `MAGMA_HOST=1` starts hosting by itself.
+- Library builds (versions): libdatachannel 0.24.5, Mbed TLS 3.6.8 (no threading, no TLS 1.3, DTLS-SRTP on), libvpx 1.16.0 (VP8 encoder only), Opus 1.6.1; licences in `native/third_party/online/LICENSES.txt`.
+
 ### Magma two players (done, seen on the PC in the first level)
 - `hw.pad[4]` (port on/off, input, rumble); `view_pad2`: second gamepad, or the keyboard when `player2=1` (F2) and a gamepad is player 1. Player 2 joins with Start.
 - The game keeps both players in one picture: there is no split-screen. `game.exe --two SEC` plays a stand-in player 2 from SEC on.

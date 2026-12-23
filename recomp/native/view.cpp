@@ -1,5 +1,6 @@
 #include "view.h"
 #include "ui/ui.h"
+#include "online/online.h"
 #include <aurora/aurora.h>
 #include <aurora/event.h>
 #include <aurora/gfx.h>
@@ -29,7 +30,23 @@ unsigned long long picture_texture(uint32_t w, uint32_t h, const uint8_t *rgba);
 #include <memory>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
+/* ---- playing online: online.dll next to this one, when it is there ---- */
+#ifdef _WIN32
+extern "C" { __declspec(dllimport) void *__stdcall LoadLibraryA(const char *); __declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *); }
+#endif
+Net net; static const char *const SERVER = "ube-recomp.pwr97pnmkn.workers.dev";
+static bool net_load() {
+  static int tried; if (tried) return net.host != nullptr; tried = 1;
+#ifdef _WIN32
+  if (void *m = LoadLibraryA("online.dll")) { const auto get = [&](auto &f, const char *n) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(GetProcAddress(m, n)); return f != nullptr; };
+    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.host, "online_host"))) net = Net{}; }
+#endif
+  return net.host != nullptr;
+}
+bool net_start() { if (!net_load()) return false; const char *t = std::getenv("MAGMA_SERVER"); net.host(t ? t : SERVER, !t); return true; }   /* MAGMA_SERVER: tests, without encryption */
+std::string net_link(const char *code) { const char *t = std::getenv("MAGMA_SERVER"); return std::string(t ? "http://" : "https://") + (t ? t : SERVER) + "/magma/?c=" + code; }
 static void (*s_log)(int, const char *);
 static bool s_open, s_frame, s_closed;
 static uint32_t s_w, s_h;
@@ -154,6 +171,7 @@ static void collect() {
   for (size_t k = 0; k < s_pending.size();) {
     Pending &p = s_pending[k]; std::vector<uint8_t> px((size_t)p.w * p.h * 4); AuroraReadbackDest d{p.key, px.data(), (u32)px.size(), GX_FALSE};
     if (!AuroraReadbackGet(s_stream, &d, 1) || !d.found) { ++k; continue; }
+    if (p.path.empty()) { if (net.frame) net.frame(px.data(), p.w, p.h, (float)p.w / (float)p.h, 1); s_pending.erase(s_pending.begin() + k); continue; }
     FILE *f = std::fopen(p.path.c_str(), "wb");
     if (f && p.path.size() > 4 && p.path.compare(p.path.size() - 4, 4, ".bmp") == 0) {
       const uint32_t row = (p.w * 3 + 3) & ~3u, n = row * p.h; uint8_t h[54] = {'B', 'M'}; const auto le = [&](int o, uint32_t v) { for (int i = 0; i < 4; i++) h[o + i] = (uint8_t)(v >> (8 * i)); };
@@ -185,6 +203,7 @@ void view_sync(void) { if (s_frame) AuroraGXSync(); }
 /* Sound. The game's clock and the sound card's differ slightly, so the stream is played up to 0.5% faster or slower to keep about 60 ms queued. */
 static SDL_AudioStream *s_audio; static uint32_t s_rate, s_gaps; static bool s_no_audio; 
 void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
+  if (net.audio && frames) net.audio(lr, frames, rate);
   if (s_no_audio || !frames) return;
   if (!s_audio || rate != s_rate) {
     if (s_audio) { SDL_DestroyAudioStream(s_audio); s_audio = nullptr; }
@@ -235,12 +254,15 @@ void view_state(int scene, ViewState *o) {
 }
 void view_rumble(int on) { static int was; on = on && set.rumble; static Uint64 at; const Uint64 t = SDL_GetTicks(); if (!s_pad || (on == was && !(on && t - at > 400))) return; was = on; at = t; SDL_RumbleGamepad(s_pad, on ? 0x6000 : 0, on ? 0x9000 : 0, on ? 600 : 0); }
 static unsigned long long s_picture; static float s_zoom = 1;
-void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h, float zoom) { s_zoom = zoom; if (s_open && s_menu_ok) s_picture = picture_texture(w, h, rgba); }
+void view_picture(const uint8_t *rgba, uint32_t w, uint32_t h, float zoom) { s_zoom = zoom; if (net.wants && net.wants()) net.frame(rgba, w, h, 4.0f / 3, zoom); if (s_open && s_menu_ok) s_picture = picture_texture(w, h, rgba); }
 int view_idle(void) { return s_open && events() ? 1 : 0; }
 int view_frame(uint32_t w, uint32_t h) {
   if (!s_open || s_closed) return 0;
   if (s_frame && s_menu_ok && s_picture) ui_picture(s_picture, s_zoom);
   s_picture = 0;
+  if (net.state) { static int was; OnlineState o; net.state(&o); if (o.state != was) { if (o.state == ONLINE_PLAYING) ui_note("Your friend is here: they press Start to join"); else if (was == ONLINE_PLAYING) ui_note(o.message[0] ? o.message : "Your friend left"); if (s_log) s_log(2, ("online: state " + std::to_string(o.state) + " code " + o.code + " " + o.message).c_str()); was = o.state; }
+    static Uint64 next; const Uint64 t = SDL_GetTicks(); if (o.state == ONLINE_PLAYING && t >= next) { next = t + 5000; char m[160]; std::snprintf(m, sizeof m, "online: ping %d ms, %d x %d, %d fps, %d kbit/s, %.1f ms to pack", o.ping_ms, o.width, o.height, o.fps, o.kbps, o.encode_ms); if (s_log) s_log(2, m); } }
+  else if (static bool once = false; !once) { once = true; if (std::getenv("MAGMA_HOST")) net_start(); }
   if (s_frame && s_menu_ok) ui_overlay(s_skipping);
   if (s_frame) aurora_end_frame();
   s_frame = false; collect(); size(w, h);
@@ -248,13 +270,20 @@ int view_frame(uint32_t w, uint32_t h) {
   if (!ui_open) return 1;
   const Uint64 t0 = SDL_GetTicksNS(); bool ok = true;                                          /* the menu: the game stands still behind it */
   if (s_audio) SDL_PauseAudioStreamDevice(s_audio); if (s_pad) SDL_RumbleGamepad(s_pad, 0, 0, 0); SDL_ShowCursor();
+  if (net.paused) net.paused(1);
   while (ok && ui_open && !ui_quit) { ok = menu_frame(false, nullptr, nullptr); }
+  if (net.paused) net.paused(0);
   if (s_audio) { SDL_ClearAudioStream(s_audio); SDL_ResumeAudioStreamDevice(s_audio); }
   s_paused_ms += (double)(SDL_GetTicksNS() - t0) / 1e6; return ok && !ui_quit;
 }
 /* called by the translator just before the picture is copied out and cleared */
 VIEW_API void view_before_copy(void) {
-  if (s_shot.empty() || !s_frame) return;
+  if (!s_frame) return;
+  if (net.wants && net.wants()) {                                          /* the picture for the friend, before our own menus and signs go over it */
+    int waiting = 0; for (const Pending &p : s_pending) waiting += p.path.empty(); uint32_t w = 0, h = 0;
+    if (waiting < 2) { AuroraGXSync(); if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key}); }
+  }
+  if (s_shot.empty()) return;
   AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key});
   s_shot.clear();
 }
@@ -281,11 +310,13 @@ static void read_pad(uint32_t p[7], SDL_Gamepad *g, bool keys) {
 }
 void view_pad(uint32_t p[7]) { SDL_Gamepad *g = the_pad(); read_pad(p, g, !keys2()); }
 int view_pad2(uint32_t p[7], int motor) {
+  if (net.pad && net.pad(p)) { if (ui_open) { p[0] = p[5] = p[6] = 0; p[1] = p[2] = p[3] = p[4] = 128; } return 1; }                /* a friend playing online */
   SDL_Gamepad *g = pad2(); const bool k = keys2(); read_pad(p, g, k); if (!g) return k;
   static int was; static Uint64 at; const Uint64 t = SDL_GetTicks(); motor = motor && set.rumble && !ui_open; if (motor != was || (motor && t - at > 400)) { was = motor; at = t; SDL_RumbleGamepad(g, motor ? 0x6000 : 0, motor ? 0x9000 : 0, motor ? 600 : 0); }
   return 1;
 }
 void view_close(void) {
+  if (net.stop) net.stop();
   for (int k = 0; k < 600 && s_open && !s_closed && !s_pending.empty(); k++) { if (!view_frame(s_w, s_h)) break; std::this_thread::sleep_for(std::chrono::milliseconds(5)); }   /* let screenshots arrive */
   if (s_open) { if (s_frame) aurora_end_frame(); s_open = false;
 #ifdef _WIN32

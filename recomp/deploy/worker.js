@@ -3,6 +3,8 @@
 //   POST /__recomp/report  a run's report -> this account's D1 database "ube-reports" (table reports, kind recomp-*)
 //   GET  /__recomp/build   the deployed build id (open pages reload themselves when it changes)
 import { FILES, BUILD } from './site.js';
+import { room } from './room.js';
+export { Room } from './room.js';
 const cache = new Map();
 const ISO = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
 function body(p) {
@@ -47,6 +49,9 @@ export default {
         return json({ ok: true });
       } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
     }
+    // Magma online: the room that introduces two players, and the friend's page
+    if (p.startsWith('/magma/room/')) return room(req, env, p);
+    if (p === '/magma') return Response.redirect(new URL('/magma/' + new URL(req.url).search, req.url).toString(), 302);
     if (p.endsWith('/')) p += 'index.html';
     const b = body(p);
     if (b === null) return new Response('Not found', { status: 404, headers: ISO });

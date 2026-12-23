@@ -6,5 +6,8 @@
   // reports go to the same D1 database as Ube Lab (rows with kind "recomp-…")
   "d1_databases": [
     { "binding": "DB", "database_name": "ube-reports", "database_id": "4bd60fb8-161b-4363-a939-c802c1db3787" }
-  ]
+  ],
+  // Magma online: one Durable Object per room code (deploy/room.js)
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "rooms-1", "new_sqlite_classes": ["Room"] }]
 }

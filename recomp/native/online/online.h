@@ -1,0 +1,28 @@
+/* Playing over the internet (online.dll): this PC runs the game and streams picture and sound to one friend's browser, whose controls come
+ * back as controller 2. WebRTC, straight between the two; a small server only introduces them (tools: ../../magma, ../../deploy/room.js).
+ * Loaded by view.dll when it is there. All calls return at once; the work happens on threads of its own. */
+#ifndef ONLINE_H
+#define ONLINE_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+#ifdef ONLINE_BUILD
+#define ONLINE_API __declspec(dllexport)
+#else
+#define ONLINE_API
+#endif
+enum { ONLINE_OFF, ONLINE_CONNECTING, ONLINE_WAITING, ONLINE_JOINING, ONLINE_PLAYING, ONLINE_FAILED };
+typedef struct { int state; char code[8]; char message[160]; int ping_ms, kbps, fps, width, height; float encode_ms; int relayed; unsigned lost; } OnlineState;
+ONLINE_API int online_host(const char *server, int secure);               /* "name.workers.dev"; starts waiting for a friend */
+ONLINE_API void online_stop(void);
+ONLINE_API void online_state(OnlineState *o);
+ONLINE_API int online_wants(void);                                        /* 1 = a friend is watching and the encoder is free: hand over the next picture */
+ONLINE_API void online_frame(const uint8_t *rgba, uint32_t w, uint32_t h, float aspect, float zoom);   /* zoom > 1: the top and bottom may be cut off to fill a wide picture */
+ONLINE_API void online_audio(const int16_t *lr, uint32_t frames, uint32_t rate);
+ONLINE_API int online_pad(uint32_t pad[7]);                               /* the friend's controller; 0 = nobody there */
+ONLINE_API void online_paused(int on);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -7,7 +7,7 @@ build += ' · ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UT
 const root = new URL('..', import.meta.url);
 const files = ['index.html', 'worker.js', 'thread-worker.js', 'gpu-worker.js', 'lab-worker.js', 'manifest.webmanifest', 'sw.js',
   ...readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js')).map((f) => 'src/' + f),
-  'test/suite.js', 'test/asm.js', 'test/threads-prog.js', 'test/fixture.iso'].filter((f) => existsSync(new URL(f, root)));
+  'test/suite.js', 'test/asm.js', 'test/threads-prog.js', 'test/fixture.iso', 'magma/index.html'].filter((f) => existsSync(new URL(f, root)));
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', webmanifest: 'application/manifest+json', iso: 'application/octet-stream' };
 const map = {};
 for (const f of files) {

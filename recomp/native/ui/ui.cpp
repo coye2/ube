@@ -1,4 +1,6 @@
 #include "ui.h"
+#include "../third_party/qrcodegen.h"
+#include <SDL3/SDL_clipboard.h>
 #include "fonts.h"
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_keyboard.h>
@@ -127,7 +129,7 @@ static void take_disc(int (*check)(const char *, char *, int)) {
 }
 
 /* ---- pages ---- */
-enum { HOME, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT, PAGES }; static const char *PAGE[PAGES] = {"", "Picture", "Sound", "Controls", "Cutscenes", "HD textures", "Game", "About"}; static int s_page = HOME; static bool s_focus = true;
+enum { HOME, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT, ONLINE, PAGES }; static const int ORDER[] = {ONLINE, VIDEO, SOUND, CONTROLS, CUTSCENES, TEXTURES, GAME, ABOUT}; static const char *PAGE[PAGES] = {"", "Picture", "Sound", "Controls", "Cutscenes", "HD textures", "Game", "About", "Play online"}; static int s_page = HOME; static bool s_focus = true;
 void ui_open_page(int p) { s_page = std::clamp(p, 0, PAGES - 1); s_focus = true; }
 static void page_video() {
   static const char *const scale[] = {"As sharp as the window", "1x   640 x 480 (original)", "2x   1280 x 960", "3x   1920 x 1440", "4x   2560 x 1920", "5x   3200 x 2400", "6x   3840 x 2880"}, *const shape[] = {"Widescreen (fills the window)", "4:3, as made", "4:3 stretched"}, *const aa[] = {"Off", "4x"}, *const an[] = {"Off", "2x", "4x", "8x", "16x"};
@@ -180,10 +182,32 @@ static void page_game(bool launcher) {
   if (!s_msg.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, s_msg_ok ? FOAM : LAMP); ImGui::TextWrapped("%s", s_msg.c_str()); ImGui::PopStyleColor(); }
   para("Saves are on a memory card file in the saves folder. A copy from the last start is kept next to it.");
 }
+static void page_online() {
+  OnlineState o{}; if (net.state) net.state(&o); static bool missing; static Uint64 copied; ImDrawList *d = ImGui::GetWindowDrawList();
+  if (o.state == ONLINE_OFF || o.state == ONLINE_FAILED) {
+    para("Play together over the internet: the game runs here, and a friend joins as player 2 from their PC, in a browser. They need no copy of the game and nothing to install.");
+    if (o.message[0]) para(o.message); if (missing) para("The part for playing online (online.dll) is missing from the game's folder.");
+    if (ImGui::Button("Invite a friend", {260 * U, 50 * U})) { if (net.stop) net.stop(); missing = !net_start(); }
+    ImGui::Dummy({1, 22 * U}); para("Or join a friend who is hosting: type the code from their screen."); static char code[8]; ImGui::SetNextItemWidth(170 * U);
+    const bool enter = ImGui::InputTextWithHint("##code", "ABC234", code, 7, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank | ImGuiInputTextFlags_EnterReturnsTrue); ImGui::SameLine();
+    if ((ImGui::Button("Join a friend", {200 * U, 44 * U}) || enter) && std::strlen(code) == 6) { SDL_OpenURL(net_link(code).c_str()); set.fullscreen = 0; apply_video(); } return;
+  }
+  const std::string link = net_link(o.code);
+  para(o.state == ONLINE_CONNECTING ? (o.message[0] ? o.message : "Getting a code...") : o.state == ONLINE_JOINING ? "Your friend is connecting..." : o.state == ONLINE_PLAYING ? "Your friend is connected. In a level, they press Start to join in." : "Send your friend the link, or this code for ube-recomp.pwr97pnmkn.workers.dev/magma. Then go back to the game: they appear by themselves.");
+  if (o.state == ONLINE_WAITING || o.state == ONLINE_JOINING) {
+    static std::string made; static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(10)]; static bool good;
+    if (made != link) { uint8_t tmp[sizeof qr]; made = link; good = qrcodegen_encodeText(link.c_str(), tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 10, qrcodegen_Mask_AUTO, true); }
+    const ImVec2 p = ImGui::GetCursorScreenPos(); const float size = 250 * U; text(d, s_title, 62, {p.x + size + 34 * U, p.y + 22 * U}, LAMP, o.code); text(d, s_body, 17, {p.x + size + 36 * U, p.y + 4 * U}, MIST, "Code");
+    if (good) { const int n = qrcodegen_getSize(qr); const float c = std::floor(size / (n + 8)), m = c * (n + 8); d->AddRectFilled(p, {p.x + m, p.y + m}, IM_COL32(255, 255, 255, 255), 10 * U); for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) if (qrcodegen_getModule(qr, x, y)) d->AddRectFilled({p.x + (x + 4) * c, p.y + (y + 4) * c}, {p.x + (x + 5) * c, p.y + (y + 5) * c}, IM_COL32(20, 10, 10, 255)); }
+    ImGui::SetCursorScreenPos({p.x + size + 34 * U, p.y + 120 * U}); if (ImGui::Button(copied && SDL_GetTicks() - copied < 2500 ? "Copied###copy" : "Copy the link###copy", {200 * U, 44 * U})) { SDL_SetClipboardText(link.c_str()); copied = SDL_GetTicks(); }
+    ImGui::SetCursorScreenPos({p.x, p.y + size + 14 * U}); ImGui::Dummy({1, 1});
+  } else if (o.state == ONLINE_PLAYING) { char t[200]; std::snprintf(t, sizeof t, "Delay between you: %d ms%s\nPicture: %d x %d, %d per second, %.1f Mbit/s upload, %.0f ms to pack", o.ping_ms, o.relayed ? " (through a relay)" : "", o.width, o.height, o.fps, o.kbps / 1000.0, o.encode_ms); para(t); }
+  if (ImGui::Button(o.state == ONLINE_PLAYING ? "End the online game" : "Stop inviting", {240 * U, 44 * U})) net.stop();
+}
 static void page_about() {
   if (s_magma) {
     para("Magma is a native PC port by CoyeLabs, made by recompiling the game from your own disc. It contains no game files and is not connected to Nickelodeon, THQ or Nintendo.");
-    para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). HD textures: Real-ESRGAN (BSD). Font: Zen Maru Gothic (SIL Open Font License).");
+    para("Built with Aurora (MIT), Dawn (BSD), SDL (zlib), Dear ImGui (MIT), libdatachannel and libjuice (MPL 2), libsrtp and usrsctp (BSD), Mbed TLS (GPL 2 or later), libvpx and Opus (BSD), QR Code generator by Project Nayuki (MIT). The sound mixer is adapted from the Dolphin Emulator Project (GPL 2 or later). HD textures: Real-ESRGAN (BSD). Font: Zen Maru Gothic (SIL Open Font License).");
     para("Magma is free software under the GNU GPL, version 2 or later."); return;
   }
   para("Nagi (\u51ea) is the calm when the wind drops. It is a native PC port made by recompiling the game from your own disc. It contains no game files and is not connected to Nintendo.");
@@ -207,13 +231,13 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::SetCursorPos({left, 168 * U}); ImGui::BeginChild("nav", {colw, s.y - 190 * U}, ImGuiChildFlags_NavFlattened);
   const bool ready = !launcher || !set.disc.empty(); if (s_focus) { ImGui::SetKeyboardFocusHere(); s_focus = false; }
   if (nav(!ready ? "Choose disc" : launcher ? "Play" : "Resume", false, true, {colw, 62 * U})) { if (!ready) pick_disc(); else if (launcher) *play = true; else ui_open = false; }
-  ImGui::Dummy({1, 6 * U}); for (int i = 1; i < PAGES; i++) if (!(s_magma && i == CUTSCENES) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
+  ImGui::Dummy({1, 6 * U}); for (const int i : ORDER) if (!(s_magma ? i == CUTSCENES : i == ONLINE) && nav(PAGE[i], s_page == i, false, {colw, 42 * U})) s_page = s_page == i ? HOME : i;
   if (nav("Quit", false, false, {colw, 42 * U})) ui_quit = true;
   ImGui::EndChild();
   if (s_page != HOME) {
     const float x = left + colw + 34 * U, w = std::min(s.x - x - 40 * U, 720 * U); const ImVec2 a{x, 44 * U}, b{x + w, s.y - 40 * U}; d->AddRectFilled(a, b, s_magma ? IM_COL32(38, 24, 30, 244) : SHELF, 16 * U); text(d, s_title, 34, {a.x + 30 * U, a.y + 16 * U}, FOAM, PAGE[s_page]);
     ImGui::SetCursorPos({a.x + 30 * U, a.y + 78 * U}); ImGui::BeginChild(PAGE[s_page], {w - 48 * U, b.y - a.y - 98 * U}, ImGuiChildFlags_NavFlattened); ImGui::SetWindowFontScale(1);
-    switch (s_page) { case VIDEO: page_video(); break; case SOUND: page_sound(); break; case CONTROLS: page_controls(); break; case CUTSCENES: page_cutscenes(); break; case TEXTURES: page_textures(); break; case GAME: page_game(launcher); break; default: page_about(); }
+    switch (s_page) { case VIDEO: page_video(); break; case SOUND: page_sound(); break; case CONTROLS: page_controls(); break; case CUTSCENES: page_cutscenes(); break; case TEXTURES: page_textures(); break; case GAME: page_game(launcher); break; case ONLINE: page_online(); break; default: page_about(); }
     ImGui::EndChild();
   } else if (!ready || !s_msg.empty()) {
     const ImVec2 p{left + colw + 40 * U, 178 * U}; const char *t = !s_msg.empty() ? s_msg.c_str() : s_magma ? "Pick your own copy of the game (.rvz, .iso or .ciso)." : "Pick your own copy of The Wind Waker (.rvz, .iso or .ciso)."; d->AddText(s_body, 20 * U, p, s_msg.empty() || s_msg_ok ? FOAM : LAMP, t, nullptr, s.x - p.x - 40 * U);
