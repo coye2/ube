@@ -1,12 +1,9 @@
 only
-table AProp,APropSpawnPoint,APropCheckpoint,APropTeleport,APropTriggerVO,APropPlayerTeleport,APropWalkTo,APlayerEntity,ABob,ADanny,AChoosePlayersState,AInGameState,AMainMenuState,ACheatsMenuState,TInputGCInterface,TInputGCDeviceController,TInputInterface
-data 80069d30 40
-asm 7f130f58 64
-calls 7f128c84
-asm APlayerEntity 200
-asm AChoosePlayersState 120
-asm 7f03c508 160
-asm 7f1514e8 60
-asm 7f154248 200
-refs 80135554 4
-refs 8013552c 4
+table ABaseEntity,ACharEntity,APlayerEntity,ABob,AInGameState,AChoosePlayersState,ACheatsMenuState,TInputGCInterface,APropWalkTo
+list 7f10d2a0 7f10f2d4
+asm 7f10d2dc 80
+asm 7f009c40,7f009c90 60
+calls 7f009c40
+list 7f009000 7f00b000
+asm 7f150914 263
+list 7f0fee00 7f0ff800
