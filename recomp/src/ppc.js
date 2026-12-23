@@ -13,7 +13,8 @@ export const S = { LR: 128, CTR: 132, CR: 136, XER: 140, PC: 144, MSR: 148, FPSC
 export const ARAM_BASE = RAM_BASE + RAM_MASK + 1;   // 16 MiB audio RAM, in linear memory so threads share it
 export const HWS_BASE = ARAM_BASE + 0x1000000;      // 1 MiB: serialized hardware/runtime state passed between thread workers
 export const GXS_BASE = HWS_BASE + 0x100000;       // GX register state (CP/BP/XF) + one-frame FIFO capture, shared by all workers
-export const GXS_SIZE = 0x660000;               // + live frame recording slot at 0x220000 and the finished frame at 0x440000 (double buffer)
+export const GXS_SIZE = 0x6e0000;               // ... + memory card A image (512 KiB) at 0x660000, dirty flag Int32 at 0x9f40
+export const CARD_OFF = 0x660000, CARD_SIZE = 0x80000;               // + live frame recording slot at 0x220000 and the finished frame at 0x440000 (double buffer)
 export const GXS_PAD = 0x9f00;                  // controller state written by the page (Int32: buttons, stickX, stickY, cX, cY, L, R)
 export const MEM_PAGES = (GXS_BASE + GXS_SIZE) / 65536;
 export const S_DECW = 0x1808;               // count of decrementer writes (mtdec arms the timer even with an unchanged value)
