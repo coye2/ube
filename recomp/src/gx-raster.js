@@ -23,6 +23,7 @@ export class GXRaster {
     this.tmem = new Uint8Array(0x100000);
     this.frames = []; this.log = []; this.stats = { draws: 0, tris: 0, pixels: 0, copies: 0, unknown: 0 };
     this.texCache = new Map();
+    this.efbTex = new Map();   // EFB copies to textures, kept as images (by RAM address) instead of re-encoding
     this.tregs = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]; this.kregs = [[255, 255, 255, 255], [255, 255, 255, 255], [255, 255, 255, 255], [255, 255, 255, 255]];
     for (let k = 0xe0; k < 0xe8; k++) this.tevRegWrite(k, this.bp[k]);
   }
@@ -350,6 +351,8 @@ export class GXRaster {
     const u = map & 3, hi = map >= 4 ? 0x20 : 0;
     const mode0 = this.bp[0x80 + hi + u], img0 = this.bp[0x88 + hi + u], img3 = this.bp[0x94 + hi + u], tlut = this.bp[0x98 + hi + u];
     const w = (img0 & 0x3ff) + 1, h = ((img0 >>> 10) & 0x3ff) + 1, fmt = (img0 >>> 20) & 15, addr = (img3 & 0xffffff) << 5;
+    const ec = this.efbTex.get(addr);
+    if (ec) return this.texObj(ec.px, ec.w, ec.h, mode0);
     const key = `${addr}:${w}:${h}:${fmt}:${tlut}:${mode0}`;
     let t = this.texCache.get(key);
     if (!t) { t = this.decodeTexture(addr, w, h, fmt, tlut, mode0); this.texCache.set(key, t); }
@@ -419,7 +422,26 @@ export class GXRaster {
       for (let y = 0; y < h; y++) img.set(this.color.subarray(((y0 + y) * this.W + x0) * 4, ((y0 + y) * this.W + x0 + w) * 4), y * w * 4);
       for (let k = 3; k < img.length; k += 4) img[k] = 255;
       this.frames.push({ w, h, img });
-    } else this.log.push(`EFB copy to texture ${w}x${h} -> ${((this.bp[0x4b] & 0xffffff) << 5).toString(16)} (not emulated)`);
+    } else {
+      // copy to a texture: keep the pixels (converted to the copy's format) for texture() to find by address
+      const fmt = (v >>> 3) & 15, real = (fmt >> 1) | ((fmt & 1) << 3), inten = (v >>> 15) & 1, dst = (this.bp[0x4b] & 0xffffff) << 5;
+      const px = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const o = ((y0 + y) * this.W + x0 + x) * 4, d = (y * w + x) * 4;
+        let r = this.color[o], g = this.color[o + 1], b = this.color[o + 2], a = this.color[o + 3];
+        const Y = Math.round(0.257 * r + 0.504 * g + 0.098 * b + 16);
+        if (inten && real <= 3) { r = g = b = Y; if (real < 2) a = Y; }
+        else if (real === 0 || real === 1 || real === 8) { g = b = r; a = r; }
+        else if (real === 7) { r = g = b = a; }
+        else if (real === 9) { r = b = g; a = g; }
+        else if (real === 10) { r = g = b; a = b; }
+        else if (real === 4) a = 255;
+        px[d] = r; px[d + 1] = g; px[d + 2] = b; px[d + 3] = a;
+      }
+      this.efbTex.set(dst, { px, w, h });
+      if (this.efbTex.size > 64) this.efbTex.delete(this.efbTex.keys().next().value);
+      this.texCache.clear();
+    }
     if (clear) {
       const cAR = this.bp[0x4f], cGB = this.bp[0x50], z = (this.bp[0x51] & 0xffffff) / 16777215;
       const col = [cAR & 255, (cGB >>> 8) & 255, cGB & 255, (cAR >>> 8) & 255];
