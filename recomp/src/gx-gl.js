@@ -15,6 +15,7 @@ in vec4 vC0; in vec4 vC1; in vec3 vT0; in vec3 vT1; in vec3 vT2; in vec3 vT3; in
 uniform highp sampler2D uTex[8];
 uniform int uStages; uniform uint uC[16]; uniform uint uA[16]; uniform uint uOrd[16]; uniform uint uKs[16];
 uniform ivec4 uReg[4]; uniform ivec4 uKon[4]; uniform ivec4 uSwap[4]; uniform uint uAlpha; uniform int uConv[8];
+uniform ivec4 uZW; uniform ivec2 uZ;  // z texture: weights, (bias, add?)
 uniform vec4 uFog; uniform ivec4 uFogI; uniform vec3 uFogC; // A, C, -, - | sel, proj, bmag, bshift | colour
 out vec4 oColor;
 vec3 tcoord(uint i) { switch (int(i)) { case 0: return vT0; case 1: return vT1; case 2: return vT2; case 3: return vT3; case 4: return vT4; case 5: return vT5; case 6: return vT6; default: return vT7; } }
@@ -51,6 +52,7 @@ int konstA(uint s) {
 }
 bool atest(uint f, int a, int r) { switch (int(f)) { case 0: return false; case 1: return a < r; case 2: return a == r; case 3: return a <= r; case 4: return a > r; case 5: return a != r; case 6: return a >= r; default: return true; } }
 void main() {
+  ivec4 lastTex = ivec4(0);
   ivec4 R[4]; R[0] = uReg[0]; R[1] = uReg[1]; R[2] = uReg[2]; R[3] = uReg[3];
   ivec4 c0 = ivec4(round(clamp(vC0, 0.0, 1.0) * 255.0)), c1 = ivec4(round(clamp(vC1, 0.0, 1.0) * 255.0));
   for (int s = 0; s < 16; s++) {
@@ -59,7 +61,7 @@ void main() {
     uint chan = (ord >> 7) & 7u;
     ivec4 ras = chan == 0u ? c0 : chan == 1u ? c1 : ivec4(0);
     ivec4 tx = ivec4(255);
-    if (((ord >> 6) & 1u) != 0u) { vec3 t = tcoord((ord >> 3) & 7u); tx = ivec4(round(samp(ord & 7u, t.xy / (t.z == 0.0 ? 1.0 : t.z)) * 255.0)); }
+    if (((ord >> 6) & 1u) != 0u) { vec3 t = tcoord((ord >> 3) & 7u); tx = ivec4(round(samp(ord & 7u, t.xy / (t.z == 0.0 ? 1.0 : t.z)) * 255.0)); lastTex = tx; }
     ivec4 rs = swz(ras, int(aa & 3u)), ts = swz(tx, int((aa >> 2) & 3u));
     ivec3 kc = konstC(ks & 31u); int ka = konstA((ks >> 5) & 31u);
     ivec3 cs[16] = ivec3[16](R[0].rgb, ivec3(R[0].a), R[1].rgb, ivec3(R[1].a), R[2].rgb, ivec3(R[2].a), R[3].rgb, ivec3(R[3].a),
@@ -100,6 +102,13 @@ void main() {
   uint lg = (at >> 22) & 3u;
   bool pass = lg == 0u ? (p0 && p1) : lg == 1u ? (p0 || p1) : lg == 2u ? (p0 != p1) : (p0 == p1);
   if (!pass) discard;
+#ifdef ZTEX
+  {  // z texture (BP 0xF4/0xF5): depth from the last sampled texel, replacing or added to the rasterized z
+    int zc = lastTex.r * uZW.x + lastTex.g * uZW.y + lastTex.b * uZW.z + lastTex.a * uZW.w + uZ.x;
+    if (uZ.y != 0) zc += int(gl_FragCoord.z * 16777215.0);
+    gl_FragDepth = float(clamp(zc, 0, 16777215)) / 16777215.0;
+  }
+#endif
   vec3 col = vec3(o.rgb);
   if (uFogI.x >= 2) {    // GX fog: eye-space depth from the 24-bit z, then the selected curve; blend towards the fog colour
     int zc = int(gl_FragCoord.z * 16777215.0);
@@ -134,10 +143,12 @@ export class GXGL extends GXRaster {
     this.gl = gl;
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     const prog = (vs, fs) => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; };
+    this.progZ = prog(VS, FS.replace('precision highp float;', '#define ZTEX\nprecision highp float;'));
     this.prog = prog(VS, FS); this.blit = prog(BLIT_VS, BLIT_FS);
+    const names = ['uZW', 'uZ', 'uFog', 'uFogI', 'uFogC', 'uStages', 'uC', 'uA', 'uOrd', 'uKs', 'uReg', 'uKon', 'uSwap', 'uAlpha', 'uConv', 'uTex'];
+    const locs = (p) => { const u = {}; for (const n of names) u[n] = gl.getUniformLocation(p, n); gl.useProgram(p); gl.uniform1iv(u.uTex, [0, 1, 2, 3, 4, 5, 6, 7]); return u; };
+    this.uZ = locs(this.progZ); this.u0 = locs(this.prog); this.u = this.u0;
     const P = this.prog; gl.useProgram(P);
-    this.u = {}; for (const n of ['uFog', 'uFogI', 'uFogC', 'uStages', 'uC', 'uA', 'uOrd', 'uKs', 'uReg', 'uKon', 'uSwap', 'uAlpha', 'uConv', 'uTex']) this.u[n] = gl.getUniformLocation(P, n);
-    gl.uniform1iv(this.u.uTex, [0, 1, 2, 3, 4, 5, 6, 7]);
     this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
     this.vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     const attr = (name, size, off) => { const l = gl.getAttribLocation(P, name); if (l < 0) return; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, FLOATS * 4, off * 4); };
@@ -232,7 +243,7 @@ export class GXGL extends GXRaster {
   }
   stateKey() {
     const bp = this.bp, n = ((bp[0x00] >>> 10) & 15) + 1;
-    let k = `${bp[0x43] & 7},${bp[0x00]},${bp[0x40]},${bp[0x41]},${bp[0x20]},${bp[0x21]},${bp[0x59]},${bp[0xf3]},${bp[0xee]},${bp[0xef]},${bp[0xf0]},${bp[0xf1]},${bp[0xf2]}`;
+    let k = `${bp[0xf4]},${bp[0xf5]},${bp[0x43] & 7},${bp[0x00]},${bp[0x40]},${bp[0x41]},${bp[0x20]},${bp[0x21]},${bp[0x59]},${bp[0xf3]},${bp[0xee]},${bp[0xef]},${bp[0xf0]},${bp[0xf1]},${bp[0xf2]}`;
     for (let s = 0; s < n; s++) k += `|${bp[0xc0 + 2 * s]},${bp[0xc1 + 2 * s]}`;
     for (let r = 0x28; r < 0x30; r++) k += ',' + bp[r];
     for (let r = 0xf6; r < 0xfe; r++) k += ',' + bp[r];
@@ -253,6 +264,7 @@ export class GXGL extends GXRaster {
     st.swap = [0, 1, 2, 3].map((t) => { const lo = bp[0xf6 + 2 * t], hi = bp[0xf7 + 2 * t]; return [lo & 3, (lo >>> 2) & 3, hi & 3, (hi >>> 2) & 3]; });
     st.reg = this.tregs.map((r) => r.slice()); st.kon = this.kregs.map((r) => r.slice());
     st.alpha = bp[0xf3]; st.z = bp[0x40]; st.blend = bp[0x41]; st.cull = (bp[0x00] >>> 14) & 3; st.hasAlpha = (bp[0x43] & 7) === 1;
+    const zt = bp[0xf5]; st.zop = (zt >>> 2) & 3; st.zw = [[0, 0, 0, 1], [1, 0, 0, 256], [65536, 256, 1, 0], [0, 0, 0, 0]][zt & 3]; st.zbias = bp[0xf4] & 0xffffff;
     // fog: A (0xEE) and C (0xF1) are 20-bit floats (sign, 8-bit exponent, 11-bit mantissa)
     const f20 = (v) => { const b = (((v >>> 19) & 1) << 31) | (((v >>> 11) & 0xff) << 23) | ((v & 0x7ff) << 12); return new Float32Array(new Uint32Array([b >>> 0]).buffer)[0]; };
     const f1 = bp[0xf1], fc = bp[0xf2];
@@ -269,13 +281,15 @@ export class GXGL extends GXRaster {
     const B = this.batch, gl = this.gl, st = this.batchState;
     if (!B.n || !st) { B.n = 0; return; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.viewport(0, 0, this.W, this.H);
-    gl.useProgram(this.prog); gl.bindVertexArray(this.vao);
+    const zp = st.zop === 1 || st.zop === 2;
+    gl.useProgram(zp ? this.progZ : this.prog); this.u = zp ? this.uZ : this.u0; gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, B.data.subarray(0, B.n * FLOATS), gl.STREAM_DRAW);
     const u = this.u, pad = (a, n, f = 0) => { const r = a.slice(0, n); while (r.length < n) r.push(f); return r; };
     gl.uniform1i(u.uStages, st.n);
     gl.uniform1uiv(u.uC, pad(st.C, 16)); gl.uniform1uiv(u.uA, pad(st.A, 16)); gl.uniform1uiv(u.uOrd, pad(st.O, 16)); gl.uniform1uiv(u.uKs, pad(st.K, 16));
     gl.uniform4iv(u.uReg, st.reg.flat()); gl.uniform4iv(u.uKon, st.kon.flat()); gl.uniform4iv(u.uSwap, st.swap.flat());
     gl.uniform1ui(u.uAlpha, st.alpha >>> 0);
+    gl.uniform4iv(u.uZW, st.zw); gl.uniform2i(u.uZ, st.zbias, st.zop === 1 ? 1 : 0);
     gl.uniform4fv(u.uFog, st.fog); gl.uniform4iv(u.uFogI, st.fogI); gl.uniform3fv(u.uFogC, st.fogC);
     gl.uniform1iv(u.uConv, st.tex.map((t) => (t ? t.conv : 0)));
     for (let m = 0; m < 8; m++) { gl.activeTexture(gl.TEXTURE0 + m); gl.bindTexture(gl.TEXTURE_2D, st.tex[m] ? st.tex[m].tex : this.white); }
