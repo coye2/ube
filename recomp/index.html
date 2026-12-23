@@ -256,7 +256,7 @@
   // ---- sound: the game's AI DMA blocks land in a shared ring (src/audio.js); an AudioWorklet plays it ----
   let actx = null, anode = null, aHdr = null, aUnder = 0;
   const AUD_OFF = 0x6e0000, AUD_RING = 16384, GXS_BASE_PAGE = null;
-  function audioStats() { return aHdr ? { state: actx?.state, rate: actx?.sampleRate, dspFrames: aHdr[3], voices: aHdr[2], buffered: (aHdr[0] - aHdr[1]) | 0, underruns: aUnder } : null; }
+  function audioStats() { return aHdr ? { state: actx?.state, rate: actx?.sampleRate, dspFrames: aHdr[3], voices: aHdr[2], buffered: (aHdr[0] - aHdr[1]) | 0, underruns: aUnder, syncs: aHdr[4], aiBlocks: aHdr[5], mailsRead: aHdr[6], mailQ: aHdr[7] } : null; }
   async function startAudio(memory) {
     try {
       const src = `class P extends AudioWorkletProcessor {
@@ -283,7 +283,7 @@
       try { actx = new AudioContext({ sampleRate: 32000, latencyHint: 'interactive' }); } catch { actx = new AudioContext({ latencyHint: 'interactive' }); }
       await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
       const off = (await GXS()) + AUD_OFF;
-      aHdr = new Int32Array(memory.buffer, off, 4);
+      aHdr = new Int32Array(memory.buffer, off, 16);
       anode = new AudioWorkletNode(actx, 'gc-audio', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { buf: memory.buffer, off, ring: AUD_RING } });
       anode.port.onmessage = ({ data }) => { aUnder = data; };
       setInterval(() => anode.port.postMessage(0), 5000);

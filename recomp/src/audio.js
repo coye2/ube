@@ -12,7 +12,7 @@
 // Per-voice DSP-side state lives in shared memory (it must survive the CPU moving between thread
 // workers): Int32 x 32 per voice at AUD_VOICES.
 
-export const AUD_OFF = 0x6e0000;          // within the GX shared area: Int32 [ring write, ring read, active voices, DSP frames]
+export const AUD_OFF = 0x6e0000;          // within the GX shared area: Int32 [ring write, ring read, active voices, DSP frames, syncs, AI blocks, mails read, mail queue]
 export const AUD_RING = 16384;            // stereo frames (Int16 L,R) at AUD_OFF + 0x40
 export const AUD_VOICES = AUD_OFF + 0x40 + AUD_RING * 4;
 export const AUD_END = AUD_VOICES + 64 * 128;
@@ -34,7 +34,7 @@ export class AudioDSP {
     this.g = gxmem; this.aram = aram;
     this.st = gxmem.byteLength >= AUD_END ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_VOICES, 64 * VS) : new Int32Array(64 * VS);
     this.ring = gxmem.byteLength >= AUD_END ? new Int16Array(gxmem.buffer, gxmem.byteOffset + AUD_OFF + 0x40, AUD_RING * 2) : null;
-    this.hdr = gxmem.byteLength >= AUD_END ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_OFF, 4) : null;
+    this.hdr = gxmem.byteLength >= AUD_END ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_OFF, 16) : null;
     this.coef = Int16Array.from(AFC_COEF);
     this.L = new Float32Array(1024); this.R = new Float32Array(1024); this.WL = new Float32Array(1024); this.WR = new Float32Array(1024);
     const big = gxmem.byteLength >= AUD_REV + 96 + REV_LEN * 4;
