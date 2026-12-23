@@ -146,20 +146,24 @@ void ppc_call(CPU *c, uint32_t target) {
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { rt_stop("unsupported instruction %08x at %08x (lr %08x)", w, pc, c->lr); }
 
 /* ---- memory outside RAM ---- */
-static unsigned stray;
+static uint64_t stray;
+static void stray_note(const char *what, uint32_t a, int size, const void *from) {
+  if (stray < 24) { char at[96]; rt_where(from, at, sizeof at); fprintf(stderr, "[rt] stray %s%d %08x lr %08x in %s\n", what, size * 8, a, cpu.lr, at); }
+  if (++stray == 200000 && !sound_info.zelda) rt_stop("runaway: 200000 accesses outside memory, last %08x", a);
+}
 uint32_t ppc_slow_r(uint32_t a, int size) {
   if (a < 0x02000000) { const uint8_t *p = ppc_mem + a; return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }   /* physical */
   if (is_vm(a)) { const uint32_t w = ppc_vm_words[(a - ppc_vm_base) >> 2]; return size == 4 ? w : size == 2 ? w >> (16 - 8 * (a & 2)) & 0xffff : w >> (24 - 8 * (a & 3)) & 0xff; }
   if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); return hw_read(a, size); }
   if (a >> 24 == 0xe0) { const uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }
-  if (a >> 26 != 0x32 && stray++ < 8) fprintf(stderr, "[rt] stray read%d %08x lr %08x\n", size * 8, a, cpu.lr);  /* 0xC8: EFB peeks */
+  if (a >> 26 != 0x32) stray_note("read", a, size, __builtin_return_address(0));  /* 0xC8: EFB peeks */
   return 0;
 }
 void ppc_slow_w(uint32_t a, int size, uint32_t v) {
   if (a < 0x02000000) { for (int k = 0; k < size; k++) ppc_mem[a + k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
   if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); hw_write(a, size, v); return; }
   if (a >> 24 == 0xe0) { uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); for (int k = 0; k < size; k++) p[k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
-  if (a >> 26 != 0x32 && stray++ < 8) fprintf(stderr, "[rt] stray write%d %08x lr %08x\n", size * 8, a, cpu.lr);
+  if (a >> 26 != 0x32) stray_note("write", a, size, __builtin_return_address(0));
 }
 void ppc_lcdma(CPU *c) {                                              /* locked cache <-> RAM, 32-byte lines */
   const uint32_t u = c->spr[DMAU], l = c->spr[DMAL]; if (!(l & 2)) return;
@@ -353,13 +357,19 @@ void rt_where(const void *p, char *out, size_t n) {
 }
 void rt_report(FILE *f) {
   fprintf(f, "stopped: %s\n", rt.reason);
-  fprintf(f, "guest time %.0f ms, %llu polls (%llu idle), %u interrupts (%u timer), %u thread switches, %u threads, %u lossy, %u rfi jumps, %llu interpreted calls, %u stray accesses\n",
-    rt_clock(), (unsigned long long)rt.ticks, (unsigned long long)rt.idle, rt.exceptions, rt.decrementers, rt.switches, rt.threads, rt.lossy, rt.rfi_jumps, (unsigned long long)rt.interp_calls, stray);
+  fprintf(f, "guest time %.0f ms, %llu polls (%llu idle), %u interrupts (%u timer), %u thread switches, %u threads, %u lossy, %u rfi jumps, %llu interpreted calls, %llu stray accesses\n",
+    rt_clock(), (unsigned long long)rt.ticks, (unsigned long long)rt.idle, rt.exceptions, rt.decrementers, rt.switches, rt.threads, rt.lossy, rt.rfi_jumps, (unsigned long long)rt.interp_calls, (unsigned long long)stray);
   fprintf(f, "disc: %u reads, %llu bytes; retraces %u; GX: %llu bytes, %u draws, %llu vertices, %u frames, %u unknown bytes\n", hw.di_reads, (unsigned long long)hw.di_bytes, hw.retraces,
     (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, (unsigned long long)hw.gx.stats.vertices, hw.gx.stats.xfb_copies, hw.gx.stats.bad);
   fprintf(f, "last indirect calls:"); for (unsigned k = ntrail > 16 ? ntrail - 16 : 0; k < ntrail; k++) fprintf(f, " %08x", trail[k & 15]);
   fprintf(f, "\nstack: %08x", cpu.lr);
   for (uint32_t sp = cpu.r[1], n = 0; n < 16 && is_ram(sp); n++) { const uint32_t nx = LD32(sp); if (!is_ram(nx) || nx <= sp) break; fprintf(f, " %08x", LD32(nx + 4)); sp = nx; }
+  if (!sound_info.zelda) {                                          /* a new game: registers, and the code around the last calls */
+    fprintf(f, "\nregisters:"); for (int k = 0; k < 32; k++) fprintf(f, " %08x", cpu.r[k]);
+    fprintf(f, "\nctr %08x sdr1 %08x sr7 %08x hid2 %08x", cpu.ctr, cpu.spr[25], cpu.sr[7], cpu.spr[920]);
+    uint32_t at[4] = { cpu.lr }; int n = 1; for (uint32_t sp = cpu.r[1]; n < 4 && is_ram(sp); n++) { const uint32_t nx = LD32(sp); if (!is_ram(nx) || nx <= sp) break; at[n] = LD32(nx + 4); sp = nx; }
+    for (int k = 0; k < n; k++) { const uint32_t p = at[k] & ~3u; if (!is_ram(p - 128) && !is_vm(p - 128)) continue; fprintf(f, "\ncode %08x:", p - 128); for (uint32_t j = 0; j < 48; j++) fprintf(f, " %08x", LD32(p - 128 + 4 * j)); }
+  }
   fprintf(f, "\nhot loops:");
   for (int k = 0; k < 6; k++) { int b = 0; for (int j = 1; j < 256; j++) if (hot[j].n > hot[b].n) b = j; if (!hot[b].n) break; fprintf(f, " %08x x%llu", hot[b].pc, (unsigned long long)hot[b].n); hot[b].n = 0; }
   fprintf(f, "\n");

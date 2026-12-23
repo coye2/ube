@@ -86,7 +86,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (!src || !out) { console.error('usage: node tools/native-gen.mjs <disc.rvz | .iso | .ciso | main.dol> <out dir> [--config <tww>/config/GZLE01]'); process.exit(2); }
   const img = openImage(src), { dol, id } = await extractDol(img.slice, img.size), t0 = Date.now();
   if (existsSync(out)) for (const f of readdirSync(out)) if (/^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)) rmSync(join(out, f));   // a previous run's files
-  const vm = id && !config ? await discFile(img, 'vmtext.bin') : null; if (vm) console.log(`vmtext.bin: ${vm.length} bytes, calls from main.dol into it: ${vmCalls(dol, vm).join(' to function starts, ')} elsewhere`);
+  const vm = id && !config ? await discFile(img, 'vmtext.bin') : null; if (vm) console.log(`vmtext.bin: ${vm.length} bytes, calls from main.dol into it: ${vmCalls(dol, vm).join(' to function starts, ')} elsewhere; starts with ${Buffer.from(vm.subarray(0, 32)).toString('hex')}, at fd28 ${Buffer.from(vm.subarray(0xfd18, 0xfd40)).toString('hex')}`);
   const r = generate({ dol, vm, out, id: id ?? '', symbols: sym && readFileSync(sym, 'utf8') });
   console.log(`${id ?? 'dol'}: ${r.functions} functions, ${r.count} insns, ${r.files.length} files, ${Date.now() - t0} ms, unsupported ${[...r.unimpl].map(([o, c]) => `${o}:${c}`).join(' ') || 'none'}`);
   if (id && !config) {                                 // a new game: what is on the disc, by kind (names of code files only)
