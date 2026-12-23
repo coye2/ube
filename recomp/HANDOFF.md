@@ -215,3 +215,10 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - Sound: `ax_ucode.c`, Nintendo's standard program (AX, ucode crc d9d066ea), ported from Dolphin; the game uses FMOD on it. Test: `test/ax-test.mjs`.
 - Wanted by the owner: everything Nagi has, HD textures with Real-ESRGAN, online co-op through Cloudflare (host streams, guest in a browser). They have one controller: player 2 = keyboard or a remote phone.
 - `test/native-hw.mjs` differs from `src/hw.js` since c5d58f6 (phone sound changes); not a PC fault.
+
+### Magma widescreen (done, checked on the PC in the first level)
+- `HOOKS` in `tools/native-gen.mjs` wraps the game's SetProjectionParams (7f17e114) with `toshi_projection` (`runtime.c`): the camera and what it leaves out as off screen are widened together (`cam_wide`).
+- Menus: 3D that stays clear of the sides (`gxa_backdrop`) is zoomed evenly (`cam_zoom`) until it fills the width. Tilted full-width panels are narrowed, not taken for backdrops.
+- `gxa_corners`: in levels, flat drawing in the corners goes to the sides; off while a wide panel (menu, message) is open.
+- Videos with black bars are enlarged until they fill the window (`video_bar`, `ui_picture`). Screenshots of videos show the raw frame, not the zoom.
+- Not checked yet: pause menu, two players (split-screen), later levels.
