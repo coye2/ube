@@ -256,9 +256,12 @@
   // ---- sound: the game's AI DMA blocks land in a shared ring (src/audio.js); an AudioWorklet plays it ----
   let actx = null, anode = null, aHdr = null, aUnder = 0;
   const AUD_OFF = 0x6e0000, AUD_RING = 16384, GXS_BASE_PAGE = null;
-  function audioStats() { return aHdr ? { state: actx?.state, rate: actx?.sampleRate, dspFrames: aHdr[3], voices: aHdr[2], buffered: (aHdr[0] - aHdr[1]) | 0, underruns: aUnder, syncs: aHdr[4], aiBlocks: aHdr[5], mailsRead: aHdr[6], mailQ: aHdr[7] } : null; }
+  function audioStats() { return aHdr ? { state: actx?.state, rate: actx?.sampleRate, dspFrames: aHdr[3], voices: aHdr[2], buffered: (aHdr[0] - aHdr[1]) | 0, underruns: aUnder, peak: aPeak(), session: navigator.audioSession?.type ?? null, syncs: aHdr[4], aiBlocks: aHdr[5], mailsRead: aHdr[6], mailQ: aHdr[7] } : null; }
+  function aPeak() { if (!aHdr) return null; const r = new Int16Array(aHdr.buffer, aHdr.byteOffset + 0x40, AUD_RING * 2), w = aHdr[0]; let p = 0; for (let i = 1; i <= 4096; i++) { const k = ((w - i) & (AUD_RING - 1)) * 2; p = Math.max(p, Math.abs(r[k]), Math.abs(r[k + 1])); } return { ring: p, mix: aHdr[12], streamOn: aHdr[13] }; }
   async function startAudio(memory) {
     try {
+      // iPhone: Web Audio is muted by the ring/silent switch unless the page asks for media playback
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
       const src = `class P extends AudioWorkletProcessor {
         constructor(o) { super(); const { buf, off, ring } = o.processorOptions; this.h = new Int32Array(buf, off, 4); this.r = new Int16Array(buf, off + 0x40, ring * 2); this.n = ring; this.step = 32000 / sampleRate; this.f = 0; this.on = false; this.u = 0;
           this.port.onmessage = () => this.port.postMessage(this.u); }
@@ -289,7 +292,12 @@
       setInterval(() => anode.port.postMessage(0), 5000);
       anode.connect(actx.destination);
       const evs = ['pointerdown', 'touchend', 'keydown', 'click'];
-      const unlock = () => { if (actx.state === 'running') { evs.forEach((ev) => document.removeEventListener(ev, unlock, true)); return; } actx.resume().then(() => { if (actx.state === 'running') evs.forEach((ev) => document.removeEventListener(ev, unlock, true)); }).catch(() => {}); };
+      let silent = null;   // a looping silent <audio> also moves iOS to the media (not ringer) audio channel
+      const kick = () => { try { if (!silent) { const n = 3200, b = new Uint8Array(44 + n * 2), d = new DataView(b.buffer), w = (o, t) => [...t].forEach((c, i) => b[o + i] = c.charCodeAt(0));
+        w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, 32000, true); d.setUint32(28, 64000, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true);
+        silent = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' }))); silent.loop = true; silent.setAttribute('playsinline', ''); } silent.play().catch(() => {}); } catch {} };
+      const done = () => { if (actx.state === 'running' && silent && !silent.paused) evs.forEach((ev) => document.removeEventListener(ev, unlock, true)); };
+      const unlock = () => { kick(); actx.resume().then(() => setTimeout(done, 300)).catch(() => {}); };
       evs.forEach((ev) => document.addEventListener(ev, unlock, true));
       unlock();
       const sb = $('#sound'); if (sb) { sb.hidden = false; const upd = () => { sb.textContent = actx.state === 'running' ? '🔊' : '🔇 Tap for sound'; }; actx.onstatechange = upd; upd(); sb.onclick = () => { if (actx.state === 'running') actx.suspend(); else actx.resume(); }; }
@@ -308,6 +316,12 @@
         lastReport = `Nagi error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
       }
       if (m.audio) startAudio(m.audio);
+      if (m.diag) sendReport('diag', `Black screen diagnostics · ${BUILD}\n${JSON.stringify(m.diag, null, 1)}`, m.diag);
+      if (m.gpu && !m.gpu.error) {   // black screen detector: the game drew a scene earlier, now only clears for ~10 s
+        const g = m.gpu; window.maxDraws = Math.max(window.maxDraws ?? 0, g.draws);
+        window.blackRun = g.draws <= 2 && window.maxDraws > 50 ? (window.blackRun ?? 0) + 1 : 0;
+        if (window.blackRun >= 5 && Date.now() - (window.lastDiag ?? 0) > 90000) { window.lastDiag = Date.now(); w.postMessage({ diag: 'black screen' }); }
+      }
       if (m.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} banner('✅ Frame sent — thanks!', '#1a7f37'); setTimeout(() => banner(''), 4000); }
       if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}\naudio ${JSON.stringify(audioStats())}`, { ...m.gpu, audio: audioStats() }); }
       if (m.gpu) { const g = m.gpu; $('#tvinfo').textContent = g.error ? 'Renderer error: ' + g.error : `${g.fps} fps · ${g.draws.toLocaleString()} draws · ${g.tris.toLocaleString()} triangles · ${g.mode ?? 'software'} · ${g.cpuMs ?? '?'} ms/frame`; }

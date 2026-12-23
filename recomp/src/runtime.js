@@ -62,7 +62,7 @@ export class Runtime {
   }
   // Called when the run budget runs out (on a backward branch at guest address pc).
   tick(pc) {
-    this.ticks++; this.hot.set(pc, (this.hot.get(pc) ?? 0) + 1);
+    this.ticks++; if (!this.lean) this.hot.set(pc, (this.hot.get(pc) ?? 0) + 1);
     this.dv.setInt32(STATE + S_TICK, this.tickEvery, true);
     this.onTick?.(pc);
     if (this.interrupts) this.checkInterrupts(pc);
@@ -157,7 +157,8 @@ export class Runtime {
   }
   // Hardware + run statistics travel with the CPU between thread workers.
   saveShared() {
-    const st = { hw: this.hw.serialize(), rt: {
+    const st = this.lean ? { hw: this.hw.serialize(), rt: { lean: true, ticks: this.ticks, exc: [...(this.excByVec ?? [])], lossy: this.lossySwitches ?? 0,
+      dec: [this.decShadow ?? null, this.decDeadline ?? null], switches: this.switches ?? 0, fragments: this.fragments ?? 0 } } : { hw: this.hw.serialize(), rt: {
       ticks: this.ticks, hot: [...this.hot], exc: [...(this.excByVec ?? [])], rfiJumps: this.rfiJumps ?? 0, rfiLog: this.rfiLog ?? [],
       callLog: this.callLog ?? [], lossy: this.lossySwitches ?? 0, dec: [this.decShadow ?? null, this.decDeadline ?? null],
       switches: this.switches ?? 0, switchLog: this.switchLog ?? [], fragments: this.fragments ?? 0, timeline: this.timeline ?? [], lastSnap: this.lastSnap ?? -1 } };
@@ -168,6 +169,12 @@ export class Runtime {
     const n = this.dv.getUint32(HWS_BASE, true); if (!n) return;
     const st = JSON.parse(new TextDecoder().decode(this.u8.slice(HWS_BASE + 4, HWS_BASE + 4 + n)), (k, v) => v === 'Inf' ? Infinity : v);
     this.hw.deserialize(st.hw); const r = st.rt;
+    if (r.lean) {
+      this.lean = true; this.ticks = r.ticks; this.excByVec = new Map(r.exc); this.lossySwitches = r.lossy; [this.decShadow, this.decDeadline] = r.dec;
+      this.switches = r.switches; this.fragments = r.fragments;
+      if (this.decShadow === null) { this.decShadow = undefined; this.decDeadline = undefined; }
+      return;
+    }
     this.ticks = r.ticks; this.hot = new Map(r.hot); this.excByVec = new Map(r.exc); this.rfiJumps = r.rfiJumps; this.rfiLog = r.rfiLog;
     this.callLog = r.callLog; this.lossySwitches = r.lossy; [this.decShadow, this.decDeadline] = r.dec; this.switches = r.switches; this.switchLog = r.switchLog ?? []; this.fragments = r.fragments; this.timeline = r.timeline; this.lastSnap = r.lastSnap;
     if (this.decShadow === null) { this.decShadow = undefined; this.decDeadline = undefined; }

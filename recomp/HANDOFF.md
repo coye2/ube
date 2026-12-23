@@ -203,3 +203,6 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
 - Only DSP commands sent with a callback (0x81 DsetupTable, 0x8D) get a reply mail; DSPReleaseHalt2 (4 per sub-frame) is one-way. Replying to those cost ~800 extra CPU interrupts/thread switches a second and made the game crawl.
 - Background music is disc audio streaming (JASHardStream -> DI 0xE1/0xE2/0xE4). hw.js models the drive stream (prepare, stop-at-end, cancel, status, looping) and decodes the 48 kHz DVD ADPCM into each AI DMA block at the AI stream volume.
 - Test: `node test/audio-test.mjs`.
+- Play mode is "lean" (rt.lean / hw.lean): the CPU state handed between thread workers on every OS thread switch no longer carries diagnostic logs (MMIO counts, DI log, console, hot-loop map, timeline). That JSON was ~30-60 KB per hand-off, hundreds of times a second.
+- Black-screen detector on the page: after the game has drawn scenes, ~10 s of clear-only frames triggers a `recomp-diag` report (OS threads with wait queues and call chains, last disc command, audio mix peak/stream state).
+- iPhone: Web Audio is muted by the silent switch unless the page asks for media playback; the page sets `navigator.audioSession.type = 'playback'` and loops a silent <audio> after the first tap.

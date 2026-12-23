@@ -40,8 +40,8 @@ export class Hardware {
       else if (reg === 0x48) this.peToken = v & 0xffff;                                          // PE_TOKEN
     };
   }
-  event(msg) { if (this.events.length < 40) this.events.push(msg); }
-  note(kind, a) { const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
+  event(msg) { if (!this.lean && this.events.length < 40) this.events.push(msg); }
+  note(kind, a) { if (this.lean) return; const k = kind + ' ' + (a >>> 0).toString(16); this.log.set(k, (this.log.get(k) ?? 0) + 1); }
   word(a) { return this.regs.get((a & ~3) >>> 0) ?? 0; }
   setWord(a, v) { this.regs.set((a & ~3) >>> 0, v >>> 0); }
   raise(bit) {} // causes are derived from device status bits
@@ -75,7 +75,7 @@ export class Hardware {
     const r = (a & ~3) >>> 0, old = this.word(a);
     let nw = insert(old, a, size, v);
     if (r === 0xcc003000) nw = 0; // cause is derived from device status (see cause())
-    if (r === 0xcc005000 && (size === 4 || (a & 2))) { const m = (size === 4 ? nw : ((old & 0xffff0000) | (v & 0xffff))) >>> 0; if (this.dspLog.length < 80) this.dspLog.push(m); this.dspRecv(m); } // CPU -> DSP mail
+    if (r === 0xcc005000 && (size === 4 || (a & 2))) { const m = (size === 4 ? nw : ((old & 0xffff0000) | (v & 0xffff))) >>> 0; if (!this.lean && this.dspLog.length < 80) this.dspLog.push(m); this.dspRecv(m); } // CPU -> DSP mail
     this.setWord(a, nw);
     if (r === 0xcc006c00) this.aiCrWrite(nw, old);
     if (r === 0xcc005034 && (size === 4 || (a & 2))) this.aiDmaCtrl(nw, old);
@@ -223,7 +223,7 @@ export class Hardware {
       return this.sram[i];
     }
     if (addr === 0x800400 && isWrite) { // UART: the game's debug text (OSReport / OSPanic)
-      if (this.console.length < 16384) this.console += inb === 10 || (inb >= 32 && inb < 127) ? String.fromCharCode(inb) : inb === 0 ? '' : '·';
+      if (!this.lean && this.console.length < 16384) this.console += inb === 10 || (inb >= 32 && inb < 127) ? String.fromCharCode(inb) : inb === 0 ? '' : '·';
       return 0;
     }
     return 0; // IPL ROM (fonts) not modelled yet
@@ -233,11 +233,12 @@ export class Hardware {
   diWrite(cr) {
     if (!(cr & 1)) return;
     const cmd = this.word(0xcc006008), op = cmd >>> 24;
+    const H = this.audio.hdr; if (H) { H[8]++; H[9] = this.word(0xcc00600c) * 4; H[10] = this.word(0xcc006010); H[11] = cmd; } // for stuck-game reports
     if (op === 0xa8) { // read: offset = BUF1 << 2, length = BUF2, DMA to MAR
       const off = this.word(0xcc00600c) * 4, len = this.word(0xcc006010), mar = this.word(0xcc006014) & 0x03ffffe0;
       const data = this.disc ? this.disc.readSync(off, len) : new Uint8Array(len);
       if (this.ram) this.ram.write(0x80000000 | mar, data);
-      if (this.diLog.length < 400) this.diLog.push([off, len, mar, [...data.subarray(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')]);
+      if (!this.lean && this.diLog.length < 400) this.diLog.push([off, len, mar, [...data.subarray(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('')]);
       this.event(`DI read ${len.toString(16)} bytes from disc ${off.toString(16)} -> ${mar.toString(16)}`);
       this.setWord(0xcc006018, 0);
     } else if (op === 0x12) { // inquiry: 32 bytes of drive info
@@ -367,6 +368,7 @@ export class Hardware {
       f += ratio;
     }
     const used = f | 0; st.frac = f - used;
+    if (this.audio.hdr) { this.audio.hdr[13] = st.on ? 1 : 0; this.audio.hdr[14] = st.pos >>> 2; }
     st.carry = Array.from(pcm.subarray(2 * used, 2 * need)); // samples decoded but not yet played
   }
   streamDecode(st, n) {
@@ -422,11 +424,24 @@ export class Hardware {
   }
   pending() { return this.cause() & this.word(0xcc003004); }
   serialize() {
+    // play mode ("lean"): the CPU moves between thread workers hundreds of times a second and this state goes with it
+    // as JSON, so leave out the diagnostic logs (they only matter for probe reports)
+    if (this.lean) return { lean: true, regs: [...this.regs], exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, dsp: this.dsp,
+      nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, peIsr: this.peIsr, peToken: this.peToken, gx: this.gx.serialize(), ai: this.ai, fifoBytes: this.fifoBytes, viLine: this.viLine,
+      aiDmaBlocks: this.aiDmaBlocks ?? 0, audioFrames: this.audioFrames ?? 0, streamBlk: -1 };
     return { regs: [...this.regs], log: [...this.log], events: this.events, fifoBytes: this.fifoBytes, viLine: this.viLine,
       exi: this.exi, sram: [...this.sram], dspMail: this.dspMail, dspMailFull: this.dspMailFull, dsp: this.dsp, nextVI: this.nextVI ?? null, retraces: this.retraces ?? 0, console: this.console, diLog: this.diLog, dspLog: this.dspLog,
       peIsr: this.peIsr, peToken: this.peToken, gx: this.gx.serialize(), ai: this.ai };
   }
   deserialize(o) {
+    this.lean = !!o.lean;
+    if (o.lean) {
+      this.regs = new Map(o.regs); this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull; this.dsp = o.dsp;
+      this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.peIsr = o.peIsr; this.peToken = o.peToken; this.gx.deserialize(o.gx); this.ai = o.ai;
+      this.fifoBytes = o.fifoBytes; this.viLine = o.viLine; this.aiDmaBlocks = o.aiDmaBlocks; this.audioFrames = o.audioFrames;
+      this.events = []; this.log.clear(); this.diLog = []; this.dspLog = []; this.console = '';
+      return;
+    }
     this.regs = new Map(o.regs); this.log = new Map(o.log); this.events = o.events; this.fifoBytes = o.fifoBytes; this.viLine = o.viLine;
     this.exi = o.exi; this.sram = Uint8Array.from(o.sram); this.dspMail = o.dspMail; this.dspMailFull = o.dspMailFull; if (o.dsp) this.dsp = o.dsp;
     this.nextVI = o.nextVI ?? undefined; this.retraces = o.retraces; this.console = o.console ?? ''; this.diLog = o.diLog ?? []; this.dspLog = o.dspLog ?? [];

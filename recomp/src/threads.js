@@ -57,7 +57,7 @@ export function threadMain(m, post, makeDisc) {
     const t = Date.now() - m.start;
     if (t > m.seconds * 1000) throw new Stop('time limit');
     const sec = Math.floor(t / 1000);
-    if (sec > (rt.lastSnap ?? -1)) { // one timeline entry per second: graphics bytes, disc reads, switches, interrupts, retraces
+    if (!rt.lean && sec > (rt.lastSnap ?? -1)) { // one timeline entry per second: graphics bytes, disc reads, switches, interrupts, retraces
       rt.lastSnap = sec;
       (rt.timeline ??= []).push([sec, rt.hw.fifoBytes, rt.hw.log.get('W cc00601c') ?? 0, rt.switches ?? 0, [...(rt.excByVec ?? [])].reduce((n, [, c]) => n + c, 0), rt.hw.retraces ?? 0]);
     }

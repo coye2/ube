@@ -3,12 +3,13 @@
 // Messages in: { file } (a picked game; it is also saved on the device for automatic runs) or { stored: true }.
 import { extractDol, openDiscSync } from './src/disc.js';
 import { Runtime } from './src/runtime.js';
-import { setupLowMemory, runProbe } from './src/boot.js';
+import { setupLowMemory, runProbe, makeReport } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
 import { exportCode, uploadFile } from './src/export.js';
 import { phys, GXS_BASE, GXS_PAD, CARD_OFF, CARD_SIZE } from './src/ppc.js';
 
 const post = (m) => self.postMessage(m);
+let diagRt = null;
 const SECONDS = 20;
 let padView = null;   // controller state shared with the game threads (see Hardware.pad)
 
@@ -34,6 +35,15 @@ async function saveGame(file) {
 }
 
 self.onmessage = async ({ data }) => {
+  if (data.diag) {   // the page saw a black screen for a while: OS threads and where they wait, plus disc/audio counters
+    try {
+      const r = diagRt ? makeReport(diagRt, 'diag', 0) : null, H = diagRt ? new Int32Array(diagRt.memory.buffer, GXS_BASE + 0x6e0000, 16) : null;
+      post({ diag: { why: data.diag, currentThread: diagRt ? (diagRt.read32(0x800000e4) >>> 0).toString(16) : null, threads: r?.threads ?? null,
+        disc: H ? { commands: H[8], lastOffset: (H[9] >>> 0).toString(16), lastLength: H[10], lastCmd: (H[11] >>> 0).toString(16) } : null,
+        audio: H ? { mixPeak: H[12], streamOn: H[13], streamPos: ((H[14] >>> 0) * 4).toString(16) } : null } });
+    } catch (e) { post({ diag: { error: String(e.message ?? e) } }); }
+    return;
+  }
   if (data.pad) { padView?.set(data.pad); return; }
   try {
     if (data.forget) { const dir = await navigator.storage.getDirectory(); await dir.removeEntry('game.bin').catch(() => {}); post({ forgotten: true }); return; }
@@ -63,7 +73,8 @@ self.onmessage = async ({ data }) => {
       await setupLowMemory(rt, disc, header);
       if (threads) {
         if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 900);
-        padView = new Int32Array(rt.memory.buffer, GXS_BASE + GXS_PAD, 7);
+        padView = new Int32Array(rt.memory.buffer, GXS_BASE + GXS_PAD, 7); diagRt = rt;
+        if (data.play) { rt.lean = true; rt.hw.lean = true; }   // lean hand-offs between thread workers (no diagnostic logs)
         // memory card A: one image per game, kept in this site's private storage and saved a few seconds after each write
         {
           const card = new Uint8Array(rt.memory.buffer, GXS_BASE + CARD_OFF, CARD_SIZE), dirty = new Int32Array(rt.memory.buffer, GXS_BASE + 0x9f40, 1);

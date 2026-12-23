@@ -74,6 +74,7 @@ export class AudioDSP {
       l = l > 32767 ? 32767 : l < -32768 ? -32768 : l; r = r > 32767 ? 32767 : r < -32768 ? -32768 : r;
       out[2 * i] = l >> 8; out[2 * i + 1] = l; outR[2 * i] = r >> 8; outR[2 * i + 1] = r;
     }
+    if (this.hdr) { let pk = 0; for (let i = 0; i < n; i++) { const a = Math.abs(L[i]) + Math.abs(R[i]); if (a > pk) pk = a; } this.hdr[12] = Math.min(65535, Math.round(pk * g)); }
     if (bl) ram.write(bl, out);
     if (br) ram.write(br, outR);
   }
