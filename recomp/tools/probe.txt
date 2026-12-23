@@ -1,0 +1,6 @@
+only
+asm 7f007fec,7f0313bc,7f03161c 240
+asm 7f007b9c 151
+calls 7f007fec
+asm 7f041d04 90
+asm 7f0415e0 70
