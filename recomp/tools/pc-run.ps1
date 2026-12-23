@@ -9,8 +9,8 @@
 # The disc image is only read. No game files leave the PC: only text (progress, errors, the run report) and a few small
 # screenshots of the game window.
 # To just play: double-click  Nagi.cmd  in that folder once a build has finished.
-param([string]$Disc = '', [int]$Seconds = 120, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
-if ($Worker -and $Seconds -eq 60) { $Seconds = 120 }   # 60 was the default; a watcher started then passes it on
+param([string]$Disc = '', [int]$Seconds = 180, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
+if ($Worker -and ($Seconds -eq 60 -or $Seconds -eq 120)) { $Seconds = 180 }   # older defaults, passed on by a watcher started then
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if (-not $Work) {
@@ -113,7 +113,7 @@ function One-Run {
   $rc = Join-Path $Work 'code/recomp'; $gen = Join-Path $Work 'gen'; $bld = Join-Path $Work 'build'; $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $Work 'zig-cache'; $env:ZIG_LOCAL_CACHE_DIR = $env:ZIG_GLOBAL_CACHE_DIR
   $o = Join-Path $Work 'gen.log'; $r = Exec $node @("$rc/tools/native-gen.mjs", $img, $gen, '--config', $cfg) $o
   if ($r -ne 0) { throw "generating C failed (exit $r):`n$(Tail $o)`n$(Tail "$o.err")" }
-  $o2 = Join-Path $Work 'icons.log'; $r2 = Exec $node @("$rc/tools/icons.mjs", $img, "$bld/icons") $o2; Send 'icons' "exit $r2`n$(Tail $o2 60)`n$(Tail "$o2.err" 10)"
+  $o2 = Join-Path $Work 'icons.log'; $r2 = Exec $node @("$rc/tools/icons.mjs", $img, "$Work/icons") $o2; Send 'icons' "exit $r2`n$(Tail $o2 60)`n$(Tail "$o2.err" 10)"
   Send 'generate' ("{0:N0} s`n$(Tail $o)" -f ((Get-Date) - $t).TotalSeconds)
   # picture and input: view.dll from the repo, the graphics and window libraries from their releases
   New-Item -ItemType Directory -Force $bld | Out-Null; Copy-Item "$rc/native/prebuilt/windows-x64/*.dll" $bld -Force
@@ -126,9 +126,9 @@ function One-Run {
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
   if (Test-Path "$Work/play.cmd") { Remove-Item "$Work/play.cmd" }
   New-Item -ItemType Directory -Force "$Work/textures", "$Work/saves" | Out-Null
-  Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --textures `"$Work\textures`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause"
-  $shots = 20, 32, 42, 52, 62, 72, 82, 92, 102, 112 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
-  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--textures', "$Work/textures", '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
+  Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause"
+  $shots = 20, 40, 60, 75, 90, 100, 110, 120, 130, 140, 150, 160, 170 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
+  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work, '--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }
 }

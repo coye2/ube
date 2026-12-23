@@ -18,27 +18,47 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 
 /* ---- picture and input ---- */
 static struct { int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
-  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); int (*textures)(const char *); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
+  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
-static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay; static const char *textures;
+static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
-  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.textures = view_textures; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
+  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.settings = view_settings; view.disc = view_disc; view.language = view_language; view.launcher = view_launcher; view.state = view_state; view.rumble = view_rumble; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
 #elif defined _WIN32
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
-  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(textures) GET(audio) GET(audio_gaps) GET(pad) GET(close) return 1;
+  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(settings) GET(disc) GET(language) GET(launcher) GET(state) GET(rumble) GET(audio) GET(audio_gaps) GET(pad) GET(close) return 1;
 #else
   return 0;
 #endif
 }
+/* cutscenes: dEvt_control_c::mMode is 0 = playing, 1 = talking, 2 = cutscene, 3 = forced event; the opening legend is a scene of its own */
+static int event_mode(void) { return ppc_game_info ? ppc_mem[(ppc_game_info + 0x12a0 + 0x3f38 + 0xc2) & RAM_MASK] : 0; }
+static double clk(void) { return rt.virtual_ms > 0 ? rt_clock() : rt_host(); }   /* reports, tests: real time, also while the game is sped up */
+static int force_skip, speed_now = 1; static unsigned skipped; static ViewState st;
+static int scene(void) {
+  if (rt.opening_at > 0 && hw.now - rt.opening_at < 500) return 1;
+  const int m = event_mode(); if (m != 1 && m != 2) return 0;
+  return rt_rel_loaded("d_a_title") ? 0 : m == 2 ? 1 : 2;               /* the title screen's flight over the island is an event too */
+}
+static void steer(void) {
+  const int sc = scene(); view.state(sc, &st); if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
+  if (force_skip > 1 && sc == 1) { st.speed = force_skip; st.press_a = 1; }
+  if (st.speed != speed_now) { speed_now = st.speed; rt_speed(speed_now); }
+  if (speed_now > 1) skipped++;
+  static uint8_t kept[0x60]; static int plain;                            /* our button pictures have their own colours: the game's tint for them becomes white */
+  if (ppc_button_white && st.plain_icons != plain) { uint8_t *p = ppc_mem + (ppc_button_white & RAM_MASK); if (st.plain_icons) { memcpy(kept, p, sizeof kept); memset(p, 0xff, 0x28); memset(p + 0x38, 0xff, 0x1c); } else memcpy(p, kept, sizeof kept); plain = st.plain_icons; }
+  view.rumble(hw.pad.motor);
+}
 static void on_frame(uint32_t w, uint32_t h) {
-  const double t = rt_clock(); if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
+  const double t = clk(); if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
   last_frame = t; shown++;
   for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
   if (!view.frame(w, h)) rt_stop("window closed");
+  steer();
   uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
+  if (speed_now > 1 && st.press_a && shown % 12 < 3) hw.pad.b |= 0x100;                       /* turns the pages of what is said */
   if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) switch (n % 4) { case 0: hw.pad.b |= 0x1000; break; case 2: hw.pad.sx = 28; break; default: hw.pad.b |= 0x100; } }   /* tests: Start, A, left ("Yes"), A, ... */
 }
 
@@ -50,18 +70,16 @@ static void on_audio(const uint8_t *be, uint32_t frames, uint32_t rate) {
     const int v = (int16_t)(be[4 * i + 2 * (1 - c)] << 8 | be[4 * i + 2 * (1 - c) + 1]); lr[2 * i + c] = (int16_t)v;
     snd.sum += (double)v * v; snd.n++; if (abs(v) > snd.peak) snd.peak = abs(v); snd.clipped += abs(v) >= 32767;
   }
-  if (viewing == 1) view.audio(lr, frames, rate);
+  if (viewing == 1 && speed_now == 1) view.audio(lr, frames, rate);
 }
 
-/* dEvt_control_c::mMode: 0 = playing, 1 = talking, 2 = cutscene, 3 = forced event */
-static int event_mode(void) { return ppc_game_info ? ppc_mem[(ppc_game_info + 0x12a0 + 0x3f38 + 0xc2) & RAM_MASK] : 0; }
 static int next_line;
 static int poll(void) {
-  const double t = rt_clock();
+  const double t = clk();
   if (t >= next_line * 1000.0) {
     if (viewing) { fprintf(stderr, "%3d s: %u frames shown, slowest %.0f ms | ", next_line, shown, worst_ms); worst_ms = 0; }
     if (hw.snd) { fprintf(stderr, "sound %.0f peak %d clipped %u, %llu voices | ", snd.n ? sqrt(snd.sum / (double)snd.n) : 0, snd.peak, snd.clipped, (unsigned long long)zelda_stats.voices); memset(&snd, 0, sizeof snd); zelda_stats.voices = 0; }
-    if (ppc_game_info) fprintf(stderr, "event %d | ", event_mode());
+    if (ppc_game_info) fprintf(stderr, "event %d scene %d x%d %.8s | ", event_mode(), scene(), speed_now, (const char *)ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK));
     fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
     next_line = (int)(t / 1000) + 1;
@@ -71,6 +89,7 @@ static int poll(void) {
 static void finish(int code) {
   static int once; if (once++) return;
   fflush(stdout); rt_report(stderr);
+  if (skipped) fprintf(stderr, "cutscene frames skipped through: %u\n", skipped);
   if (hw.snd) fprintf(stderr, "sound: %llu frames, %u buffers, sources %llx, %u unknown, halted by %08x, %u early, %u gaps\n", (unsigned long long)zelda_stats.frames, hw.dma.buffers, (unsigned long long)zelda_stats.sources, zelda_stats.unknown, zelda_stats.halted, zelda_stats.early, viewing ? view.audio_gaps() : 0);
   if (card_stats.on) fprintf(stderr, "memory card: %u pages read, %u written, %u sectors erased, %u file errors\n", card_stats.reads, card_stats.writes, card_stats.erases, card_stats.failed);
   fprintf(stderr, "last disc commands:\n");
@@ -98,8 +117,20 @@ static void guards(void) { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTER
 static void on_signal(int s) { snprintf(rt.reason, sizeof rt.reason, s == SIGALRM ? "HANG: guest code stopped polling" : "CRASH signal %d", s); finish(s == SIGALRM ? 3 : 4); }
 static void guards(void) { signal(SIGSEGV, on_signal); signal(SIGILL, on_signal); signal(SIGFPE, on_signal); signal(SIGALRM, on_signal); if (grace_s) alarm(grace_s); }
 #endif
+static void done(void) {
+  fflush(stdout); fflush(stderr);
+#ifdef _WIN32
+  if (viewing) TerminateProcess(GetCurrentProcess(), 0);   /* skip the DLLs' exit code: Dawn stops on an assertion when its device goes away */
+#endif
+}
+static int check_disc(const char *path, char *msg, int n) {
+  char err[256]; Disc *d = disc_open(path, err, sizeof err); if (!d) { snprintf(msg, n, "That file can't be used: %s", err); return 0; }
+  char id[7] = ""; disc_read(d, 0, 6, (uint8_t *)id); disc_close(d);
+  if (ppc_game_id[0] && strcmp(id, ppc_game_id)) { snprintf(msg, n, "This is a different disc (%.6s). This copy of Nagi was built from %s; to use the other one, run the setup script with it.", id, ppc_game_id); return 0; }
+  snprintf(msg, n, "Disc image found."); return 1;
+}
 int main(int argc, char **argv) {
-  const char *path = NULL, *card = NULL; int sound = 1; char err[256]; uint32_t entry;
+  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL; int sound = 1, menu = 0; char err[256]; uint32_t entry;
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--seconds") && k + 1 < argc) rt.limit_ms = atof(argv[++k]) * 1000;
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
@@ -108,9 +139,18 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
     else if (!strcmp(argv[k], "--no-sound")) sound = 0;
-    else if (!strcmp(argv[k], "--textures") && k + 1 < argc) textures = argv[++k];
+    else if (!strcmp(argv[k], "--settings") && k + 1 < argc) settings = argv[++k];
+    else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];
+    else if (!strcmp(argv[k], "--menu")) menu = 1;
+    else if (!strcmp(argv[k], "--skip") && k + 1 < argc) force_skip = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
     else path = argv[k];
+  }
+  if (viewing) {
+    if (!view_load()) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    else { view.settings(settings, folder); path = view.disc(path); hw_language = view.language(); if (!*path) path = NULL; }
+    if (viewing && !view.open("Nagi", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    if (viewing == 1 && menu) { if (!view.launcher(check_disc)) { view.close(); done(); return 0; } path = view.disc(NULL); hw_language = view.language(); }
   }
   if (!path) { fprintf(stderr, "usage: %s <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]\n", argv[0]); return 2; }
   Disc *d = disc_open(path, err, sizeof err);
@@ -121,13 +161,9 @@ int main(int argc, char **argv) {
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
   guards();
   if (viewing) {
-    if (!view_load() || !view.open("Nagi", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
-    else { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); if (textures) fprintf(stderr, "HD textures: %d files\n", view.textures(textures)); }
+    { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); }
   }
   rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
-  finish(0);
-#ifdef _WIN32
-  if (viewing) TerminateProcess(GetCurrentProcess(), 0);   /* skip the DLLs' exit code: Dawn stops on an assertion when its device goes away */
-#endif
+  finish(0); done();
   return 0;
 }

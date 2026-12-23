@@ -1,7 +1,7 @@
-// Finds the game's button pictures on the disc and names our own icons (native/icons/<style>/*.png) after them, the way HD texture
-// packs are named (tex1_WxH_hash[_palettehash]_format), so the renderer shows them instead. No game picture is written anywhere.
-// usage: node tools/icons.mjs <disc> <out dir>   -> <out>/<style>/tex1_....png, and a list on stdout
-import { readdirSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
+// Finds the game's button pictures on the disc and lists their names, as HD texture packs name them (tex1_WxH_hash[_palettehash]_format),
+// so view.dll can show our own icons (native/icons/) instead. No game picture is written anywhere.
+// usage: node tools/icons.mjs <disc> <out dir>   -> <out>/buttons.txt ("<GameCube button> <f|m|w> <name>") and a copy of the icons
+import { readdirSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDisc } from '../src/disc.js';
@@ -42,9 +42,9 @@ export function bti(b) {
   }
   return { fmt, w, h, mips, box: [x0, y0, x1, y1], name: `tex1_${w}x${h}${mips > 1 ? '_m' : ''}_${hex(xxh64(data))}${tl}_${fmt}` };
 }
-// the game's picture -> our icon (what GameCube button it stands for)
-export const ICONS = { 'font_00': 'a', 'font_01': 'b', 'font_02': 'x', 'font_03': 'y', 'font_04': 'l', 'font_05': 'r', 'font_06': 'z', 'font_08': 'dpad', 'font_09': 'cstick', 'font_07_01': 'stick', 'font_12': 'a',
-  'ba_a': 'hud_a', 'ba_b': 'hud_b', 'ba_x': 'hud_x', 'ba_y': 'hud_y', 'ba_r': 'hud_r', 'ba_base_z': 'hud_z' };
+// the game's picture -> the GameCube button it stands for and how it is drawn: f = whole button, m = bare letter, w = wide shoulder button
+export const ICONS = { font_00: 'a f', font_01: 'b f', font_02: 'x f', font_03: 'y f', font_04: 'l f', font_05: 'r f', font_06: 'z f', font_08: 'dpad f', font_08_2: 'dpad f', font_08_up: 'up f', font_09: 'cstick f', font_09_02: 'cstick f', c_stick: 'cstick f',
+  font_07_01: 'stick f', font_07_02: 'stick f', font_12: 'a f', ba_a: 'a m', ba_b: 'b m', ba_x: 'x m', ba_y: 'y m', ba_r: 'r m', ba_s: 'start m', ba_base_z: 'z w' };
 export async function buttonPictures(disc) {
   const img = openImage(disc), d = await openDisc(img.slice, img.size), h = Buffer.from(await d.read(0x424, 0x42c)), off = h.readUInt32BE(0), out = [];
   for (const f of listFst(await d.read(off, off + h.readUInt32BE(4)))) if (/\/msg\/[^/]*\.arc$/i.test('/' + f.path)) {
@@ -54,11 +54,9 @@ export async function buttonPictures(disc) {
   return out;
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const [disc, out] = process.argv.slice(2), art = fileURLToPath(new URL('../native/icons/', import.meta.url)), seen = new Set(); let made = 0;
-  for (const p of await buttonPictures(disc)) {
-    console.log(`${p.arc} ${p.file} fmt ${p.fmt} ${p.w}x${p.h} mips ${p.mips} box ${p.box} ${p.name}`);
-    const icon = ICONS[p.file]; if (!icon || seen.has(p.name) || !existsSync(art)) continue; seen.add(p.name);
-    for (const s of readdirSync(art)) if (existsSync(join(art, s, icon + '.png'))) { mkdirSync(join(out, s), { recursive: true }); copyFileSync(join(art, s, icon + '.png'), join(out, s, p.name + '.png')); made++; }
-  }
-  console.log(`${made} icons`);
+  const [disc, out] = process.argv.slice(2), seen = new Set(), lines = [];
+  for (const p of await buttonPictures(disc)) if (ICONS[p.file] && !seen.has(p.name)) { seen.add(p.name); lines.push(`${ICONS[p.file]} ${p.name}`); }
+  mkdirSync(out, { recursive: true }); writeFileSync(join(out, 'buttons.txt'), lines.join('\n') + '\n');
+  const art = fileURLToPath(new URL('../native/icons/', import.meta.url)); for (const f of readdirSync(art)) copyFileSync(join(art, f), join(out, f));
+  console.log(`${lines.length} button pictures`);
 }

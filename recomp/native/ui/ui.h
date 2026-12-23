@@ -1,0 +1,34 @@
+/* Nagi's own screens: start screen, pause menu, settings; and the settings themselves (kept in nagi.ini). Part of view.dll. */
+#pragma once
+#include <SDL3/SDL_gamepad.h>
+#include <string>
+enum Act { A_A, A_B, A_X, A_Y, A_Z, A_L, A_R, A_START, A_DU, A_DD, A_DL, A_DR, A_SKIP, A_MENU, A_SU, A_SD, A_SL, A_SR, A_CU, A_CD, A_CL, A_CR, A_COUNT };
+enum { TRIGGER = 100 };                                                    /* pad binding: SDL button, or TRIGGER + axis */
+struct Settings {
+  std::string disc;
+  int fullscreen = 0, scale = 0, msaa = 0, aniso = 16, vsync = 0, stretch = 0, fps = 0;       /* scale 0 = as sharp as the window */
+  int volume = 80, quiet_background = 1;
+  int style = 0;                                                           /* button pictures: 0 automatic, 1 Xbox, 2 PlayStation, 3 keyboard, 4 GameCube */
+  int rumble = 1, deadzone = 15, invert_x = 0, invert_y = 0;
+  int textures = 1;
+  int cutscenes = 1, skip_speed = 10;                                      /* 0 play, 1 hold a button to speed through, 2 always speed through */
+  int language = 0;
+  int key[A_COUNT], pad[A_COUNT];
+  Settings();
+};
+extern Settings set;
+void settings_file(const char *path);
+void settings_save();
+void ui_fonts();                                                           /* called once, when the UI library starts */
+extern bool ui_open, ui_quit;                                              /* menu on screen; "Quit" chosen */
+extern int ui_capture;                                                     /* waiting for a key or button to bind: action + 1, negative = pad */
+void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int));
+void ui_overlay(bool skipping);                                            /* small signs over the game: skipping, frame rate */
+void ui_open_page(int page);
+bool ui_key(int scancode); bool ui_button(int code);                       /* events for a binding being set; true = taken */
+/* provided by view.cpp */
+void apply_video(); void apply_icons(); int texture_files(); void reload_textures(); const char *texture_folder();
+SDL_Gamepad *the_pad(); int current_style();                               /* 1..4, "automatic" resolved */
+std::string glyph(int act, int style);                                     /* icon file (without .png) for what is bound to an action */
+std::string glyph_pad(int code, int style), glyph_key(int scancode);
+unsigned long long icon_texture(const std::string &name);

@@ -110,6 +110,11 @@ void ppc_icbi(CPU *c, uint32_t a) {                                   /* OSLink 
   const uint32_t p = (a & RAM_MASK) >> 12; if (page[p]) { free(page[p]); page[p] = NULL; }
   rel_dirty = 1;
 }
+int rt_rel_loaded(const char *name) {
+  int id = -1, guard = 0; for (int k = 0; k < ppc_rel_module_count; k++) if (!strcmp(ppc_rel_modules[k].name, name)) id = (int)ppc_rel_modules[k].id;
+  if (id >= 0) for (uint32_t m = ram32(OS_MODULES); is_ram(m) && guard++ < 1024; m = LD32(m + 4)) if ((int)LD32(m) == id) return 1;
+  return 0;
+}
 static uint32_t trail[16]; static unsigned ntrail;
 void ppc_call(CPU *c, uint32_t target) {
   uint32_t a = norm(target);
@@ -117,6 +122,7 @@ void ppc_call(CPU *c, uint32_t target) {
   if (a == ppc_hook_write && a && hw.on_console) {                     /* the C library's output routine: (file, text, &length) = OSReport / OSPanic text */
     const uint32_t s = c->r[4], n = LD32(c->r[5]); if (is_ram(s) && n < 4096) for (uint32_t k = 0; k < n; k++) hw.on_console((char)LD8(s + k));
   }
+  if (a == ppc_hook_opening && a) rt.opening_at = hw.now;
   const Fn f = lookup(a);
   if (f) { f(c); return; }
   /* REL code reached by its generated address in the middle of a function: interpret it where it is loaded */
@@ -236,7 +242,7 @@ void ppc_tick(CPU *c, uint32_t pc) {
   if (rt.virtual_ms > 0) vnow += rt.virtual_ms;
   if (rt.on_poll && rt.on_poll()) rt_stop("stopped by the user");
   hw.now = rt_clock();
-  if (rt.limit_ms > 0 && hw.now >= rt.limit_ms) rt_stop("time limit");
+  if (rt.limit_ms > 0 && (rt.virtual_ms > 0 ? hw.now : rt_host()) >= rt.limit_ms) rt_stop("time limit");
   hw_update();
   if (c->decw != dec_seen) { dec_seen = c->decw; const uint32_t d = c->spr[DEC]; dec_at = d >> 31 ? INFINITY : timebase() + d; }   /* every mtdec arms the timer, even with EE off */
   if (!(c->msr & 0x8000)) return;

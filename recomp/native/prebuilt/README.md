@@ -1,6 +1,6 @@
 # Prebuilt window + renderer for Windows
 
-`windows-x64/view.dll` is `native/view.cpp` + `native/view/dawn_gnu.cpp` linked with [Aurora](https://github.com/encounter/aurora)
+`windows-x64/view.dll` is `native/view.cpp` + `native/ui/ui.cpp` (font: Zen Maru Gothic, SIL OFL, `native/ui/OFL.txt`) + `native/view/dawn_gnu.cpp` linked with [Aurora](https://github.com/encounter/aurora)
 (commit f77492f, MIT, unmodified; DVD, CARD and THP parts off), cross-compiled with zig 0.17.1 (`zig c++ -target x86_64-windows-gnu`).
 `libpng16.dll` and `libzlib1.dll` come from the same build. `tools/pc-run.ps1` adds `webgpu_dawn.dll`, `dxcompiler.dll`, `dxil.dll`
 (github.com/encounter/dawn v20260807.225922) and `SDL3.dll` from their releases. No game code or data is in any of these files.
