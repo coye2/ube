@@ -31,6 +31,7 @@ typedef struct GX {
   uint32_t cp[256], bp[256], xf[0x1100];
   uint8_t *q; size_t n, cap, need;
   struct { uint64_t bytes, vertices; uint32_t draws, bp, cp, xf, lists, draw_done, tokens, xfb_copies, bad; } stats;
+  struct { uint32_t trigger, dest, n; double last; } copies[12]; double now;                /* the kinds of picture copy seen: for reports on new games */
   void (*on_bp)(void *u, uint32_t reg, uint32_t v);
   void (*on_cmd)(void *u, const struct GX *g, const uint8_t *q, size_t len);   /* every whole command, display lists expanded, before it takes effect here */
   void (*on_frame)(void *u, const struct GX *g);                      /* EFB -> XFB copy */
@@ -47,7 +48,7 @@ typedef struct HW {
   uint32_t rtc;                                                         /* seconds since 2000-01-01 at now == 0 */
   uint8_t sram[64], *aram;
   struct { int dev; uint32_t cursor, cmd; } exi[3];
-  uint32_t vi_line, pe_isr, pe_token, dsp_mail; int dsp_full;
+  uint32_t vi_flips; double vi_flip_at; uint32_t vi_line, pe_isr, pe_token, dsp_mail; int dsp_full;
   struct { int running; uint32_t prev, cmd0, got, up[4]; int setup, ax; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
   struct { double base, start; int playing, fired; } ai;
   double next_vi; int vi_on, pal; uint32_t retraces;

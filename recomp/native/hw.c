@@ -222,7 +222,7 @@ void hw_write(uint32_t a, int size, uint32_t v) {
   const int low = size == 4 || (a & 2);
   if (r == 0x3000) nw = 0;
   if (r == 0x5000 && low) dsp_recv(size == 4 ? nw : (old & 0xffff0000) | (v & 0xffff));
-  R(r) = nw;
+  R(r) = nw; if (r == 0x201c && nw != old) { hw.vi_flips++; hw.vi_flip_at = hw.now; }
   if (r == 0x6c00) ai_cr(nw, old);
   else if (r == 0x1008) { if (low) hw.pe_isr = (nw & 3) | (hw.pe_isr & 0xc & ~nw); }
   else if (r >= 0x6800 && r < 0x683c) exi_write(r, nw, old);
@@ -241,7 +241,7 @@ void hw_update(void) {
   if (!hw.vi_on) { hw.vi_on = 1; hw.next_vi = now; }
   if (now < hw.next_vi) return;
   hw.next_vi += f; if (now > hw.next_vi + 100) hw.next_vi = now + f;
-  hw.retraces++;
+  hw.retraces++; hw.gx.now = now;
   if (!hw.snd && hw.dsp.frames > 0) { hw.dsp.frames--; dsp_reply(0xf355ff00); }
   const uint32_t cr = R(0x6c00);
   if ((cr & 0x10) && hw.ai.playing) { const uint32_t n = ai_count(), it = R(0x6c0c); if (n >= it && !hw.ai.fired) { hw.ai.fired = 1; R(0x6c00) = cr | 8; } else if (n < it) hw.ai.fired = 0; }

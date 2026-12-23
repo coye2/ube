@@ -12,6 +12,7 @@ extern "C" {
 VIEW_API void view_settings(const char *file, const char *folder);        /* before view_open: nagi.ini, and the folder with textures/ and icons/ (NULL: none) */
 VIEW_API const char *view_disc(const char *use);                          /* the disc image in the settings; a path given replaces it when there is none */
 VIEW_API int view_language(void);
+VIEW_API void view_splash(void);                                         /* boot.png from the folder, fading in and out; any key or button ends it */
 VIEW_API int view_launcher(int (*check)(const char *path, char *message, int n));   /* start screen; 1 = play, 0 = quit */
 /* every frame: whether the game is in a cutscene (1), a talk (2) or neither -> what it should do */
 typedef struct { double paused_ms; int speed, press_a, plain_icons, rumble_ok; float wide; int hud_edge; } ViewState;   /* wide: the window's shape, 1 = 4:3, 1.33 = 16:9 */

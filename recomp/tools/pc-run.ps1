@@ -144,7 +144,7 @@ function One-Run {
   if ($r -ne 0) { throw "building failed (exit $r):`n$(Tail $o 5)`n$(Tail "$o.err" 80)" }
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
   if (Test-Path "$Work/play.cmd") { Remove-Item "$Work/play.cmd" }
-  New-Item -ItemType Directory -Force "$Work/textures", "$Work/saves" | Out-Null
+  New-Item -ItemType Directory -Force "$Work/textures", "$Work/saves" | Out-Null; if ($Title) { Copy-Item "$rc/native/boot/coyelabs.png" "$Work/boot.png" -Force }
   if (-not $Title) { try {                                   # the built-in HD textures: made once from your disc, on your graphics card
     if (-not (Test-Path "$Work/textures-made/done.txt")) { Send 'textures' 'making HD textures from your disc (once, a few minutes)' }
     $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }

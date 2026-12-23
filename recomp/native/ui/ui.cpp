@@ -195,6 +195,15 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::End();
   if (!ui_capture && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) { if (s_page != HOME) { s_page = HOME; s_focus = true; } else if (!launcher) ui_open = false; }
 }
+bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {
+  static const double IN = 0.6, HOLD = 1.7, OUT = 0.6; static double gone; static bool leaving; if (at < 0.02) leaving = false;
+  if (!leaving && (at > IN + HOLD || (cut && at > 0.3))) { leaving = true; gone = at; }
+  const double k = leaving ? 1 - (at - gone) / OUT : at / IN; if (leaving && k <= 0) return false;
+  const float a = (float)std::clamp(k, 0.0, 1.0), e = a * a * (3 - 2 * a), z = 1.0f + 0.012f * (float)at; const ImVec2 s = ImGui::GetIO().DisplaySize; ImDrawList *d = ImGui::GetForegroundDrawList();
+  float h = std::max(s.y, s.x / aspect); if (h > s.y * 1.35f) h = s.y * 1.35f;                     /* fills the window; very wide ones get black sides */
+  h *= z; const float w = h * aspect; d->AddRectFilled({0, 0}, s, IM_COL32(0, 0, 0, 255)); d->AddImage((ImTextureID)t, {(s.x - w) / 2, (s.y - h) / 2}, {(s.x + w) / 2, (s.y + h) / 2}, {0, 0}, {1, 1}, IM_COL32(255, 255, 255, (int)(255 * e)));
+  return true;
+}
 void ui_overlay(bool skipping) {
   if (!ImGui::GetCurrentContext() || (!skipping && !set.fps)) return;
   const ImVec2 s = ImGui::GetIO().DisplaySize; U = std::min(s.y / 720, s.x / 960); ImDrawList *d = ImGui::GetForegroundDrawList();

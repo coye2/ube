@@ -373,6 +373,10 @@ void rt_report(FILE *f) {
     uint32_t at[4] = { cpu.lr }; int n = 1; for (uint32_t sp = cpu.r[1]; n < 4 && is_ram(sp); n++) { const uint32_t nx = LD32(sp); if (!is_ram(nx) || nx <= sp) break; at[n] = LD32(nx + 4); sp = nx; }
     for (int k = 0; k < n; k++) { const uint32_t p = at[k] & ~3u; if (!is_ram(p - 128) && !is_vm(p - 128)) continue; fprintf(f, "\ncode %08x:", p - 128); for (uint32_t j = 0; j < 48; j++) fprintf(f, " %08x", LD32(p - 128 + 4 * j)); }
   }
+  if (!sound_info.zelda) {
+    fprintf(f, "\npicture copies (trigger, destination, times, last at ms):"); for (int k = 0; k < 12 && hw.gx.copies[k].n; k++) fprintf(f, " %06x %06x x%u %.0f,", hw.gx.copies[k].trigger, hw.gx.copies[k].dest, hw.gx.copies[k].n, hw.gx.copies[k].last);
+    fprintf(f, "\nvideo registers:"); for (uint32_t r = 0x2000; r < 0x2070; r += 4) fprintf(f, " %08x", hw.regs[r >> 2]); fprintf(f, "\npicture address changed %u times, last at %.0f ms, draw done %u, tokens %u", hw.vi_flips, hw.vi_flip_at, hw.gx.stats.draw_done, hw.gx.stats.tokens);
+  }
   fprintf(f, "\nhot loops:");
   for (int k = 0; k < 6; k++) { int b = 0; for (int j = 1; j < 256; j++) if (hot[j].n > hot[b].n) b = j; if (!hot[b].n) break; fprintf(f, " %08x x%llu", hot[b].pc, (unsigned long long)hot[b].n); hot[b].n = 0; }
   fprintf(f, "\n");
@@ -382,5 +386,6 @@ void rt_report(FILE *f) {
   for (uint32_t t = ram32(OS_THREADS); is_ram(t) && guard++ < 64; t = LD32(t + 0x2fc)) {
     const uint32_t st = LD16(t + 0x2c8);
     fprintf(f, "thread %08x %s pri %d queue %08x pc %08x lr %08x\n", t, st == 1 ? "ready" : st == 2 ? "running" : st == 4 ? "waiting" : st == 8 ? "moribund" : "?", (int)LD32(t + 0x2d0), LD32(t + 0x2dc), LD32(t + 0x198), LD32(t + 0x84));
+    if (!sound_info.zelda) { fprintf(f, "   called from"); for (uint32_t sp = LD32(t + 4), n = 0; n < 14 && is_ram(sp); n++) { const uint32_t nx = LD32(sp); if (!is_ram(nx) || nx <= sp) break; fprintf(f, " %08x", LD32(nx + 4)); sp = nx; } fprintf(f, "\n"); }
   }
 }

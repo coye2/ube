@@ -50,6 +50,7 @@ static void exec(GX *g, const uint8_t *q, size_t len, int in_list) {
     if (reg == 0xfe) g->bp[0xfe] = v | 0x1000000;                            /* write mask for the next BP write */
     else { const uint32_t m = (g->bp[0xfe] & 0x1000000) ? g->bp[0xfe] & 0xffffff : 0xffffff; g->bp[reg] = (g->bp[reg] & ~m) | (v & m); g->bp[0xfe] = 0; }
     if (g->on_bp) g->on_bp(g->user, reg, v);
+    if (reg == 0x52) for (int k = 0; k < 12; k++) if (!g->copies[k].n || (g->copies[k].trigger == v && g->copies[k].dest == g->bp[0x4b])) { g->copies[k].trigger = v; g->copies[k].dest = g->bp[0x4b]; g->copies[k].n++; g->copies[k].last = g->now; break; }
     if (reg == 0x52 && (v & 0x4000)) { g->stats.xfb_copies++; if (g->on_frame) g->on_frame(g->user, g); }
     return;
   }

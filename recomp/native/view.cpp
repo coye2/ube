@@ -196,6 +196,17 @@ static bool menu_frame(bool launcher, bool *play, int (*check)(const char *, cha
 void view_settings(const char *file, const char *folder) { if (file) settings_file(file); if (folder) s_folder = folder; }
 const char *view_disc(const char *use) { if (use && *use && set.disc.empty()) { set.disc = use; settings_save(); } return set.disc.c_str(); }
 int view_language(void) { return set.language; }
+void view_splash(void) {
+  if (!s_menu_ok || s_folder.empty() || !std::filesystem::exists(s_folder + "/boot.png")) return;
+  const unsigned long long t = icon_texture("../boot"); if (!t) return;
+  int bw = 16, bh = 9; if (SDL_Surface *f = SDL_LoadPNG((s_folder + "/boot.png").c_str())) { bw = f->w; bh = f->h; SDL_DestroySurface(f); }
+  const auto pressed = [] { int n = 0; const bool *k = SDL_GetKeyboardState(&n); for (int i = 4; k && s_front && i < n; i++) if (k[i]) return true; SDL_Gamepad *g = the_pad(); for (int b = 0; g && b < SDL_GAMEPAD_BUTTON_COUNT; b++) if (SDL_GetGamepadButton(g, (SDL_GamepadButton)b)) return true; return false; };
+  const Uint64 t0 = SDL_GetTicksNS(); Uint64 next = t0;
+  for (bool on = true; on && !s_closed;) {
+    const Uint64 now = SDL_GetTicksNS(); if (now < next) SDL_DelayNS(next - now); next = std::max(now, next) + 16666666;
+    if (s_frame) { on = ui_splash(t, (float)bw / (float)bh, (double)(SDL_GetTicksNS() - t0) / 1e9, pressed()); aurora_end_frame(); } s_frame = false; collect(); if (!events() || !begin()) return;
+  }
+}
 int view_launcher(int (*check)(const char *path, char *message, int n)) {
   bool play = false; while (!play && !ui_quit) if (!menu_frame(true, &play, check)) return 0;
   ui_open = false; return play && !ui_quit;

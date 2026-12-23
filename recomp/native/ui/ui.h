@@ -23,6 +23,7 @@ void ui_fonts();                                                           /* ca
 extern bool ui_open, ui_quit;                                              /* menu on screen; "Quit" chosen */
 extern int ui_capture;                                                     /* waiting for a key or button to bind: action + 1, negative = pad */
 void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int));
+bool ui_splash(unsigned long long picture, float aspect, double seconds, bool cut);   /* false once it is over */
 void ui_overlay(bool skipping);                                            /* small signs over the game: skipping, frame rate */
 void ui_open_page(int page);
 bool ui_key(int scancode); bool ui_button(int code);                       /* events for a binding being set; true = taken */

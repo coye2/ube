@@ -18,18 +18,19 @@ static struct { uint32_t cmd, len, mar; uint64_t off; } di[24]; static unsigned 
 static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { const unsigned k = ndi++ % 24; di[k].cmd = cmd; di[k].off = off; di[k].len = len; di[k].mar = mar; }
 
 /* ---- picture and input ---- */
-static struct { int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
+static struct { void (*splash)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
 static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
-  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.settings = view_settings; view.disc = view_disc; view.language = view_language; view.launcher = view_launcher; view.state = view_state; view.rumble = view_rumble; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
+  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.settings = view_settings; view.disc = view_disc; view.language = view_language; view.launcher = view_launcher; view.splash = view_splash; view.state = view_state; view.rumble = view_rumble; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
 #elif defined _WIN32
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
-  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(settings) GET(disc) GET(language) GET(launcher) GET(state) GET(rumble) GET(audio) GET(audio_gaps) GET(pad) GET(close) return 1;
+  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(settings) GET(disc) GET(language) GET(launcher) GET(state) GET(rumble) GET(audio) GET(audio_gaps) GET(pad) GET(close)
+  view.splash = (void *)GetProcAddress(m, "view_splash"); return 1;                /* newer than the rest */
 #else
   return 0;
 #endif
@@ -168,6 +169,7 @@ int main(int argc, char **argv) {
     if (!view_load()) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     else { view.settings(settings, folder); path = view.disc(path); hw_language = view.language(); if (!*path) path = NULL; }
     if (viewing && !view.open("Nagi", win_w, win_h, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    if (viewing == 1 && view.splash) view.splash();
     if (viewing == 1 && menu) { if (!view.launcher(check_disc)) { view.close(); done(); return 0; } path = view.disc(NULL); hw_language = view.language(); }
   }
   if (!path) { fprintf(stderr, "usage: %s <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]\n", argv[0]); return 2; }
