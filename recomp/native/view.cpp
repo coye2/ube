@@ -74,7 +74,7 @@ unsigned long long icon_texture(const std::string &n) {
   return have[n] = t;
 }
 /* icons/buttons.txt (tools/icons.mjs) names the game's own button pictures; ours are registered in their place, like an HD texture */
-static aurora::texture::ReplacementGroup s_icons, s_pack; static int s_pack_n, s_icon_style;
+static aurora::texture::ReplacementGroup s_icons, s_pack, s_made; static int s_pack_n, s_made_n, s_icon_style;
 static bool read_icon(void *file, const char *path, std::vector<uint8_t> &out) {
   if (std::string(path).find("_mip") != std::string::npos) return false;
   std::ifstream f(*(const std::string *)file, std::ios::binary); if (!f) return false; out.assign(std::istreambuf_iterator<char>(f), {}); return !out.empty();
@@ -91,10 +91,14 @@ void apply_icons() {
     const auto reg = aurora::texture::register_virtual_replacement(name + ".png", {read_icon, keep.back().get()}, o); if (reg.id) s_icons.registrations.push_back(reg);
   }
 }
-int texture_files() { return s_pack_n; }
+int texture_files(bool made) { return made ? s_made_n : s_pack_n; }
 const char *texture_folder() { static std::string f; f = s_folder + "/textures"; return f.c_str(); }
 void reload_textures() {
-  aurora::texture::unregister_replacements(s_pack); s_pack.registrations.clear(); s_pack_n = 0; if (s_folder.empty() || !set.textures) return;
+  aurora::texture::unregister_replacements(s_pack); s_pack.registrations.clear(); s_pack_n = 0; aurora::texture::unregister_replacements(s_made); s_made.registrations.clear(); s_made_n = 0; if (s_folder.empty() || !set.textures) return;
+  try {                                                                                      /* the pack tools/hd-pack.mjs made from the disc; a pack of the player's own goes over it */
+    std::error_code e; const std::filesystem::path p(s_folder + "/textures-made"); aurora::texture::ReplacementOptions o; o.priority = -10;
+    if (std::filesystem::exists(p / "done.txt", e)) { s_made = aurora::texture::load_replacement_directory(p, o); s_made_n = (int)s_made.registrations.size(); if (s_log) s_log(2, ("HD textures: " + std::to_string(s_made_n) + " built in").c_str()); }
+  } catch (...) {}
   try { std::error_code e; const std::filesystem::path p(texture_folder()); if (std::filesystem::is_directory(p, e)) { s_pack = aurora::texture::load_replacement_directory(p); s_pack_n = (int)s_pack.registrations.size(); } } catch (...) {}
 }
 void apply_video() {

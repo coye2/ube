@@ -147,7 +147,9 @@ static void page_cutscenes() {
   ImGui::Dummy({1, 6 * U}); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("Button to hold:"); ImGui::SameLine(); icon(glyph_key(set.key[A_SKIP]), 40); ImGui::SameLine(); icon(glyph_pad(set.pad[A_SKIP], current_style() == 2 ? 2 : 1), 40); if (ch) settings_save();
 }
 static void page_textures() {
-  char t[600]; const int n = texture_files(); std::snprintf(t, sizeof t, n ? "%d replacement pictures loaded." : "No texture pack yet. Put a pack made for Dolphin (PNG or DDS files, folders are fine) into the textures folder, then choose Reload.", n); para(t);
+  char t[700]; const int made = texture_files(true), n = texture_files(false);
+  std::snprintf(t, sizeof t, "%s\n%s", made ? (std::string("Built-in HD textures are on: ") + std::to_string(made) + " pictures, enlarged from your own disc.").c_str() : set.textures ? "The built-in HD textures have not been made yet. The setup script makes them once, from your own disc." : "HD textures are off.",
+    n ? (std::string("Your own pack is used first: ") + std::to_string(n) + " pictures.").c_str() : "You can add a pack made for Dolphin too (PNG or DDS): put it into the textures folder and choose Reload. It is used in place of the built-in pictures."); para(t);
   if (begin_rows()) { if (toggle("Use HD textures", &set.textures)) { reload_textures(); settings_save(); } ImGui::EndTable(); }
   ImGui::Dummy({1, 6 * U}); if (ImGui::Button("Open the folder", {220 * U, 44 * U})) { std::string u = texture_folder(); std::replace(u.begin(), u.end(), '\\', '/'); SDL_OpenURL(("file:///" + u).c_str()); } ImGui::SameLine(); if (ImGui::Button("Reload", {140 * U, 44 * U})) reload_textures();
 }

@@ -744,3 +744,6 @@ Legal Terms
 
 
 --- end of FTL.TXT ---
+
+--- Not included, downloaded by tools/pc-run.ps1 to make HD textures on the player's PC:
+realesrgan-ncnn-vulkan and its models: Copyright (c) 2021 Xintao Wang, BSD 3-Clause License (github.com/xinntao/Real-ESRGAN)

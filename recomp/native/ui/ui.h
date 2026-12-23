@@ -27,7 +27,7 @@ void ui_overlay(bool skipping);                                            /* sm
 void ui_open_page(int page);
 bool ui_key(int scancode); bool ui_button(int code);                       /* events for a binding being set; true = taken */
 /* provided by view.cpp */
-void apply_video(); void apply_icons(); int texture_files(); void reload_textures(); const char *texture_folder();
+void apply_video(); void apply_icons(); int texture_files(bool made); void reload_textures(); const char *texture_folder();
 SDL_Gamepad *the_pad(); int current_style();                               /* 1..4, "automatic" resolved */
 std::string glyph(int act, int style);                                     /* icon file (without .png) for what is bound to an action */
 std::string glyph_pad(int code, int style), glyph_key(int scancode);

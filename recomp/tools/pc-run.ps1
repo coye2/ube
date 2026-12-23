@@ -28,6 +28,7 @@ $Self = 'https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.
 $NodeUrl = 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip'; $NodeSha = '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366'
 $ZigUrl = 'https://files.pythonhosted.org/packages/c8/6c/2013114fa780f0cf490cdc98bdd5bf7dce706a5dbd86e50ec4132cf7d4b1/ziglang-0.17.1-py3-none-win_amd64.whl'; $ZigSha = '69c3dfc3aff6a297ec4017aa904782c0e450eb988982d7f675d83edce27526fb'
 $Libs = @(,@('https://github.com/encounter/dawn/releases/download/v20260807.225922/dawn-windows-amd64.tar.gz', '42a7a295c87b2e8a36312e2f84a5823aac63325e8e1d271bc7ced6f83bfb075f', 'webgpu_dawn.dll')) + @(,@('https://github.com/encounter/sdl3-build/releases/download/v3.4.20/SDL3-windows-amd64.tar.gz', '53fe83d1ed76a76873cd9e852ccfddb68aeef394650377de1de26741663031f9', 'SDL3.dll'))
+$UpUrl = 'https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip'; $UpSha = 'abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d'   # enlarges the game's textures (BSD-3-Clause)
 $Tww = 'a89a38d00ce9cd841190f34999e392663b97683b'
 New-Item -ItemType Directory -Force $Work | Out-Null
 
@@ -126,6 +127,11 @@ function One-Run {
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
   if (Test-Path "$Work/play.cmd") { Remove-Item "$Work/play.cmd" }
   New-Item -ItemType Directory -Force "$Work/textures", "$Work/saves" | Out-Null
+  try {                                                      # the built-in HD textures: made once from your disc, on your graphics card
+    if (-not (Test-Path "$Work/textures-made/done.txt")) { Send 'textures' 'making HD textures from your disc (once, a few minutes)' }
+    $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }
+    $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up) $o3 2400; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
+  } catch { Send 'error' "HD textures: $_" }
   Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause"
   $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
   $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work, '--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
