@@ -66,8 +66,18 @@ self.onmessage = async ({ data }) => {
         padView = new Int32Array(rt.memory.buffer, GXS_BASE + GXS_PAD, 7);
         if (data.canvas) {   // on-screen renderer
           const gpu = new Worker(new URL('./gpu-worker.js', import.meta.url), { type: 'module' });
-          gpu.onmessage = ({ data: m }) => post({ gpu: m });
-          gpu.postMessage({ memory: rt.memory, canvas: data.canvas, scale: data.scale ?? 0.5 }, [data.canvas]);
+          gpu.onmessage = async ({ data: m }) => {
+            if (!m.capture) { post({ gpu: m }); return; }
+            try {
+              post({ status: 'Sending one captured frame to your private storage…' });
+              const gz = new Uint8Array(await new Response(new Blob([m.capture.ram]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+              await uploadFile(id, 'capture/fifo.bin', m.capture.fifo);
+              await uploadFile(id, 'capture/gxstate.bin', m.capture.state);
+              await uploadFile(id, 'capture/ram.gz', gz);
+              post({ captured: true, status: `Playing ${name}` });
+            } catch (e) { post({ gpu: { error: 'capture upload: ' + (e.message ?? e) } }); }
+          };
+          gpu.postMessage({ memory: rt.memory, canvas: data.canvas, scale: data.scale ?? 0.5, captureHeavy: data.captureHeavy ?? 0 }, [data.canvas]);
         }
         probe = await runThreaded(rt, info.entry, { seconds: data.play ? 6 * 3600 : data.capture ? 90 : SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,
           spawn: () => new Worker(new URL('./thread-worker.js', import.meta.url), { type: 'module' }) });

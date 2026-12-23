@@ -5,7 +5,8 @@ import { GXRaster } from './src/gx-raster.js';
 import { RAM_BASE, GXS_BASE } from './src/ppc.js';
 
 self.onmessage = ({ data }) => {
-  const { memory, canvas, scale = 0.5 } = data;
+  const { memory, canvas, scale = 0.5, captureHeavy = 0 } = data;
+  let wantCapture = captureHeavy;   // send one busy frame (and RAM) to private storage for offline debugging
   const buf = memory.buffer, ctx = canvas.getContext('2d');
   const ram = new Uint8Array(buf, RAM_BASE, 0x1800000);
   const L = new Int32Array(buf, GXS_BASE + 0x220000, 4);
@@ -30,6 +31,7 @@ self.onmessage = ({ data }) => {
         if (canvas.width !== f.w || canvas.height !== f.h) { canvas.width = f.w; canvas.height = f.h; }
         ctx.putImageData(new ImageData(new Uint8ClampedArray(f.img.buffer, f.img.byteOffset, f.w * f.h * 4), f.w, f.h), 0, 0);
       }
+      if (wantCapture && g.stats.draws >= wantCapture) { wantCapture = 0; self.postMessage({ capture: { state, fifo, ram: ram.slice() } }, [fifo.buffer]); }
       frames++;
       const dt = performance.now() - t0;
       if (dt > 2000) { self.postMessage({ fps: +(frames * 1000 / dt).toFixed(1), draws: g.stats.draws, tris: g.stats.tris }); frames = 0; t0 = performance.now(); }
