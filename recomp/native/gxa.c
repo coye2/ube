@@ -160,7 +160,9 @@ static void bp_write(uint32_t v) {
 }
 
 /* ---- draws ---- */
+int gxa_skip;
 static void draw(const GX *g, const uint8_t *q, size_t len) {
+  if (gxa_skip) return;
   static const uint8_t comp[8] = { 1, 1, 2, 2, 4, 0, 0, 0 }, color[8] = { 2, 3, 4, 2, 3, 4, 0, 0 };
   const int f = q[0] & 7; const uint32_t count = q[1] << 8 | q[2], vs = gx_vertex_size(g, f), lo = cp[0x50], hi = cp[0x60], A = cp[0x70 + f], B = cp[0x80 + f], C = cp[0x90 + f];
   if (!count || !vs) return;

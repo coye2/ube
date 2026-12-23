@@ -36,7 +36,7 @@ static int view_load(void) {
 /* cutscenes: dEvt_control_c::mMode is 0 = playing, 1 = talking, 2 = cutscene, 3 = forced event; the opening legend is a scene of its own */
 static int event_mode(void) { return ppc_game_info ? ppc_mem[(ppc_game_info + 0x12a0 + 0x3f38 + 0xc2) & RAM_MASK] : 0; }
 static double clk(void) { return rt.virtual_ms > 0 ? rt_clock() : rt_host(); }   /* reports, tests: real time, also while the game is sped up */
-static int force_skip, speed_now = 1; static unsigned skipped; static ViewState st;
+static int force_skip, force_fast, speed_now = 1; static unsigned skipped; static ViewState st;
 static int scene(void) {
   if (rt.opening_at > 0 && hw.now - rt.opening_at < 500) return 1;
   const int m = event_mode(); if (m != 1 && m != 2) return 0;
@@ -44,6 +44,7 @@ static int scene(void) {
 }
 static void steer(void) {
   const int sc = scene(); view.state(sc, &st); if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
+  if (force_fast > 1) st.speed = force_fast;
   if (force_skip > 1 && sc == 1) { st.speed = force_skip; st.press_a = 1; }
   if (st.speed != speed_now) { speed_now = st.speed; rt_speed(speed_now); }
   if (speed_now > 1) skipped++;
@@ -51,10 +52,13 @@ static void steer(void) {
   if (ppc_button_white && st.plain_icons != plain) { uint8_t *p = ppc_mem + (ppc_button_white & RAM_MASK); if (st.plain_icons) { memcpy(kept, p, sizeof kept); memset(p, 0xff, 0x28); memset(p + 0x38, 0xff, 0x1c); } else memcpy(p, kept, sizeof kept); plain = st.plain_icons; }
   view.rumble(hw.pad.motor);
 }
+static void steer_light(void) { skipped++; if (st.press_a) { if (shown % 12 < 3) hw.pad.b |= 0x100; else hw.pad.b &= ~0x100u; } }
 static void on_frame(uint32_t w, uint32_t h) {
   const double t = clk(); if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
   last_frame = t; shown++;
-  for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
+  const int left_out = gxa_skip; gxa_skip = speed_now > 1 && shown % 4 != 3;                  /* fast forward draws and shows one frame in four */
+  if (!gxa_skip) for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
+  if (left_out) { steer_light(); return; }
   if (!view.frame(w, h)) rt_stop("window closed");
   steer();
   uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
@@ -142,6 +146,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--settings") && k + 1 < argc) settings = argv[++k];
     else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];
     else if (!strcmp(argv[k], "--menu")) menu = 1;
+    else if (!strcmp(argv[k], "--fast") && k + 1 < argc) force_fast = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--skip") && k + 1 < argc) force_skip = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
     else path = argv[k];

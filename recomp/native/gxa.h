@@ -11,3 +11,4 @@ typedef struct {
 void gxa_init(GX *g, const GxaSink *sink);
 void gxa_load_state(const uint32_t *cp, const uint32_t *bp, const uint32_t *xf);   /* start in the middle of a run (captured frames) */
 void gxa_flush(void);
+extern int gxa_skip;                                                    /* 1 = leave out all drawing (fast forward); state and copies still go through */
