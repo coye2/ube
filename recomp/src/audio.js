@@ -47,7 +47,7 @@ export class AudioDSP {
   }
   // DsetupTable(count, CH_BUF, DSPRES_FILTER, DSPADPCM_FILTER, FX_BUF)
   setup(ram, words) {
-    this.count = words[0] & 0xffff; this.tbl = words[1] >>> 0;
+    this.count = words[0] & 0xffff; this.tbl = words[1] >>> 0; if (this.hdr) this.hdr[15] = this.tbl | 0;
     const c = ram.read(words[3] >>> 0, 64); if (c.length === 64) for (let i = 0; i < 32; i++) this.coef[i] = (c[2 * i] << 8 | c[2 * i + 1]) << 16 >> 16;
     this.st.fill(0); this.ri.fill(0); this.rl.fill(0); this.damp.fill(0);
   }

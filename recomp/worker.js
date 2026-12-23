@@ -6,10 +6,30 @@ import { Runtime } from './src/runtime.js';
 import { setupLowMemory, runProbe, makeReport } from './src/boot.js';
 import { runThreaded } from './src/threads.js';
 import { exportCode, uploadFile } from './src/export.js';
-import { phys, GXS_BASE, GXS_PAD, CARD_OFF, CARD_SIZE } from './src/ppc.js';
+import { phys, GXS_BASE, GXS_PAD, CARD_OFF, CARD_SIZE, ARAM_BASE } from './src/ppc.js';
 
 const post = (m) => self.postMessage(m);
 let diagRt = null;
+// the SDK DVD library's state (addresses for GZLE01) and the drive's last commands, for "An error has occurred"
+function dvdState(rt) {
+  const r32 = (a) => rt.read32(a) >>> 0, hx = (v) => (v >>> 0).toString(16), out = {};
+  const D = new Int32Array(rt.memory.buffer, GXS_BASE + 0x6fe000, 68), n = D[0], now = Math.round(performance.timeOrigin + performance.now()) % 1e9;
+  out.lastCommands = []; for (let i = Math.max(0, n - 16); i < n; i++) { const k = (i & 15) * 4 + 4; out.lastCommands.push(`${hx(D[k])} @${hx(D[k + 1])} +${hx(D[k + 2])} ${now - D[k + 3]} ms ago`); }
+  if (r32(0x80000000) !== 0x475a4c45) return out;   // 'GZLE'
+  const ex = r32(0x803f7ad8);
+  out.executing = hx(ex); if (ex >= 0x80000000 && ex < 0x81800000) out.block = { command: r32(ex + 8), state: r32(ex + 0xc) | 0, offset: hx(r32(ex + 0x10)), length: hx(r32(ex + 0x14)), callback: hx(r32(ex + 0x28)) };
+  Object.assign(out, { fatal: r32(0x803f7af0), currCommand: r32(0x803f7af4), lastError: hx(r32(0x803f7b08)), cancelLastError: hx(r32(0x803f7b04)), retries: r32(0x803f7b0c), resetRequired: r32(0x803f7b10), lastState: hx(r32(0x803f7b1c)), lastStateLow: hx(r32(0x803f7a18)) });
+  return out;
+}
+// enabled DSP voice blocks (JAudio DSPBuffer, 0x180 bytes) as hex, plus the first ARAM bytes of their sample data
+function voiceDump(rt, tbl) {
+  if (!tbl) return null; const out = [], hex = (a, n) => [...rt.u8.slice(phys(a), phys(a) + n)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const aram = new Uint8Array(rt.memory.buffer, ARAM_BASE, 0x1000000);
+  for (let v = 0; v < 64 && out.length < 6; v++) { const o = tbl + v * 0x180; if (!rt.dv.getUint16(phys(o))) continue;
+    const base = rt.dv.getUint32(phys(o + 0x118)) & 0xffffff;
+    out.push({ v, head: hex(o, 0x20), mid: hex(o + 0x50, 0x20), tail: hex(o + 0x100, 0x20), aram: [...aram.subarray(base, base + 16)].map((b) => b.toString(16).padStart(2, '0')).join('') }); }
+  return out;
+}
 const SECONDS = 20;
 let padView = null;   // controller state shared with the game threads (see Hardware.pad)
 
@@ -40,7 +60,8 @@ self.onmessage = async ({ data }) => {
       const r = diagRt ? makeReport(diagRt, 'diag', 0) : null, H = diagRt ? new Int32Array(diagRt.memory.buffer, GXS_BASE + 0x6e0000, 16) : null;
       post({ diag: { why: data.diag, currentThread: diagRt ? (diagRt.read32(0x800000e4) >>> 0).toString(16) : null, threads: r?.threads ?? null,
         disc: H ? { commands: H[8], lastOffset: (H[9] >>> 0).toString(16), lastLength: H[10], lastCmd: (H[11] >>> 0).toString(16) } : null,
-        audio: H ? { mixPeak: H[12], streamOn: H[13], streamPos: ((H[14] >>> 0) * 4).toString(16) } : null } });
+        dvdLib: diagRt ? dvdState(diagRt) : null,
+        audio: H ? { mixPeak: H[12], streamOn: H[13], streamPos: ((H[14] >>> 0) * 4).toString(16), voices: voiceDump(diagRt, H[15] >>> 0) } : null } });
     } catch (e) { post({ diag: { error: String(e.message ?? e) } }); }
     return;
   }
@@ -74,7 +95,9 @@ self.onmessage = async ({ data }) => {
       if (threads) {
         if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 900);
         padView = new Int32Array(rt.memory.buffer, GXS_BASE + GXS_PAD, 7); diagRt = rt;
-        if (data.play) { rt.lean = true; rt.hw.lean = true; }   // lean hand-offs between thread workers (no diagnostic logs)
+        if (data.play) { rt.lean = true; rt.hw.lean = true;
+          let sent = false; setInterval(() => {   // the game hit a fatal disc error ("An error has occurred"): report why, once
+            if (sent || rt.read32(0x80000000) !== 0x475a4c45 || !rt.read32(0x803f7af0)) return; sent = true; self.onmessage({ data: { diag: 'dvd fatal error' } }); }, 3000); }   // lean hand-offs between thread workers (no diagnostic logs)
         // memory card A: one image per game, kept in this site's private storage and saved a few seconds after each write
         {
           const card = new Uint8Array(rt.memory.buffer, GXS_BASE + CARD_OFF, CARD_SIZE), dirty = new Int32Array(rt.memory.buffer, GXS_BASE + 0x9f40, 1);

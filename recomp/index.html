@@ -190,7 +190,7 @@
     });
   }
 
-  const CAPTURE_V = '7'; // bump to ask the phone for a new captured frame
+  const CAPTURE_V = '8'; // bump to ask the phone for a new captured frame
   // Big banner for the frame capture, so it's obvious when the page can be closed
   let bannerTimer = null;
   function banner(text, color = '#1f6feb') { const b = $('#banner'); b.hidden = !text; b.textContent = text || ''; b.style.background = color; }
@@ -249,7 +249,7 @@
     $('#screen').hidden = false;
     const tv = $('#tv');
     let canvas = null; try { canvas = tv.transferControlToOffscreen(); } catch { $('#tvinfo').textContent = 'This browser cannot draw from a worker (OffscreenCanvas).'; }
-    let heavy = 0; try { if (localStorage.getItem('captureV') !== CAPTURE_V) heavy = 2000; } catch {}
+    let heavy = 0; try { if (localStorage.getItem('captureV') !== CAPTURE_V) heavy = 20000; } catch {}   // the title screen draws ~40k batches a frame
     run({ stored: true, play: true, canvas, scale: 2, captureHeavy: heavy });
   }
 
@@ -321,6 +321,10 @@
         const g = m.gpu; window.maxDraws = Math.max(window.maxDraws ?? 0, g.draws);
         window.blackRun = g.draws <= 2 && window.maxDraws > 50 ? (window.blackRun ?? 0) + 1 : 0;
         if (window.blackRun >= 5 && Date.now() - (window.lastDiag ?? 0) > 90000) { window.lastDiag = Date.now(); w.postMessage({ diag: 'black screen' }); }
+        const as = audioStats();   // voices playing but the mix is silent, or just a periodic check-in (catches error screens)
+        if (as && as.voices > 0 && as.peak?.mix === 0 && !window.silentDiag) { window.silentDiag = true; w.postMessage({ diag: 'silent mix' }); }
+        window.playT0 ??= Date.now();
+        if (Date.now() - window.playT0 > 60000 && Date.now() - (window.lastPeriodic ?? 0) > 120000) { window.lastPeriodic = Date.now(); w.postMessage({ diag: 'periodic' }); }
       }
       if (m.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} banner('✅ Frame sent — thanks!', '#1a7f37'); setTimeout(() => banner(''), 4000); }
       if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}\naudio ${JSON.stringify(audioStats())}`, { ...m.gpu, audio: audioStats() }); }
