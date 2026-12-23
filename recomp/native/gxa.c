@@ -180,7 +180,9 @@ static void flat_set(int mode) {
 }
 /* 3D drawing of a frame, seen as a whole: does it stay clear of the sides? Then it is a backdrop made for 4:3 */
 int gxa_backdrop; float gxa_zoom = 1; static float bd_l, bd_r; static int bd_any, bd_done;
+int gxa_corners; static int corners_on, panel;          /* a level is being shown and no menu or message box is open */
 static void backdrop_frame(void) {
+  static int calm; if (!gxa_corners || !bd_any || !bd_done || panel) corners_on = calm = 0; else if (++calm >= 8) corners_on = 1; panel = 0;
   static int run; const int is = bd_any && !bd_done; if (!bd_any) return;                /* nothing 3D: as before */
   if (is == gxa_backdrop) run = 0; else if (++run >= (is ? 2 : 6)) { gxa_backdrop = is; run = 0; }
   bd_any = bd_done = 0; bd_l = bd_r = 0;
@@ -215,6 +217,8 @@ static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo,
     return !straight;
   }
   if (t <= -0.95f && b >= 0.95f && r - l >= 1.2f) return 0;                  /* a large piece of a backdrop, higher than the screen (the pause menu's turning leaves) */
+  if (gxa_corners && l < -0.3f && r > 0.3f && r - l > 0.8f && b - t > 0.2f) panel = 1;
+  if (corners_on) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.4f && r - l < 1) { if (x < -0.4f) return 2; if (x > 0.4f) return 3; } }
   if (gxa_edge) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.3f) { if (x < -0.25f) return 2; if (x > 0.25f) return 3; } }
   return 1;
 }

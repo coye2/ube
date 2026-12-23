@@ -18,7 +18,7 @@ static struct { uint32_t cmd, len, mar; uint64_t off; } di[24]; static unsigned 
 static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { const unsigned k = ndi++ % 24; di[k].cmd = cmd; di[k].off = off; di[k].len = len; di[k].mar = mar; }
 
 /* ---- picture and input ---- */
-static struct { void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
+static struct { void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
 static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay;
@@ -46,7 +46,7 @@ static int scene(void) {
 }
 static void steer(void) {
   const int sc = scene(); view.state(sc, &st); gxa_3d = !ppc_game_hio && !ppc_camera_hook && st.wide > 1.001f;       /* no way into the game's camera */
-  if (ppc_camera_hook) { cam_wide = st.wide; const float z = gxa_backdrop && st.wide > 1.001f ? st.wide : 1; gxa_zoom = cam_zoom; cam_zoom = z; }
+  if (ppc_camera_hook) { cam_wide = st.wide; const float z = gxa_backdrop && st.wide > 1.001f ? st.wide : 1; gxa_zoom = cam_zoom; cam_zoom = z; gxa_corners = st.hud_edge && st.wide > 1.001f; }
   if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
   if (force_fast > 1) st.speed = force_fast;
   if (force_skip > 1 && sc == 1) { st.speed = force_skip; st.press_a = 1; }
@@ -94,10 +94,15 @@ static void save_bmp(const char *file, const uint8_t *px, uint32_t w, uint32_t h
   static uint8_t line[3 * 1024 + 4]; for (uint32_t y = h; y--;) { for (uint32_t x = 0; x < w; x++) for (int c = 0; c < 3; c++) line[3 * x + c] = px[4 * (y * w + x) + 2 - c]; fwrite(line, 1, row, f); } fclose(f);
 }
 static unsigned video_frames;
+/* black bars that are part of a video: how many lines at the top and at the bottom are dark. -1: all dark, says nothing */
+static int video_bar(const uint8_t *s, uint32_t w, uint32_t h, uint32_t step) {
+  for (uint32_t k = 0; k < h / 2; k++) for (int e = 0; e < 2; e++) { const uint8_t *p = s + (e ? h - 1 - k : k) * step; int n = 0; for (uint32_t x = 0; x < w * 2; x += 8) if (p[x] > 34 && ++n > 3) return (int)k; }
+  return -1;
+}
 static void on_retrace(void) {
-  static struct { uint32_t at, hash; } first[4]; static int nfirst, active; static uint32_t shown_hash; static uint8_t *rgba;
+  static struct { uint32_t at, hash; } first[4]; static int nfirst, active; static uint32_t shown_hash; static uint8_t *rgba; static int bar = -1;
   if (!viewing || !view.picture) return;
-  if (++quiet < 4) { nfirst = active = 0; return; }
+  if (++quiet < 4) { nfirst = active = 0; bar = -1; return; }
   const uint32_t top = hw.regs[0x201c >> 2], bot = hw.regs[0x2024 >> 2], sw = hw.regs[0x2048 >> 2] >> 16, lines = hw.regs[0x2000 >> 2] >> 20 & 0x3ff, w = (sw >> 8 & 0x7f) * 16;
   const uint32_t a = ((top & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, b = ((bot & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, two = a != b, step = (sw & 0xff) * 32 / (two ? 2 : 1), h = lines * (two ? 2 : 1);
   if (w && w <= 1024 && h && h <= 640 && step >= w * 2 && a && a + step * h <= 0x01800000) {
@@ -111,11 +116,12 @@ static void on_retrace(void) {
         for (uint32_t y = 0; y < h; y++) { const uint8_t *s = ppc_mem + a + y * step; uint8_t *d = rgba + (size_t)y * w * 4;
           for (uint32_t x = 0; x < w; x += 2, s += 4) { const int u = s[1] - 128, v = s[3] - 128, r = (409 * v + 128) >> 8, g = (100 * u + 208 * v + 128) >> 8, bl = (516 * u + 128) >> 8;
             for (int i = 0; i < 2; i++, d += 4) { const int l = (298 * (s[2 * i] - 16) + 128) >> 8; d[0] = C8(l + r); d[1] = C8(l - g); d[2] = C8(l + bl); d[3] = 255; } } }
+        const int bb = video_bar(ppc_mem + a, w, h, step); if (bb >= 0 && (bar < 0 || bb < bar)) bar = bb;
         video_frames++;
       }
       const double t = clk(); for (int i = 0; i < nshots; i++) if (shots[i].file && t >= shots[i].at * 1000) { save_bmp(shots[i].file, rgba, w, h); shots[i].file = NULL; break; }
       if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
-      last_frame = t; shown++; view.picture(rgba, w, h); if (!view.frame(w, h)) rt_stop("window closed"); input(t); return;
+      last_frame = t; shown++; view.picture(rgba, w, h, bar > 0 ? (float)h / (float)(h - 2 * bar) : 1); if (!view.frame(w, h)) rt_stop("window closed"); input(t); return;
     }
   }
   if (quiet % 6 == 0 && !view.idle()) rt_stop("window closed");

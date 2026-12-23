@@ -132,7 +132,7 @@ void ui_open_page(int p) { s_page = std::clamp(p, 0, PAGES - 1); s_focus = true;
 static void page_video() {
   static const char *const scale[] = {"As sharp as the window", "1x   640 x 480 (original)", "2x   1280 x 960", "3x   1920 x 1440", "4x   2560 x 1920", "5x   3200 x 2400", "6x   3840 x 2880"}, *const shape[] = {"Widescreen (fills the window)", "4:3, as made", "4:3 stretched"}, *const aa[] = {"Off", "4x"}, *const an[] = {"Off", "2x", "4x", "8x", "16x"};
   bool ch = false; int a = set.aniso >= 16 ? 4 : set.aniso >= 8 ? 3 : set.aniso >= 4 ? 2 : set.aniso >= 2 ? 1 : 0; if (!begin_rows()) return;
-  ch |= toggle("Full screen", &set.fullscreen, "Alt + Enter does the same"); ch |= choice("Resolution", &set.scale, scale, 7, "How many pixels the game is drawn with"); ch |= choice("Shape", &set.shape, shape, 3, "Widescreen shows more of the world to the left and right"); if (!s_magma && !set.shape) ch |= toggle("Hearts, buttons and map at the edges", &set.hud_edge);
+  ch |= toggle("Full screen", &set.fullscreen, "Alt + Enter does the same"); ch |= choice("Resolution", &set.scale, scale, 7, "How many pixels the game is drawn with"); ch |= choice("Shape", &set.shape, shape, 3, "Widescreen shows more of the world to the left and right"); if (!set.shape) ch |= toggle(s_magma ? "Portraits and score at the edges" : "Hearts, buttons and map at the edges", &set.hud_edge);
   ch |= toggle("Wait for the screen (VSync)", &set.vsync, "No tearing, a little more delay"); const bool r1 = choice("Smooth edges", &set.msaa, aa, 2, "Takes effect at the next start"); if (choice("Texture sharpness at an angle", &a, an, 5, "Takes effect at the next start")) { set.aniso = 1 << a; settings_save(); }
   ch |= toggle("Show frame rate", &set.fps); ImGui::EndTable(); if (ch || r1) { apply_video(); settings_save(); }
 }
@@ -220,8 +220,8 @@ void ui_draw(bool launcher, bool *play, int (*check)(const char *, char *, int))
   ImGui::End();
   if (!ui_capture && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) { if (s_page != HOME) { s_page = HOME; s_focus = true; } else if (!launcher) ui_open = false; }
 }
-void ui_picture(unsigned long long t) {
-  const ImVec2 s = ImGui::GetIO().DisplaySize; const float h = std::min(s.y, s.x * 0.75f), w = h / 0.75f; ImDrawList *d = ImGui::GetBackgroundDrawList();
+void ui_picture(unsigned long long t, float zoom) {
+  const ImVec2 s = ImGui::GetIO().DisplaySize; const float h = std::min(s.y * std::max(zoom, 1.0f), s.x * 0.75f), w = h / 0.75f; ImDrawList *d = ImGui::GetBackgroundDrawList();
   d->AddRectFilled({0, 0}, s, IM_COL32(0, 0, 0, 255)); d->AddImage((ImTextureID)t, {(s.x - w) / 2, (s.y - h) / 2}, {(s.x + w) / 2, (s.y + h) / 2});
 }
 bool ui_splash(unsigned long long t, float aspect, double at, bool cut) {
