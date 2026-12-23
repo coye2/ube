@@ -64,7 +64,7 @@ export class Hardware {
     else if (r === 0xcc005000) w = 0;                                // CPU->DSP mailbox: DSP always ready
     if (r === 0xcc006404) { const sr = this.word(0xcc006438); this.setWord(0xcc006438, sr & ~0x20000000); this.siRdstUpdate(); } // reading port 1's input clears RDST0
     const v = extract(w, a, size);
-    if (r === 0xcc005004 && (size === 4 || (size === 2 && (a & 2)))) { this.dspMailFull = false; this.dspNext(); } // reading the low half pops the mail
+    if (r === 0xcc005004 && (size === 4 || (size === 2 && (a & 2)))) { if (this.audio.hdr) { if ((this.dspMail >>> 16) === 0xf355) this.audio.hdr[6]++; this.audio.hdr[7] = this.dsp.q.length; } this.dspMailFull = false; this.dspNext(); } // reading the low half pops the mail
     return v;
   }
 
@@ -272,7 +272,7 @@ export class Hardware {
     d.cmd.push(m);
     if (d.cmd.length < d.need) return;
     const c = d.cmd[0] >>> 0; d.need = -1;
-    if ((c >>> 24) === 0x82) { d.frames++; d.sync = [c, d.cmd[1] >>> 0, d.cmd[2] >>> 0]; } // DsyncFrame: rendered on the next update
+    if ((c >>> 24) === 0x82) { d.frames++; this.audio.hdr && this.audio.hdr[4]++; d.sync = [c, d.cmd[1] >>> 0, d.cmd[2] >>> 0]; } // DsyncFrame: rendered on the next update
     else {
       if ((c >>> 24) === 0x81 && this.ram) { d.setup = d.cmd.map((x) => x >>> 0); this.audio.setup(this.ram, d.setup); } // DsetupTable
       this.dspReply(0xf3550000 | (c >>> 16));       // other commands finish at once (DspFinishWork matches c >> 16)
@@ -332,7 +332,7 @@ export class Hardware {
     if (len && this.ram) this.audio.push(this.ram.read(0x80000000 | addr, len));
     const dur = (Math.max(len, 32) / 4) * 1000 / 32000;
     a.dmaNext = (a.dmaNext ?? now) + dur; if (a.dmaNext < now - 100) a.dmaNext = now + dur;
-    this.aiDmaBlocks = (this.aiDmaBlocks ?? 0) + 1;
+    this.aiDmaBlocks = (this.aiDmaBlocks ?? 0) + 1; if (this.audio.hdr) this.audio.hdr[5]++;
     this.setWord(0xcc005008, this.word(0xcc005008) | 0x8); // AIDINT
     this.raise(INT.DSP);
   }

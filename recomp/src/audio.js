@@ -12,7 +12,7 @@
 // Per-voice DSP-side state lives in shared memory (it must survive the CPU moving between thread
 // workers): Int32 x 32 per voice at AUD_VOICES.
 
-export const AUD_OFF = 0x6e0000;          // within the GX shared area: Int32 [ring write, ring read, active voices, DSP frames]
+export const AUD_OFF = 0x6e0000;          // within the GX shared area: Int32 [ring write, ring read, active voices, DSP frames, syncs, AI blocks, mails read, mail queue]
 export const AUD_RING = 16384;            // stereo frames (Int16 L,R) at AUD_OFF + 0x40
 export const AUD_VOICES = AUD_OFF + 0x40 + AUD_RING * 4;
 export const AUD_END = AUD_VOICES + 64 * 128;
@@ -22,28 +22,38 @@ const VS = 32; // ints of state per voice
 const AFC_COEF = [0, 0, 0x0800, 0, 0, 0x0800, 0x0400, 0x0400, 0x1000, -0x0800, 0x0e00, -0x0600, 0x0c00, -0x0400, 0x1200, -0x0a00,
   0x1068, -0x08c8, 0x12c0, -0x0b00, 0x1400, -0x0c00, 0x0800, -0x0800, 0x0400, -0x0400, -0x0400, 0x0400, -0x0400, 0, -0x0800, 0];
 
-const BUS = new Map([[0x0d00, [1, 0]], [0x0d60, [0, 1]], [0x0dc0, [1, 0]], [0x0e20, [0, 1]], // dry front + back
-  [0x0e80, [0.3, 0]], [0x0ee0, [0, 0.3]], [0x0ca0, [0.3, 0]], [0x0f40, [0, 0.3]]]);       // reverb sends, folded in lightly
+// bus -> [dry L, dry R, wet L, wet R]; the reverb buses feed a small Freeverb-style room (state in shared memory)
+const BUS = new Map([[0x0d00, [1, 0, 0, 0]], [0x0d60, [0, 1, 0, 0]], [0x0dc0, [1, 0, 0, 0]], [0x0e20, [0, 1, 0, 0]],
+  [0x0e80, [0, 0, 1, 0]], [0x0ee0, [0, 0, 0, 1]], [0x0ca0, [0, 0, 1, 0]], [0x0f40, [0, 0, 0, 1]]]);
+export const AUD_REV = 0x6f3000;            // Int32 x 16 indices, then Float32 delay lines
+const COMB = [810, 862, 927, 984], ALLP = [403, 248], SPREAD = 17;
+const REV_LEN = 2 * (COMB.reduce((a, b) => a + b) + ALLP.reduce((a, b) => a + b) + 6 * SPREAD);
 
 export class AudioDSP {
   constructor(gxmem, aram) {
     this.g = gxmem; this.aram = aram;
     this.st = gxmem.byteLength >= AUD_END ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_VOICES, 64 * VS) : new Int32Array(64 * VS);
     this.ring = gxmem.byteLength >= AUD_END ? new Int16Array(gxmem.buffer, gxmem.byteOffset + AUD_OFF + 0x40, AUD_RING * 2) : null;
-    this.hdr = gxmem.byteLength >= AUD_END ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_OFF, 4) : null;
+    this.hdr = gxmem.byteLength >= AUD_END ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_OFF, 16) : null;
     this.coef = Int16Array.from(AFC_COEF);
-    this.L = new Float32Array(1024); this.R = new Float32Array(1024);
+    this.L = new Float32Array(1024); this.R = new Float32Array(1024); this.WL = new Float32Array(1024); this.WR = new Float32Array(1024);
+    const big = gxmem.byteLength >= AUD_REV + 96 + REV_LEN * 4;
+    this.ri = big ? new Int32Array(gxmem.buffer, gxmem.byteOffset + AUD_REV, 16) : new Int32Array(16);
+    this.rl = big ? new Float32Array(gxmem.buffer, gxmem.byteOffset + AUD_REV + 64, REV_LEN) : new Float32Array(REV_LEN);
+    this.damp = big ? new Float32Array(gxmem.buffer, gxmem.byteOffset + AUD_REV + 64 + REV_LEN * 4, 8) : new Float32Array(8);
+    this.lines = []; let at = 0;
+    for (let ch = 0; ch < 2; ch++) for (const n0 of [...COMB, ...ALLP]) { const n = n0 + ch * SPREAD; this.lines.push([at, n]); at += n; }
     this.voices = 0;
   }
   // DsetupTable(count, CH_BUF, DSPRES_FILTER, DSPADPCM_FILTER, FX_BUF)
   setup(ram, words) {
     this.count = words[0] & 0xffff; this.tbl = words[1] >>> 0;
     const c = ram.read(words[3] >>> 0, 64); if (c.length === 64) for (let i = 0; i < 32; i++) this.coef[i] = (c[2 * i] << 8 | c[2 * i + 1]) << 16 >> 16;
-    this.st.fill(0);
+    this.st.fill(0); this.ri.fill(0); this.rl.fill(0); this.damp.fill(0);
   }
   // DsyncFrame: render `n` samples into the L/R buffers at guest addresses bl, br
   frame(ram, n, bl, br, level) {
-    const L = this.L.fill(0, 0, n), R = this.R.fill(0, 0, n);
+    const L = this.L.fill(0, 0, n), R = this.R.fill(0, 0, n); this.WL.fill(0, 0, n); this.WR.fill(0, 0, n);
     if (this.tbl) {
       const cnt = Math.min(this.count || 64, 64), tb = ram.read(this.tbl, cnt * 0x180);
       const dv = new DataView(tb.buffer, tb.byteOffset, tb.byteLength);
@@ -57,6 +67,7 @@ export class AudioDSP {
       this.voices = active;
       if (this.hdr) { this.hdr[2] = active; this.hdr[3] = (this.hdr[3] + 1) | 0; }
     }
+    this.reverb(n);
     const g = (level || 0x1000) / 0x1000, out = new Uint8Array(n * 2), outR = new Uint8Array(n * 2);
     for (let i = 0; i < n; i++) {
       let l = Math.round(L[i] * g), r = Math.round(R[i] * g);
@@ -80,22 +91,25 @@ export class AudioDSP {
     if (dv.getUint16(o + 0xc)) { dv.setUint16(o + 2, 1); S[b + 7] = 0; return true; } // end requested
     if (!(src === 9 || src === 5 || src === 8 || src === 16) || !base) { return false; } // oscillators etc.: silent
     // volumes: ramp current -> target over this frame, per bus
-    const gl = [], gr = [], dl = [], dr = [];
+    const gl = [], gr = [], dl = [], dr = [], wl = [], wr = [], el = [], er = [];
     for (let m = 0; m < 6; m++) {
       const q = o + 0x10 + m * 8, bus = dv.getUint16(q), w = BUS.get(bus);
       if (!w) continue;
       const tgt = dv.getInt16(q + 2), cur = dv.getInt16(q + 4);
       const c0 = cur / 32768, c1 = tgt / 32768;
       gl.push(c0 * w[0]); gr.push(c0 * w[1]); dl.push((c1 - c0) * w[0] / n); dr.push((c1 - c0) * w[1] / n);
+      wl.push(c0 * w[2]); wr.push(c0 * w[3]); el.push((c1 - c0) * w[2] / n); er.push((c1 - c0) * w[3] / n);
       dv.setInt16(q + 4, tgt);
     }
-    let vl = 0, vr = 0, sl = 0, sr = 0;
-    for (let k = 0; k < gl.length; k++) { vl += gl[k]; vr += gr[k]; sl += dl[k]; sr += dr[k]; }
+    let vl = 0, vr = 0, sl = 0, sr = 0, ul = 0, ur = 0, tl = 0, tr = 0;
+    for (let k = 0; k < gl.length; k++) { vl += gl[k]; vr += gr[k]; sl += dl[k]; sr += dr[k]; ul += wl[k]; ur += wr[k]; tl += el[k]; tr += er[k]; }
+    const WL = this.WL, WR = this.WR, wet = ul !== 0 || ur !== 0 || tl !== 0 || tr !== 0;
     const step = Math.round(dv.getUint16(o + 4) * 16);             // 16.16
     let frac = S[b + 1], s0 = S[b + 5], s1 = S[b + 6];
     for (let i = 0; i < n; i++) {
       const s = s0 + ((s1 - s0) * frac) / 65536;
       L[i] += s * vl; R[i] += s * vr; vl += sl; vr += sr;
+      if (wet) { WL[i] += s * ul; WR[i] += s * ur; ul += tl; ur += tr; }
       frac += step;
       while (frac >= 65536) {
         frac -= 65536; s0 = s1; s1 = this.fetch(dv, o, b, src, base, loop, loopStart, end);
@@ -104,6 +118,34 @@ export class AudioDSP {
     }
     S[b + 1] = frac; S[b + 5] = s0; S[b + 6] = s1;
     return true;
+  }
+  // Freeverb-style room on the reverb sends: 4 damped combs + 2 allpasses per channel, added to the dry mix
+  reverb(n) {
+    const I = this.ri, D = this.rl, Ls = this.lines, out = [this.L, this.R], inp = [this.WL, this.WR];
+    for (let ch = 0; ch < 2; ch++) {
+      const x = inp[ch], y = out[ch];
+      let any = false; for (let i = 0; i < n; i++) if (x[i] !== 0) { any = true; break; }
+      if (!any && !I[14 + ch]) continue;                    // silent and tail already decayed
+      let energy = 0;
+      for (let i = 0; i < n; i++) {
+        const xi = x[i] * 0.12; let acc = 0;
+        for (let c = 0; c < 4; c++) {
+          const li = ch * 6 + c, [at, len] = Ls[li], p = I[li], v = D[at + p];
+          I[li] = p + 1 >= len ? 0 : p + 1;
+          const fs = this.damp;
+          fs[ch * 4 + c] = v * 0.75 + fs[ch * 4 + c] * 0.25;
+          D[at + p] = xi + fs[ch * 4 + c] * 0.8;
+          acc += v;
+        }
+        for (let a = 0; a < 2; a++) {
+          const li = ch * 6 + 4 + a, [at, len] = Ls[li], p = I[li], b = D[at + p];
+          I[li] = p + 1 >= len ? 0 : p + 1;
+          D[at + p] = acc + b * 0.5; acc = b - acc;
+        }
+        y[i] += acc * 0.9; energy += acc * acc;
+      }
+      I[14 + ch] = any ? 4 : energy > 1 ? Math.max(I[14 + ch], 1) : Math.max(0, I[14 + ch] - 1); // keep running while the tail lasts
+    }
   }
   // next input sample (advances pos, handles loop/end)
   fetch(dv, o, b, src, base, loop, loopStart, end) {
