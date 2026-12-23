@@ -10,7 +10,7 @@
 //                         refs <addr> [len]  functions that use an address in this range
 //                         data <addr> [n]    n words, with what they point at
 //                         field <off> [op]   functions that store (or load) at this offset, most frequent first
-import { readFileSync } from 'node:fs'; import { openImage, discFile } from './gcdisc.mjs'; import { extractDol } from '../src/disc.js'; import { parseDol, decode } from '../src/ppc.js'; import { emitC } from '../src/recomp-c.js'; import { vmBase, guessFunctions } from './native-gen.mjs';
+import { readFileSync } from 'node:fs'; import { openImage, discFile, discFiles } from './gcdisc.mjs'; import { extractDol } from '../src/disc.js'; import { parseDol, decode } from '../src/ppc.js'; import { emitC } from '../src/recomp-c.js'; import { vmBase, guessFunctions } from './native-gen.mjs';
 const [src, ask] = process.argv.slice(2), img = openImage(src); let { dol, id } = await extractDol(img.slice, img.size);
 const vm = await discFile(img, 'vmtext.bin').catch(() => null), info = parseDol(dol);
 if (vm) { const base = vmBase(dol, vm).base, both = new Uint8Array(dol.length + vm.length); both.set(dol); both.set(vm, dol.length); info.sections.push({ text: true, off: dol.length, addr: base, size: vm.length & ~3 }); dol = both; }
@@ -70,6 +70,7 @@ for (const line of readFileSync(ask, 'utf8').split('\n').map((l) => l.trim()).fi
     else if (cmd === 'data') { const l = []; for (let k = 0; k < +(a2 ?? 16); k++) { const v = word(at + 4 * k), s = str(v); l.push(`+${hx(4 * k)} ${hx(v)}${s ? ' ' + JSON.stringify(s) : inText(v) ? ' ' + nm(v) : classes.get(v) ? ' class ' + classes.get(v).name : ''}`); } cap(l, 200); }
     else if (cmd === 'list') cap((() => { const o = list.filter((f) => f >= at && f < parseInt(a2, 16)).map((f) => `${nm(f)}${label.has(f) ? '=' + hx(f) : ''}:${(end(list.indexOf(f)) - f) / 4}`), l = []; for (let k = 0; k < o.length; k += 8) l.push(o.slice(k, k + 8).join('  ')); return l; })(), 200);
     else if (cmd === 'field') { const m = (a2 === 'load' ? loads : stores).get(parseInt(a1, 16)) ?? new Map(); cap([...m].sort((a, b) => b[1] - a[1]).map(([f, n]) => `${nm(f)} x${n}`), 60); }
+    else if (cmd === 'files') { const re = new RegExp(rest, 'i'); cap((await discFiles(img)).filter((f) => re.test(f.path)).map((f) => `${f.path} ${f.size}`), 150); }
     else out('  ? unknown question');
   } catch (e) { out('  failed: ' + e.message); }
 }
