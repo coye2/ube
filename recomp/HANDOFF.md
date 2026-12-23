@@ -142,9 +142,12 @@ reruns on every new deployed build. Crashes and hangs are reported by the progra
    - `native/view/fifoplay.c` draws captured frames offline; `test/gxa-scene.mjs` makes a synthetic scene + reference and compares.
      (Link recipe: build Aurora's `simple` example with DVD/CARD/THP off, then link gxa.o gx.o fifoplay.o view.o in place of simple.c.o.)
    - The frame captured by the phone (D1 gamefiles capture/*) is an all-black loading frame: no use as a picture test.
-   To do: build view as a Windows DLL (Aurora needs MSVC or clang-cl + the prebuilt Dawn package: GitHub Actions windows runner), load it from
-   `main.c`, run at the game's pace, send a small screenshot with the PC report. Then fix what looks wrong in the real game.
-3. SI controller input, audio out, memory card (EXI EXT).
+   - `native/prebuilt/windows-x64/view.dll` = view.cpp + Aurora for Windows (how: `native/prebuilt/README.md`). `main.c --window` loads it, feeds the
+     controller (`view_pad`: keyboard + first gamepad), `--shot SEC FILE.bmp`. `test/gxa-boot.mjs` = guest program that streams the scene through
+     the FIFO (whole program with `-DVIEW_STATIC`, headless, matches the reference). Not verified under Wine (hangs requesting an adapter).
+   - `pc-run.ps1` runs with a window for 60 s and posts JPEG screenshots: D1 `recomp-pc` rows with `$.stage` = `shot`, `$.image` = base64.
+   To do: fix what looks wrong in the real game.
+3. Audio out (controller port 1 is done, ported from hw.js), memory card (EXI EXT).
 4. Speed: measure first (`tick_every`, guest registers in locals per block).
 
 ## Browser renderer

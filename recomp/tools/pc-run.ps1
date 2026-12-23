@@ -1,13 +1,15 @@
-# PC port, hands-free: gets the tools, builds Wind Waker from your own disc image, runs it for 30 seconds, and sends the
-# text report to your Cloudflare database (ube-reports, kind recomp-pc), the same place the phone page reports to.
+# PC port, hands-free: gets the tools, builds Wind Waker from your own disc image, runs it in a window for 60 seconds, and
+# sends the report to your Cloudflare database (ube-reports, kind recomp-pc), the same place the phone page reports to.
 # Start it (Takumi or any PowerShell):
 #   irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex
-# With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 30 -Watch
+# With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 60 -Watch
 #   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for Wind Waker (USA, Europe, Japan)
 #   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 4 hours (off by default)
 # Everything goes in  <your user folder>\ww-port ; delete that folder to remove it. Nothing is installed system-wide.
-# The disc image is only read. No game files leave the PC, only text: progress, errors and the run report.
-param([string]$Disc = '', [int]$Seconds = 30, [switch]$Watch, [switch]$Worker, [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
+# The disc image is only read. No game files leave the PC: only text (progress, errors, the run report) and a few small
+# screenshots of the game window.
+# To just play: double-click  play.cmd  in the ww-port folder once a build has finished.
+param([string]$Disc = '', [int]$Seconds = 60, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 if (-not $Work) { $Work = Join-Path $env:USERPROFILE 'ww-port' }
@@ -15,6 +17,7 @@ if (-not $Code) { $Code = 'https://codeload.github.com/coye2/ube/zip/refs/heads/
 $Self = 'https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1'
 $NodeUrl = 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip'; $NodeSha = '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366'
 $ZigUrl = 'https://files.pythonhosted.org/packages/c8/6c/2013114fa780f0cf490cdc98bdd5bf7dce706a5dbd86e50ec4132cf7d4b1/ziglang-0.17.1-py3-none-win_amd64.whl'; $ZigSha = '69c3dfc3aff6a297ec4017aa904782c0e450eb988982d7f675d83edce27526fb'
+$Libs = @(,@('https://github.com/encounter/dawn/releases/download/v20260807.225922/dawn-windows-amd64.tar.gz', '42a7a295c87b2e8a36312e2f84a5823aac63325e8e1d271bc7ced6f83bfb075f', 'webgpu_dawn.dll')) + @(,@('https://github.com/encounter/sdl3-build/releases/download/v3.4.20/SDL3-windows-amd64.tar.gz', '53fe83d1ed76a76873cd9e852ccfddb68aeef394650377de1de26741663031f9', 'SDL3.dll'))
 $Tww = 'a89a38d00ce9cd841190f34999e392663b97683b'
 New-Item -ItemType Directory -Force $Work | Out-Null
 
@@ -24,6 +27,8 @@ if (-not $Worker) {                                          # launcher: returns
   $a = "-NoProfile -ExecutionPolicy Bypass -File `"$ps1`" -Worker -Seconds $Seconds"
   if ($Disc) { $a += " -Disc `"$Disc`"" }
   if ($Watch) { $a += ' -Watch' }
+  try { Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like '*ww-port\pc-run.ps1*-Worker*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }   # an earlier run of this script
+    Get-Process game -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Work 'build\game.exe') } | Stop-Process -Force } catch { Write-Host "Could not stop the earlier run: $_" }
   Start-Process powershell.exe -ArgumentList $a -WindowStyle Minimized
   Write-Host "Started in a minimized window. Progress is sent to ube-reports and saved in $Work/progress.log"
   return
@@ -31,10 +36,10 @@ if (-not $Worker) {                                          # launcher: returns
 
 $Run = 'pc ' + (Get-Date -Format 'MM-dd HH:mm:ss'); $Log = Join-Path $Work 'progress.log'
 function Clean([string]$t) { foreach ($s in @($env:USERPROFILE, $env:USERNAME)) { if ($s -and $s.Length -gt 2) { $t = $t -replace [regex]::Escape($s), '~' -replace [regex]::Escape($s.Replace('\', '/')), '~' } }; $t }
-function Send([string]$stage, [string]$text) {
+function Send([string]$stage, [string]$text, [string]$image = '') {
   $text = Clean $text; Add-Content -Encoding UTF8 $Log "[$(Get-Date -Format 'HH:mm:ss')] ${stage}: $text"; Write-Host "${stage}: $text"
   if ($text.Length -gt 40000) { $text = $text.Substring(0, 15000) + "`n...`n" + $text.Substring($text.Length - 25000) }
-  $b = [Text.Encoding]::UTF8.GetBytes((@{ run = $script:Run; kind = 'pc'; stage = $stage; text = $text } | ConvertTo-Json -Compress))
+  $b = [Text.Encoding]::UTF8.GetBytes((@{ run = $script:Run; kind = 'pc'; stage = $stage; text = $text; image = $image } | ConvertTo-Json -Compress))
   for ($k = 0; $k -lt 3; $k++) { try { Invoke-RestMethod -Method Post -Uri "$Site/__recomp/report" -ContentType 'application/json' -Body $b | Out-Null; return } catch { Start-Sleep 3 } }
 }
 function Tail([string]$f, [int]$n = 40) { if (Test-Path $f) { (Get-Content $f -Tail $n) -join "`n" } else { '(no output)' } }
@@ -52,6 +57,17 @@ function Get-File([string]$url, [string]$to, [string]$sha = '') {
   if ($sha -and (Get-FileHash $to -Algorithm SHA256).Hash -ne $sha) { Remove-Item $to; throw "download of $url is damaged (checksum differs)" }
 }
 $Tar = 'tar'; if ($env:SystemRoot -and (Test-Path "$env:SystemRoot\System32\tar.exe")) { $Tar = "$env:SystemRoot\System32\tar.exe" }
+function Send-Shot([string]$bmp, [string]$text) {                             # 640x480 JPEG small enough for one report row
+  if (-not (Test-Path $bmp)) { return }
+  Add-Type -AssemblyName System.Drawing
+  $src = [Drawing.Image]::FromFile($bmp); $dst = New-Object Drawing.Bitmap 640, 480; $g = [Drawing.Graphics]::FromImage($dst); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($src, 0, 0, 640, 480); $g.Dispose(); $src.Dispose()
+  $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+  foreach ($q in 85, 70, 55, 40, 25) {
+    $p = New-Object Drawing.Imaging.EncoderParameters 1; $p.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]$q)
+    $m = New-Object IO.MemoryStream; $dst.Save($m, $enc, $p); if ($m.Length -lt 45000) { break }
+  }
+  $dst.Dispose(); Send 'shot' $text ([Convert]::ToBase64String($m.ToArray()))
+}
 function Unzip([string]$zip, [string]$to, [string[]]$only = @()) {      # into a fresh folder, without the archive's top folder
   if (Test-Path $to) { Remove-Item -Recurse -Force $to }
   New-Item -ItemType Directory -Force $to | Out-Null
@@ -88,25 +104,41 @@ function One-Run {
   $o = Join-Path $Work 'gen.log'; $r = Exec $node @("$rc/tools/native-gen.mjs", $img, $gen, '--config', $cfg) $o
   if ($r -ne 0) { throw "generating C failed (exit $r):`n$(Tail $o)`n$(Tail "$o.err")" }
   Send 'generate' ("{0:N0} s`n$(Tail $o)" -f ((Get-Date) - $t).TotalSeconds)
+  # picture and input: view.dll from the repo, the graphics and window libraries from their releases
+  New-Item -ItemType Directory -Force $bld | Out-Null; Copy-Item "$rc/native/prebuilt/windows-x64/*.dll" $bld -Force
+  foreach ($l in $Libs) { if (-not (Test-Path "$bld/$($l[2])")) {
+    $f = "$dl/$($l[2]).tar.gz"; Send 'tools' "getting $($l[2])"; Get-File $l[0] $f $l[1]
+    $r = Exec $Tar @('-xf', $f, '-C', $bld, '--strip-components=2', './bin/*') (Join-Path $Work 'tar.log'); if ($r -ne 0) { throw "unpacking $($l[2]) failed: $(Tail (Join-Path $Work 'tar.log.err'))" } } }
   $jobs = [Math]::Max(1, [int]([Environment]::ProcessorCount * 3 / 4)); $cc = ConvertTo-Json -Compress @($zig, 'cc', '-target', 'x86_64-windows-gnu')
   $t2 = Get-Date; $o = Join-Path $Work 'build.log'; $r = Exec $node @("$rc/tools/native-build.mjs", $gen, $bld, '--jobs', "$jobs", '--cc', $cc) $o
   if ($r -ne 0) { throw "building failed (exit $r):`n$(Tail $o 5)`n$(Tail "$o.err" 80)" }
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
-  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" @($img, '--seconds', "$Seconds") $o ($Seconds + 60)
+  Set-Content -Encoding Default "$Work/play.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window`r`nif errorlevel 1 pause"
+  $shots = 8, 20, 35, 50 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
+  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
+  foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }
 }
 $mutex = New-Object Threading.Mutex($false, 'ww-port-pc-run')
-if (-not $mutex.WaitOne(0)) { Write-Host 'Already running.'; return }
+$have = $false; try { $have = $mutex.WaitOne(20000) } catch [Threading.AbandonedMutexException] { $have = $true }
+if (-not $have) { Write-Host 'Already running.'; return }
 try {
   Send 'start' "Windows $([Environment]::OSVersion.Version), $([Environment]::ProcessorCount) threads, PowerShell $($PSVersionTable.PSVersion), $Seconds s run, watch $Watch"
-  $until = (Get-Date).AddHours(4)
+  $end = (Get-Date).AddHours(4); if ($Until) { $end = [DateTime]::FromFileTimeUtc([long]$Until).ToLocalTime() }
   while ($true) {
     $build = ''; try { $build = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {}
     try { One-Run } catch { Send 'error' "$_`n$($_.InvocationInfo.PositionMessage)" }
     if (-not $Watch) { break }
-    $new = $build; while ($new -eq $build -and (Get-Date) -lt $until) { Start-Sleep 30; try { $new = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {} }
+    $new = $build; while ($new -eq $build -and (Get-Date) -lt $end) { Start-Sleep 30; try { $new = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {} }
     if ($new -eq $build) { break }
     Send 'watch' "new version $new, running again"
+    try {                                                    # go on with the new version of this script too
+      $z = Join-Path $Work 'downloads/code.zip'; Get-File $Code $z; Unzip $z (Join-Path $Work 'code') @('ube-recomp/recomp/*'); $n = Join-Path $Work 'code/recomp/tools/pc-run.ps1'; $me = Join-Path $Work 'pc-run.ps1'
+      if ((Get-FileHash $n).Hash -ne (Get-FileHash $me).Hash) {
+        Copy-Item $n $me -Force; $a = "-NoProfile -ExecutionPolicy Bypass -File `"$me`" -Worker -Watch -Seconds $Seconds -Until $($end.ToFileTimeUtc())"; if ($Disc) { $a += " -Disc `"$Disc`"" }
+        Start-Process powershell.exe -ArgumentList $a -WindowStyle Minimized; return
+      }
+    } catch { Send 'error' "updating the script: $_" }
   }
   Send 'end' 'finished'
 } finally { $mutex.ReleaseMutex() }

@@ -4,8 +4,12 @@
 #include <dolphin/gx.h>
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/vi.h>
+#include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_keyboard.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,7 +37,13 @@ static void collect() {
   for (size_t k = 0; k < s_pending.size();) {
     Pending &p = s_pending[k]; std::vector<uint8_t> px((size_t)p.w * p.h * 4); AuroraReadbackDest d{p.key, px.data(), (u32)px.size(), GX_FALSE};
     if (!AuroraReadbackGet(s_stream, &d, 1) || !d.found) { ++k; continue; }
-    if (FILE *f = std::fopen(p.path.c_str(), "wb")) { std::fprintf(f, "P6\n%u %u\n255\n", p.w, p.h); for (size_t i = 0; i < px.size(); i += 4) std::fwrite(&px[i], 1, 3, f); std::fclose(f); }
+    FILE *f = std::fopen(p.path.c_str(), "wb");
+    if (f && p.path.size() > 4 && p.path.compare(p.path.size() - 4, 4, ".bmp") == 0) {
+      const uint32_t row = (p.w * 3 + 3) & ~3u, n = row * p.h; uint8_t h[54] = {'B', 'M'}; const auto le = [&](int o, uint32_t v) { for (int i = 0; i < 4; i++) h[o + i] = (uint8_t)(v >> (8 * i)); };
+      le(2, 54 + n); le(10, 54); le(14, 40); le(18, p.w); le(22, p.h); h[26] = 1; h[28] = 24; le(34, n); std::fwrite(h, 1, 54, f);
+      std::vector<uint8_t> line(row); for (uint32_t y = p.h; y--;) { for (uint32_t x = 0; x < p.w; x++) for (int c = 0; c < 3; c++) line[3 * x + c] = px[4 * ((size_t)y * p.w + x) + 2 - c]; std::fwrite(line.data(), 1, row, f); }
+      std::fclose(f);
+    } else if (f) { std::fprintf(f, "P6\n%u %u\n255\n", p.w, p.h); for (size_t i = 0; i < px.size(); i += 4) std::fwrite(&px[i], 1, 3, f); std::fclose(f); }
     s_pending.erase(s_pending.begin() + k);
   }
 }
@@ -42,6 +52,7 @@ int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*lo
   s_log = log; static char arg0[] = "game"; static char *argv[] = {arg0, nullptr};
   AuroraConfig c{}; c.appName = title; c.logCallback = log_cb; c.logLevel = LOG_INFO; c.emulateXfb = true; c.gxProcessingMode = GX_PROCESSING_DRAIN;
   c.windowWidth = w; c.windowHeight = h; c.windowPosX = c.windowPosY = -1; c.vsync = false; c.allowCpuAdapter = headless != 0;
+  if (const char *b = std::getenv("VIEW_BACKEND")) c.desiredBackend = b[0] == 'v' ? BACKEND_VULKAN : b[0] == 'd' ? (std::string(b) == "d3d11" ? BACKEND_D3D11 : BACKEND_D3D12) : BACKEND_AUTO;   /* vulkan, d3d12, d3d11 */
   if (headless) { c.surface.type = AURORA_SURFACE_HEADLESS; c.surface.width = w; c.surface.height = h; }
   aurora_initialize(1, argv, &c); s_open = true; size(640, 480);
   s_stream = AuroraReadbackCreateStream();
@@ -63,6 +74,36 @@ VIEW_API void view_before_copy(void) {
   if (s_shot.empty() || !s_frame) return;
   AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key});
   s_shot.clear();
+}
+/* Keyboard: WASD stick, arrows C-stick, Space A, Shift B, E X, Q Y, F Z, R / T triggers L / R, Enter Start, IJKL D-pad. */
+void view_pad(uint32_t p[7]) {
+  enum { LEFT = 1, RIGHT = 2, DOWN = 4, UP = 8, Z = 0x10, R = 0x20, L = 0x40, A = 0x100, B = 0x200, X = 0x400, Y = 0x800, START = 0x1000 };
+  uint32_t b = 0, l = 0, r = 0; int sx = 0, sy = 0, cx = 0, cy = 0;
+  int n = 0; const bool *k = SDL_GetKeyboardState(&n);
+  if (k && SDL_GetKeyboardFocus()) {
+    const struct { SDL_Scancode c; uint32_t b; } m[] = {{SDL_SCANCODE_SPACE, A}, {SDL_SCANCODE_LSHIFT, B}, {SDL_SCANCODE_E, X}, {SDL_SCANCODE_Q, Y}, {SDL_SCANCODE_F, Z}, {SDL_SCANCODE_RETURN, START}, {SDL_SCANCODE_J, LEFT}, {SDL_SCANCODE_L, RIGHT}, {SDL_SCANCODE_K, DOWN}, {SDL_SCANCODE_I, UP}, {SDL_SCANCODE_R, L}, {SDL_SCANCODE_T, R}};
+    for (const auto &e : m) if (k[e.c]) b |= e.b;
+    sx = 90 * (k[SDL_SCANCODE_D] - k[SDL_SCANCODE_A]); sy = 90 * (k[SDL_SCANCODE_W] - k[SDL_SCANCODE_S]); cx = 90 * (k[SDL_SCANCODE_RIGHT] - k[SDL_SCANCODE_LEFT]); cy = 90 * (k[SDL_SCANCODE_UP] - k[SDL_SCANCODE_DOWN]);
+    if (b & L) l = 255;
+    if (b & R) r = 255;
+  }
+  static SDL_Gamepad *g;
+  if (g && !SDL_GamepadConnected(g)) { SDL_CloseGamepad(g); g = nullptr; }
+  if (!g) { static int wait; if (wait-- <= 0) { wait = 60; int c = 0; if (SDL_JoystickID *ids = SDL_GetGamepads(&c)) { if (c) g = SDL_OpenGamepad(ids[0]); SDL_free(ids); } } }
+  if (g) {
+    const struct { SDL_GamepadButton c; uint32_t b; } m[] = {{SDL_GAMEPAD_BUTTON_SOUTH, A}, {SDL_GAMEPAD_BUTTON_WEST, B}, {SDL_GAMEPAD_BUTTON_EAST, X}, {SDL_GAMEPAD_BUTTON_NORTH, Y}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, Z}, {SDL_GAMEPAD_BUTTON_START, START}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, LEFT}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, RIGHT}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, DOWN}, {SDL_GAMEPAD_BUTTON_DPAD_UP, UP}};
+    for (const auto &e : m) if (SDL_GetGamepadButton(g, e.c)) b |= e.b;
+    const auto ax = [&](SDL_GamepadAxis a) { const int v = SDL_GetGamepadAxis(g, a); return std::abs(v) < 5000 ? 0 : v / 350; };
+    if (!sx) sx = ax(SDL_GAMEPAD_AXIS_LEFTX);
+    if (!sy) sy = -ax(SDL_GAMEPAD_AXIS_LEFTY);
+    if (!cx) cx = ax(SDL_GAMEPAD_AXIS_RIGHTX);
+    if (!cy) cy = -ax(SDL_GAMEPAD_AXIS_RIGHTY);
+    l = std::max<uint32_t>(l, SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 129); r = std::max<uint32_t>(r, SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 129);
+    if (l > 200) b |= L;
+    if (r > 200) b |= R;
+  }
+  const auto c8 = [](int v) { return (uint32_t)std::clamp(128 + v, 28, 228); };
+  p[0] = b; p[1] = c8(sx); p[2] = c8(sy); p[3] = c8(cx); p[4] = c8(cy); p[5] = l; p[6] = r;
 }
 void view_close(void) {
   for (int k = 0; k < 600 && s_open && !s_closed && !s_pending.empty(); k++) { if (!view_frame(s_w, s_h)) break; std::this_thread::sleep_for(std::chrono::milliseconds(5)); }   /* let screenshots arrive */

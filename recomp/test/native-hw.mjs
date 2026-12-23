@@ -21,7 +21,8 @@ const mail = (m) => { w(0x5000, 2, m >>> 16); w(0x5002, 2, m & 0xffff); };
 w(0x3004, 4, 0xffffffff);
 // a display list in RAM: BP + CP writes
 [0x61, 0x28, 0, 0, 7, 0x08, 0x30, 1, 2, 3, 4, 0, 0].forEach((b, k) => { mem[0x9000 + k] = b; mem0[0x9000 + k] = b; });
-for (let k = 0; k < N; k++) switch (rnd(16)) {
+for (let k = 0; k < N; k++) switch (rnd(17)) {
+  case 16: w(0x6480, 4, pick([0, 0x40030000, 0x41000000, 0x42000000, 0xff000000, R()])); w(0x6430, 4, pick([0, 0x80, 0xf0, R()])); w(0x6434, 4, (R() & 0xf0000000 | pick([1, 1, 3, 5, 0]) | pick([3, 10, 8, 0]) << 8) >>> 0); for (const a of [0x6434, 0x6438, 0x6480, 0x6484, 0x6488]) r(a); if (rnd(2)) w(0x6438, 4, R()); if (rnd(2)) tick(17); r(pick([0x6404, 0x6408])); r(0x6434); r(0x3000); break;   // SI: controller commands and polling
   case 0: w(0x6800, 4, pick([0, 0x80, 0x100, 0x200]) | R() & 0xc0f); break;                                   // EXI select / masks / acks
   case 1: w(0x6800, 4, 0); w(0x6800, 4, 0x100 | R() & 0xf); w(0x6810, 4, pick([0x20000000, 0x20000100, 0xa0000100, 0xa0010000, R()])); w(0x680c, 4, 1 | 1 << 2 | 3 << 4); for (let j = 0; j < 3; j++) { if (rnd(2)) w(0x6810, 4, R()); w(0x680c, 4, 1 | rnd(3) << 2 | rnd(4) << 4); r(0x6810); } break;
   case 2: w(0x6804, 4, raddr()); w(0x6808, 4, rnd(3) * 32); w(0x680c, 4, 3 | rnd(2) << 2); break;
@@ -35,7 +36,7 @@ for (let k = 0; k < N; k++) switch (rnd(16)) {
   case 10: w(0x6c00, 4, R() & 0x3f); w(0x6c0c, 4, rnd(3000)); r(0x6c08); r(0x6c00); break;
   case 11: w(0x2030 + 4 * rnd(4), 4, (rnd(2) << 28 | rnd(500)) >>> 0); r(0x202c, pick([2, 4])); r(0x3000); break;
   case 12: tick(rnd(60)); r(0x6c08); break;
-  case 13: { const a = pick([0x2000, 0x1000, 0x3000, 0x5000, 0x5010, 0x6400, 0x0000]) + rnd(0x30), n = pick([1, 2, 4]); if (n > 1 && a % n) break; if (rnd(2) && a < 0x6400 && (a < 0x5000 || a >= 0x5010) && (a & ~3) !== 0x3004) w(a, n, n === 4 ? R() : R() & (n === 2 ? 0xffff : 0xff)); r(a, n); break; }
+  case 13: { const a = pick([0x2000, 0x1000, 0x3000, 0x5000, 0x5010, 0x6400, 0x0000]) + rnd(0x30), n = pick([1, 2, 4]); if (n > 1 && a % n) break; if (rnd(2) && a < 0x6400 && (a < 0x5000 || a >= 0x5010) && (a & ~3) !== 0x3004 && (a < 0x5020 || a >= 0x5030)) w(a, n, n === 4 ? R() : R() & (n === 2 ? 0xffff : 0xff)); r(a, n); break; }
   case 14: gx(0x08, pick([0x50, 0x60, 0x70, 0x71, 0x80, 0x90, rnd(256)]), ...be(R())); if (rnd(2)) gx(0x61, ...be((pick([0x45, 0x47, 0x48, 0xfe, 0x52, rnd(256)]) << 24 | R() & 0xffffff) >>> 0)); w(0x100a, 2, R() & 0xf); r(0x100a, 2); r(0x100e, 2); break;
   default: if (rnd(3) === 0) { const n = rnd(5); gx(0x10, 0, n, rnd(0x11), rnd(256)); for (let j = 0; j <= n; j++) gx(...be(R())); }
     else if (rnd(2)) { const op = 0x80 + rnd(8) * 8 + rnd(2), n = rnd(6), vs = hw.gx.vertexSize(op & 7); gx(op, 0, n); for (let j = 0; j < n * vs; j++) w(0x8000, 1, rnd(256)); }

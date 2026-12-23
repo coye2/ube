@@ -16,6 +16,7 @@ static void on_bp(void *u, uint32_t reg, uint32_t v) {
 }
 void hw_init(Disc *disc) {
   free(hw.aram); free(hw.gx.q); memset(&hw, 0, sizeof hw);
+  hw.pad.sx = hw.pad.sy = hw.pad.cx = hw.pad.cy = 128;
   hw.disc = disc; hw.aram = calloc(1, ARAM_SIZE); hw.gx.on_bp = on_bp; hw.gx.need = 1; hw.dsp.need = -1;
   for (int k = 0; k < 3; k++) hw.exi[k].dev = -1;
   /* SRAM with valid checksums: English, stereo, no offsets */
@@ -113,11 +114,37 @@ static void ai_cr(uint32_t nw, uint32_t old) {
   hw.ai.start = hw.now; hw.ai.playing = v & 1; R(0x6c00) = v;
 }
 
+/* ---- SI: a standard controller in port 1, nothing in 2-4 ---- */
+static void si_rdst(void) { R(0x6434) = (R(0x6434) & ~0x20000000u) | ((R(0x6438) & 0x20202020) ? 0x20000000 : 0); }
+static void si_poll(uint32_t w[2]) {
+  w[0] = ((hw.pad.b & 0x1f7f) | 0x80) << 16 | hw.pad.sx << 8 | hw.pad.sy; w[1] = hw.pad.cx << 24 | hw.pad.cy << 16 | hw.pad.l << 8 | hw.pad.r;
+}
+static void si_com(uint32_t nw, uint32_t old) {
+  uint32_t v = (nw & ~0x80000000u) | (old & 0x80000000 & ~nw);
+  if (nw & 1) {
+    const uint32_t ch = nw >> 1 & 3, in = (nw >> 8 & 0x7f) ? nw >> 8 & 0x7f : 128, cmd = R(0x6480) >> 24; uint32_t w[3] = { 0 }; int ok = ch == 0;
+    if (cmd == 0x00 || cmd == 0xff) w[0] = 0x09000000;                      /* ID: standard controller */
+    else if (cmd == 0x41 || cmd == 0x42) { w[0] = 0x00808080; w[1] = 0x80800000; }   /* origin */
+    else if (cmd == 0x40) si_poll(w); else ok = 0;
+    if (ok) { for (uint32_t k = 0; k < in; k += 4) R(0x6480 + k) = k < 12 ? w[k / 4] : 0; v &= ~0x08000000u; }
+    else { v |= 0x08000000; R(0x6438) |= 0x08000000 >> (8 * ch); }          /* nobody answered */
+    v = (v & ~1u) | 0x80000000;
+  }
+  R(0x6434) = v; si_rdst();
+}
+static void si_vblank(void) {
+  const uint32_t poll = R(0x6430); uint32_t w[2]; if (!(poll & 0x80)) return;
+  si_poll(w); R(0x6404) = w[0]; R(0x6408) = w[1]; R(0x6438) |= 0x20000000;
+  for (int ch = 1; ch < 4; ch++) if (poll & (0x80u >> ch)) R(0x6438) |= 0x08000000 >> (8 * ch);
+  si_rdst();
+}
+
 static uint32_t cause(void) {
   uint32_t c = 0;
   for (int k = 0; k < 4; k++) { const uint32_t d = R(0x2030 + 4 * k); if ((d & 0x90000000) == 0x90000000) c |= INT_VI; }
   const uint32_t di = R(0x6000); if ((di & 0x18) == 0x18 || (di & 6) == 6 || (di & 0x60) == 0x60) c |= INT_DI;
   for (int k = 0; k < 3; k++) { const uint32_t s = R(0x6800 + 0x14 * k); if ((s & 3) == 3 || (s & 0xc) == 0xc || (s & 0xc00) == 0xc00) c |= INT_EXI; }
+  if ((R(0x6434) & 0xc0000000) == 0xc0000000 || (R(0x6434) & 0x30000000) == 0x30000000) c |= INT_SI;
   if ((R(0x6c00) & 0xc) == 0xc) c |= INT_AI;
   if ((hw.pe_isr & 5) == 5) c |= INT_PE_TOKEN;
   if ((hw.pe_isr & 10) == 10) c |= INT_PE_FINISH;
@@ -129,6 +156,7 @@ uint32_t hw_pending(void) { return cause() & R(0x3004); }
 uint32_t hw_read(uint32_t a, int size) {
   const uint32_t o = a - 0xcc000000u, r = o & ~3u;
   if (o >= 0x8000) return 0;
+  if (r == 0x6404) { R(0x6438) &= ~0x20000000u; si_rdst(); }                                        /* reading port 1's input clears its ready bit */
   uint32_t w = R(r);
   switch (r) {
     case 0x1008: w = (w & 0xffff0000) | (hw.pe_isr & 0xffff); break;
@@ -162,6 +190,8 @@ void hw_write(uint32_t a, int size, uint32_t v) {
   else if (r == 0x6000) R(r) = (old & ~(nw & 0x54)) | (nw & 0x2a);
   else if (r == 0x5008) dsp_cr(old);
   else if (r == 0x5028 && low) aram_dma(nw);
+  else if (r == 0x6434) si_com(nw, old);
+  else if (r == 0x6438) R(r) = old & ~(nw & 0x0f0f0f0f);
 }
 void hw_update(void) {
   const double now = hw.now, f = hw.pal && ((R(0x2000) >> 8) & 3) == 1 ? 1000.0 / 50 : 1000.0 / 60;   /* VI DCR format 1 = PAL 50 Hz */
@@ -173,4 +203,5 @@ void hw_update(void) {
   const uint32_t cr = R(0x6c00);
   if ((cr & 0x10) && hw.ai.playing) { const uint32_t n = ai_count(), it = R(0x6c0c); if (n >= it && !hw.ai.fired) { hw.ai.fired = 1; R(0x6c00) = cr | 8; } else if (n < it) hw.ai.fired = 0; }
   for (int k = 0; k < 4; k++) if (R(0x2030 + 4 * k) & 0x10000000) R(0x2030 + 4 * k) |= 0x80000000;
+  si_vblank();
 }

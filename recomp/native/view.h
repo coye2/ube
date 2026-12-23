@@ -14,7 +14,8 @@ VIEW_API void view_commands(const void *data, uint32_t n);
 VIEW_API void view_sync(void);
 VIEW_API int view_frame(uint32_t w, uint32_t h);                          /* present and start the next frame; 0 = the user closed the window */
 VIEW_API void view_before_copy(void);
-VIEW_API int view_shot(const char *path);                                 /* saves the next presented frame as .ppm */
+VIEW_API int view_shot(const char *path);                                 /* saves the next presented frame as .ppm or .bmp */
+VIEW_API void view_pad(uint32_t pad[7]);                                  /* controller 1 from keyboard + first gamepad: buttons, stick x y, C-stick x y, L, R */
 VIEW_API void view_close(void);
 #ifdef __cplusplus
 }

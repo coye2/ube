@@ -1,6 +1,9 @@
-/* usage: game <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]   Boots the game without a window yet and prints a report:
+/* usage: game <disc.rvz|.iso|.ciso> [--window | --headless] [--seconds N] [--virtual] [--shot SECOND FILE.ppm]...
+ * --window opens view.dll (view.cpp) for picture and input, --headless draws without a window. Prints a report:
  * stdout = the game's own debug text, stderr = one line per second, then rt_report. A crash or a hang is reported too. */
 #include "runtime.h"
+#include "gxa.h"
+#include "view.h"
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -11,10 +14,37 @@
 static void console(char ch) { if (ch == '\r') ch = '\n'; fputc(ch, stdout); }
 static struct { uint32_t cmd, len, mar; uint64_t off; } di[24]; static unsigned ndi;
 static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { const unsigned k = ndi++ % 24; di[k].cmd = cmd; di[k].off = off; di[k].len = len; di[k].mar = mar; }
+
+/* ---- picture and input ---- */
+static struct { int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
+  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*pad)(uint32_t *); void (*close)(void); } view;
+static int viewing; static unsigned shown; static double worst_ms, last_frame;
+static struct { double at; const char *file; } shots[16]; static int nshots;
+static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
+static int view_load(void) {
+#ifdef VIEW_STATIC
+  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.pad = view_pad; view.close = view_close; return 1;
+#elif defined _WIN32
+  HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
+#define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
+  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(pad) GET(close) return 1;
+#else
+  return 0;
+#endif
+}
+static void on_frame(uint32_t w, uint32_t h) {
+  const double t = rt_clock(); if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
+  last_frame = t; shown++;
+  for (int k = 0; k < nshots; k++) if (shots[k].file && t >= shots[k].at * 1000) { view.shot(shots[k].file); shots[k].file = NULL; break; }
+  if (!view.frame(w, h)) rt_stop("window closed");
+  uint32_t p[7]; view.pad(p); hw.pad.b = p[0]; hw.pad.sx = p[1]; hw.pad.sy = p[2]; hw.pad.cx = p[3]; hw.pad.cy = p[4]; hw.pad.l = p[5]; hw.pad.r = p[6];
+}
+
 static int next_line;
 static int poll(void) {
   const double t = rt_clock();
   if (t >= next_line * 1000.0) {
+    if (viewing) { fprintf(stderr, "%3d s: %u frames shown, slowest %.0f ms | ", next_line, shown, worst_ms); worst_ms = 0; }
     fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
     next_line = (int)(t / 1000) + 1;
@@ -54,6 +84,9 @@ int main(int argc, char **argv) {
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--seconds") && k + 1 < argc) rt.limit_ms = atof(argv[++k]) * 1000;
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
+    else if (!strcmp(argv[k], "--window")) viewing = 1;
+    else if (!strcmp(argv[k], "--headless")) viewing = 2;
+    else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else path = argv[k];
   }
   if (!path) { fprintf(stderr, "usage: %s <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]\n", argv[0]); return 2; }
@@ -62,6 +95,12 @@ int main(int argc, char **argv) {
   rt_init(); hw_init(d); hw.on_console = console; hw.on_di = on_di; rt.on_poll = poll;
   if (!rt_boot(d, &entry, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
-  guards(); rt_run(entry); finish(0);
+  guards();
+  if (viewing) {
+    if (!view_load() || !view.open("Wind Waker", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    else { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); }
+  }
+  rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
+  finish(0);
   return 0;
 }
