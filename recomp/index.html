@@ -190,7 +190,7 @@
     });
   }
 
-  const CAPTURE_V = '7'; // bump to ask the phone for a new captured frame
+  const CAPTURE_V = '8'; // bump to ask the phone for a new captured frame
   // Big banner for the frame capture, so it's obvious when the page can be closed
   let bannerTimer = null;
   function banner(text, color = '#1f6feb') { const b = $('#banner'); b.hidden = !text; b.textContent = text || ''; b.style.background = color; }
@@ -249,7 +249,7 @@
     $('#screen').hidden = false;
     const tv = $('#tv');
     let canvas = null; try { canvas = tv.transferControlToOffscreen(); } catch { $('#tvinfo').textContent = 'This browser cannot draw from a worker (OffscreenCanvas).'; }
-    let heavy = 0; try { if (localStorage.getItem('captureV') !== CAPTURE_V) heavy = 2000; } catch {}
+    let heavy = 0; try { if (localStorage.getItem('captureV') !== CAPTURE_V) heavy = 20000; } catch {}   // the title screen draws ~40k batches a frame
     run({ stored: true, play: true, canvas, scale: 2, captureHeavy: heavy });
   }
 
