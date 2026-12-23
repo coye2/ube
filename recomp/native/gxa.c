@@ -194,6 +194,7 @@ static int flat_kind(const uint8_t *q, uint32_t count, uint32_t vs, uint32_t lo,
     const float X = xff(0x1020) * x + xff(0x1021), Y = xff(0x1022) * y + xff(0x1023); if (X < l) l = X; if (X > r) r = X; if (Y < t) t = Y; if (Y > b) b = Y;
   }
   if (l <= -0.97f && r >= 0.97f) return 0;
+  if (t <= -0.95f && b >= 0.95f && r - l >= 1.2f) return 0;                  /* a large piece of a backdrop, higher than the screen (the pause menu's turning leaves) */
   if (gxa_edge) { const float x = (l + r) / 2, y = (t + b) / 2; if (fabsf(y) > 0.3f) { if (x < -0.25f) return 2; if (x > 0.25f) return 3; } }
   return 1;
 }

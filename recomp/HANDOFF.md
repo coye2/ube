@@ -172,7 +172,12 @@ Runs on the user's PC (GTX 1650, GZLP01) from the title through the opening to O
   (drawn by `tools/make-icons.py`) in their place, following the last used device and the bindings; `fopMsgM_buttonW` (tint) is set to white meanwhile.
 - **Cutscenes**: fast forward (`rt_speed`), one frame in four drawn, sound off, A tapped. Scene = `dEvt_control_c::mMode` 2 (gameInfo+0x529a) without d_a_title
   loaded, or `dScnOpen_Execute` running. Test flags: `--skip N` (cutscenes), `--fast N` (always), `--autoplay SEC`.
-- **HD textures**: `<work>/textures`, Dolphin names. No real pack tried yet.
+- **HD textures**: `tools/hd-pack.mjs` makes a pack once from the player's disc (Real-ESRGAN anime model on their GPU) in `<work>/textures-made`; the
+  player's own Dolphin-format pack in `<work>/textures` goes over it. Never bundle or share either: Henriko Magnifico's pack asks not to be
+  redistributed, and the made one contains the game's art. `test/hd-test.mjs`.
+- **Widescreen** for any window shape: `fapGm_HIO_c::mAspectRatio` (0.96 x factor) drives camera and culling; `gxa.c flat_*` narrows orthographic draws unless
+  they span the screen; on-screen display draws (`ppc_hud_draws`, called through `ppc_call`) go to the nearer edge; `mDoLib_project` is wrapped
+  (renamed `<fn>_game` by native-gen) so flat markers over 3D things land right (`ppc_flat_callers`).
 - Tests on the PC use their own card (`saves/test-card.raw`) and default settings.
 
 ## Phone (PWA) play mode — status Dec 23
