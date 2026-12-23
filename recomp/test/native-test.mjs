@@ -71,6 +71,20 @@ const poke = (words, base) => words.map((w, k) => `w${x(base + 4 * k)}=${x(w)}`)
   run('interrupts', { dol: makeDol([[M.base, M.words(), true], [H.base, H.words(), true]], M.base), extra: [H.base], args: [...poke(V.words(), 0x80000500), 'p80001000', 'p80001010'] },
     (r) => r.reason === 'guest entry function returned' && r.mem[0] === 3 && r.mem[1] === 0 && r.exceptions === 3 && r.rfiJumps === 3 && r.lossy === 0);
 }
+{ // interrupts inside a real-mode call: when a handler returns, the outer frame must be the current one again; FPRs survive the handler
+  const V = new Asm(0x80000500); V.X(339, 22, 26, 0).li32(20, 0x80003400).X(467, 20, 26, 0).XL(50, 0, 0, 0);
+  const lfd = (d, o, a) => (50 << 26) | (d << 21) | (a << 16) | o, stfd = (d, o, a) => (54 << 26) | (d << 21) | (a << 16) | o;
+  const M = new Asm(0x80003100);
+  M.label('main').li32(9, 0xcc003004).li(3, 0x100).stw(3, 0, 9).li32(9, 0xcc002030).lis(3, 0x1000).stw(3, 0, 9).li32(8, 0x80001000).w(lfd(5, 0x20, 8)).mflr(29).li(28, 3); la(M, 27, 'cfg');
+  M.label('again').mr(3, 27).bl('real').addi(28, 28, -1).cmpwi(0, 28, 0).bne(0, 'again').w(stfd(5, 0x28, 8)).mtlr(29).blr();
+  M.label('real').rlwinm(3, 3, 0, 2, 31).X(467, 3, 26, 0).X(83, 4, 0, 0).rlwinm(4, 4, 0, 28, 25).X(467, 4, 27, 0).XL(50, 0, 0, 0);
+  M.label('cfg').mflr(26).X(83, 3, 0, 0).D(24, 3, 3, 0x8000).X(146, 3, 0, 0).lwz(4, 0, 8).addi(5, 4, 3).label('wait').lwz(4, 0, 8).cmpw(0, 4, 5).blt(0, 'wait')
+    .X(83, 3, 0, 0).rlwinm(3, 3, 0, 17, 15).X(146, 3, 0, 0).X(467, 26, 26, 0).X(83, 4, 0, 0).D(24, 4, 4, 0x30).X(467, 4, 27, 0).XL(50, 0, 0, 0);
+  const H = new Asm(0x80003400);
+  H.li32(20, 0x80001000).lwz(21, 0, 20).addi(21, 21, 1).stw(21, 0, 20).w(lfd(5, 0x30, 20)).li32(20, 0xcc002030).lis(21, 0x1000).stw(21, 0, 20).X(467, 22, 26, 0).XL(50, 0, 0, 0);
+  run('nested-frames', { dol: makeDol([[M.base, M.words(), true], [H.base, H.words(), true]], M.base), extra: [H.base], args: [...poke(V.words(), 0x80000500), 'w80001020=40490fdb', 'w80001024=12345678', 'w80001030=1', 'p80001000', 'p80001028', 'p8000102c'] },
+    (r) => r.reason === 'guest entry function returned' && r.mem[0] === 9 && r.mem[1] === 0x40490fdb && r.mem[2] === 0x12345678 && r.exceptions === 9 && r.rfiJumps === 12 && r.lossy === 0);
+}
 { // OS real-mode call: rfi to a physical address with the MMU off, the callee returns with rfi to LR
   const M = new Asm(0x80003100);
   M.label('main').mflr(0).stw(0, 4, 1).stwu(1, -16, 1); la(M, 3, 'cfg');

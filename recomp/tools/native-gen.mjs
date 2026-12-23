@@ -17,10 +17,10 @@ export function generate({ dol, out, symbols = null, extra = [], fileInsns = 120
   const info = parseDol(dol), dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength), text = info.sections.filter((s) => s.text);
   const inText = (a) => text.some((s) => a >= s.addr && a < s.addr + s.size);
   const read = (a) => { for (const s of text) if (a >= s.addr && a + 4 <= s.addr + s.size) return dv.getUint32(s.off + a - s.addr); return 0; };
-  // functions: the decomp's symbols when given, else every `bl` target; anything missed runs in the interpreter
+  // functions: the decomp's symbols when given, plus every `bl` target; anything missed runs in the interpreter
   const fns = new Set([info.entry, ...extra].map((a) => a >>> 0));
-  if (symbols) for (const l of symbols.split('\n')) { const m = l.match(/= \.(?:text|init):0x([0-9A-F]{8}); \/\/ type:function/i); if (m) fns.add(parseInt(m[1], 16)); }
-  else { const rc = new Recompiler(read, inText); rc.scanCalls(text.map((s) => [s.addr, s.addr + s.size])); for (const e of rc.entries) if (inText(e)) fns.add(e >>> 0); }
+  if (symbols) for (const l of symbols.split('\n')) { const m = l.match(/^(\S+) = \.(?:text|init):0x([0-9A-F]{8}); \/\/ type:(function|label)/i); if (m && (m[3] === 'function' || /^_(save|rest)[gf]pr_\d+$/.test(m[1]))) fns.add(parseInt(m[2], 16)); }   // labels: the register save/restore helpers are entered in the middle
+  { const rc = new Recompiler(read, inText); rc.scanCalls(text.map((s) => [s.addr, s.addr + s.size])); for (const e of rc.entries) if (inText(e)) fns.add(e >>> 0); }
   // data words that point at code are switch case labels (when they fall inside a function)
   const labels = new Set();
   for (const s of info.sections) if (!s.text) for (let k = 0; k + 4 <= s.size; k += 4) { const v = dv.getUint32(s.off + k); if (!(v & 3) && inText(v) && !fns.has(v)) labels.add(v); }
@@ -33,6 +33,7 @@ export function generate({ dol, out, symbols = null, extra = [], fileInsns = 120
     const r = emitC(part, read, { unimpl, inText, externs: fns, labels }), f = `dol_${String(files.length).padStart(3, '0')}.c`;
     writeFileSync(join(out, f), r.code); files.push(f); count += r.count;
   }
+  writeFileSync(join(out, 'dol_entries.txt'), list.map((e) => `f = .text:0x${e.toString(16).padStart(8, '0')}; // type:function`).join('\n') + '\n');   // for tools/rel-c.mjs
   writeFileSync(join(out, 'ppc_rt.h'), RT_H);
   writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\n`);
   if (!existsSync(join(out, 'rels_table.c'))) writeFileSync(join(out, 'rels_table.c'), '#include "runtime.h"\nconst RelModule ppc_rel_modules[1] = { { 0 } };\nconst int ppc_rel_module_count = 0;\n');
@@ -50,6 +51,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (id && config) {                                  // RELs, straight from the disc
     const rels = await discRels(img), dir = join(out, 'rels'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
     for (const [n, b] of rels) writeFileSync(join(dir, n + '.rel'), b);
-    if (rels.size) execFileSync(process.execPath, [fileURLToPath(new URL('./rel-c.mjs', import.meta.url)), dir, config, sym, out], { stdio: 'inherit' });
+    if (rels.size) execFileSync(process.execPath, [fileURLToPath(new URL('./rel-c.mjs', import.meta.url)), dir, config, join(out, 'dol_entries.txt'), out], { stdio: 'inherit' });
   }
 }

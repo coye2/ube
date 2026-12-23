@@ -5,10 +5,12 @@
  *    handlers) or, with the MMU on and another OS context current, a thread switch;
  *  - a context load that continues inside our own stack sets c->resume and returns up to the matching resume site. */
 #ifndef _WIN32
-#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
 #endif
 #include "runtime.h"
 #include "fiber.h"
+#include "jump.h"
+RT_JUMP_ASM;
 #include <stdlib.h>
 #include <stdarg.h>
 #include <time.h>
@@ -142,7 +144,8 @@ void ppc_lcdma(CPU *c) {                                              /* locked 
 
 /* ---- guest threads ---- */
 enum { EXC, JUMP };
-typedef struct Frame { uint32_t pc; int kind; struct Frame *prev; void *jb[5]; } Frame;
+typedef struct Frame { uint32_t pc; int kind; struct Frame *prev; uint32_t live; JumpBuf jb; } Frame;
+#define LIVE 0x6c697665u
 typedef struct Thread { uint32_t ctx, start; int id; Frame *top; Fiber *fib; } Thread;
 #define MAX_THREADS 256
 static Thread threads[MAX_THREADS]; static int nthreads;
@@ -169,27 +172,34 @@ static Thread *thread_new(uint32_t ctx, uint32_t pc) {
   Thread *t = &threads[nthreads]; *t = (Thread){ .ctx = ctx, .start = pc, .id = nthreads }; nthreads++; rt.threads = nthreads;
   t->fib = fiber_new(thread_main, t); return t;
 }
+/* The FPU registers belong to the running thread. The OS moves them lazily (FPU-unavailable exceptions, which are not
+ * raised here), so they are kept with the fiber, and an interrupt handler gets its own copy to work on. */
+typedef struct { double f[32][2]; uint32_t fpscr; } Fpu;
+static void fpu_save(const CPU *c, Fpu *s) { memcpy(s->f, c->f, sizeof s->f); s->fpscr = c->fpscr; }
+static void fpu_load(CPU *c, const Fpu *s) { memcpy(c->f, s->f, sizeof s->f); c->fpscr = s->fpscr; }
 /* The OS loaded context ctx, which continues at target. Returns 1 when that has been taken care of. */
 static int thread_switch(CPU *c, uint32_t target, uint32_t ctx) {
   if (ctx == cur->ctx) { if (ppc_has_fn(target)) return 0; c->resume = target; return 1; }
   Thread *me = cur, *to = owner_of(ctx);
   rt.switches++;
   if (to) c->resume = target; else { c->resume = 0; to = thread_new(ctx, target); }
+  Fpu fpu; fpu_save(c, &fpu);
   cur = to; fiber_switch(me->fib, to->fib);
-  cur = me;                                                         /* loaded again: c->resume holds our continuation */
+  fpu_load(c, &fpu); cur = me;                                      /* loaded again: c->resume holds our continuation */
   return 1;
 }
 
-/* setjmp and longjmp live in functions of their own: the builtins may not share one */
-static __attribute__((noinline, noreturn)) void unwind(Frame *f) { __builtin_longjmp(f->jb, 1); }
+static __attribute__((noinline, noreturn)) void unwind(Frame *f) { if (f->live != LIVE) rt_stop("internal error: unwinding to a dead frame"); rt_longjmp(&f->jb); }
 static __attribute__((noinline)) void framed_call(CPU *c, uint32_t target, uint32_t back, int kind) {
-  Frame f; f.pc = norm(back & ~3u); f.kind = kind; f.prev = cur->top; cur->top = &f;
-  if (!__builtin_setjmp(f.jb)) ppc_call(c, target);
-  cur->top = f.prev;
+  Frame f; f.pc = norm(back & ~3u); f.kind = kind; f.live = LIVE; f.prev = cur->top; cur->top = &f;
+  if (!rt_setjmp(&f.jb)) ppc_call(c, target);
+  f.live = 0; cur->top = f.prev;
 }
 static void exception(CPU *c, uint32_t vec, uint32_t pc) {
   rt.exceptions++; c->spr[SRR0] = pc; c->spr[SRR1] = c->msr & 0x87c0ffff; c->msr &= ~0xa030u;   /* EE, FP, IR, DR off */
+  Fpu fpu; fpu_save(c, &fpu);
   framed_call(c, 0x80000000 | vec, pc, EXC);
+  fpu_load(c, &fpu);
 }
 void ppc_rfi(CPU *c) {
   const uint32_t target = norm(c->spr[SRR0] & ~3u), ctx = LD32(OS_CTX);
@@ -293,6 +303,18 @@ void rt_run(uint32_t entry) {
 }
 
 /* ---- diagnostics ---- */
+/* name a host code address: the recompiled function it is in ("guest 80306338+1c") or the nearest runtime function */
+void rt_where(const void *p, char *out, size_t n) {
+  const uintptr_t a = (uintptr_t)p; uintptr_t best = 0; uint32_t g = 0; const char *nm = NULL;
+#define NEAR(f) ((uintptr_t)(f) <= a && (uintptr_t)(f) > best)
+  for (int k = 0; k < ppc_dol_fn_count; k++) if (NEAR(ppc_dol_fns[k].fn)) { best = (uintptr_t)ppc_dol_fns[k].fn; g = ppc_dol_fns[k].addr; }
+  for (int m = 0; m < ppc_rel_module_count; m++) for (uint32_t k = 0; k < ppc_rel_modules[m].count; k++) if (NEAR(ppc_rel_modules[m].fns[k].fn)) { best = (uintptr_t)ppc_rel_modules[m].fns[k].fn; g = ppc_rel_modules[m].fns[k].off; nm = ppc_rel_modules[m].name; }
+  const struct { const char *n; uintptr_t a; } own[] = { { "ppc_interp", (uintptr_t)ppc_interp }, { "ppc_call", (uintptr_t)ppc_call }, { "ppc_rfi", (uintptr_t)ppc_rfi }, { "ppc_tick", (uintptr_t)ppc_tick }, { "framed_call", (uintptr_t)framed_call },
+    { "thread_switch", (uintptr_t)thread_switch }, { "thread_main", (uintptr_t)thread_main }, { "ppc_relbase", (uintptr_t)ppc_relbase }, { "ppc_slow_r", (uintptr_t)ppc_slow_r }, { "ppc_slow_w", (uintptr_t)ppc_slow_w },
+    { "hw_read", (uintptr_t)hw_read }, { "hw_write", (uintptr_t)hw_write }, { "hw_update", (uintptr_t)hw_update }, { "gx_push", (uintptr_t)gx_push }, { "disc_read", (uintptr_t)disc_read }, { "rt_where (or later library code)", (uintptr_t)rt_where } };
+  const char *o = NULL; for (size_t k = 0; k < sizeof own / sizeof *own; k++) if (own[k].a <= a && own[k].a > best) { best = own[k].a; o = own[k].n; }
+  if (o) snprintf(out, n, "%s+%llx", o, (unsigned long long)(a - best)); else if (best) snprintf(out, n, "guest %s%s%08x (host +%llx)", nm ? nm : "", nm ? ":" : "", g, (unsigned long long)(a - best)); else snprintf(out, n, "%p", p);
+}
 void rt_report(FILE *f) {
   fprintf(f, "stopped: %s\n", rt.reason);
   fprintf(f, "guest time %.0f ms, %llu polls (%llu idle), %u interrupts (%u timer), %u thread switches, %u threads, %u lossy, %u rfi jumps, %llu interpreted calls, %u stray accesses\n",

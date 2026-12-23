@@ -13,6 +13,7 @@ const jobs = Math.max(1, +opt('--jobs', availableParallelism() - 1)), exe = opt(
 if (!gen || !out) { console.error('usage: node tools/native-build.mjs <gen dir> <build dir> [--cc "zig cc -target x86_64-windows-gnu"]'); process.exit(2); }
 const nat = fileURLToPath(new URL('../native/', import.meta.url)), obj = join(out, 'obj'); mkdirSync(obj, { recursive: true });
 const hash = (...p) => { const h = createHash('sha1'); p.forEach((x) => h.update(x)); return h.digest('hex'); };
+const gameHeads = [readFileSync(join(gen, 'ppc_rt.h'))];             // all that the big generated files include
 const heads = [join(gen, 'ppc_rt.h'), join(gen, 'rels.h'), ...readdirSync(nat).filter((f) => f.endsWith('.h')).map((f) => join(nat, f))].filter((f) => existsSync(f)).map((f) => readFileSync(f));
 const base = ['-w', '-ffp-contract=off', '-fno-sanitize=undefined', '-I' + gen, '-I' + nat], ver = spawnSync(cc, [...cca, '--version'], { encoding: 'utf8' });
 if (ver.status !== 0) { console.error(`compiler does not run: ${ccArg}\n${ver.error ?? ver.stderr}`); process.exit(1); }
@@ -20,7 +21,7 @@ const src = [...readdirSync(gen).filter((f) => /^(dol_\w+|rel_.*|rels_table)\.c$
   ...readdirSync(nat).filter((f) => f.endsWith('.c')).map((f) => [join(nat, f), '-O2']), [join(nat, 'third_party', 'zstddeclib.c'), '-O2']];
 const work = [], objs = [];
 for (const [f, O] of src) {
-  const text = readFileSync(f), o = join(obj, basename(f, '.c') + '.o'), key = hash(ccArg, ver.stdout, O, ...base.slice(0, 3), ...heads, text); objs.push(o);
+  const text = readFileSync(f), o = join(obj, basename(f, '.c') + '.o'), key = hash(ccArg, ver.stdout, O, ...base.slice(0, 3), ...(/^(dol_\d+|rel_.*)\.c$/.test(basename(f)) ? gameHeads : heads), text); objs.push(o);
   if (!(existsSync(o) && existsSync(o + '.key') && readFileSync(o + '.key', 'utf8') === key)) work.push({ f, O, o, key, size: text.length });
 }
 work.sort((a, b) => b.size - a.size);                       // big files first keeps all cores busy to the end

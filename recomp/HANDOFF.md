@@ -96,7 +96,7 @@ Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` 
 
 ### Native runtime (`native/`, C) — runs guest programs; first real-game run pending
 - `runtime.c`: one host thread, one CPU state, **one fiber per OS thread** (`fiber.c`: Windows Fibers / ucontext). Polls,
-  interrupts, rfi frames (`__builtin_setjmp`), thread switches, function lookup (page table, filled on demand for loaded
+  interrupts, rfi frames (`jump.h`; never __builtin_setjmp: broken on Win64 with clang), thread switches, function lookup (page table, filled on demand for loaded
   RELs by walking OSLink's module list at 0x800030C8; `icbi` drops stale entries), `ppc_relbase`, locked cache + its DMA,
   idle sleep, DOL/disc boot, `rt_report`. `rt.virtual_ms > 0` = virtual time, fully deterministic runs.
 - `interp.c`: full interpreter for code without a generated function (exception vectors in RAM, jumps into the middle of

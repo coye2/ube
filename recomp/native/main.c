@@ -31,9 +31,17 @@ static void finish(int code) {
 static unsigned grace_s;                              /* seconds after which a run without a stop counts as hung */
 #ifdef _WIN32
 static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
-  snprintf(rt.reason, sizeof rt.reason, "CRASH %08lx at %p (image base %p), address %llx", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress, (void *)GetModuleHandle(NULL),
-    e->ExceptionRecord->NumberParameters > 1 ? (unsigned long long)e->ExceptionRecord->ExceptionInformation[1] : 0ull);
-  finish(4); return EXCEPTION_EXECUTE_HANDLER;
+  const EXCEPTION_RECORD *x = e->ExceptionRecord; char at[96]; rt_where(x->ExceptionAddress, at, sizeof at);
+  const unsigned long long kind = x->NumberParameters > 1 ? x->ExceptionInformation[0] : 9;
+  snprintf(rt.reason, sizeof rt.reason, "CRASH %08lx in %s, %s %llx", x->ExceptionCode, at, kind == 0 ? "reading" : kind == 1 ? "writing" : kind == 8 ? "executing" : "?", x->NumberParameters > 1 ? (unsigned long long)x->ExceptionInformation[1] : 0ull);
+  fprintf(stderr, "host call stack:\n");
+  CONTEXT c = *e->ContextRecord; const DWORD64 image = (DWORD64)GetModuleHandle(NULL);
+  for (int k = 0; k < 40 && c.Rip; k++) {
+    DWORD64 base = 0, est; void *hd; PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, NULL);
+    if (base == image) { rt_where((void *)c.Rip, at, sizeof at); fprintf(stderr, "  %s\n", at); } else fprintf(stderr, "  %p\n", (void *)c.Rip);
+    if (f) RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &hd, &est, NULL); else { if (IsBadReadPtr((void *)c.Rsp, 8)) break; c.Rip = *(DWORD64 *)c.Rsp; c.Rsp += 8; }
+  }
+  fflush(stderr); finish(4); return EXCEPTION_EXECUTE_HANDLER;
 }
 static DWORD WINAPI watchdog(LPVOID p) { (void)p; Sleep(grace_s * 1000); snprintf(rt.reason, sizeof rt.reason, "HANG: guest code stopped polling (generated code spinning without a backward branch?)"); finish(3); return 0; }
 static void guards(void) { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); SetUnhandledExceptionFilter(crashed); if (grace_s) CreateThread(NULL, 0, watchdog, NULL, 0, NULL); }

@@ -73,4 +73,5 @@ int rt_load_dol(const uint8_t *dol, size_t n, uint32_t *entry);
 void rt_run(uint32_t entry);                                            /* returns when the guest stops; see rt.reason */
 void rt_stop(const char *fmt, ...);                                     /* from guest context: ends rt_run, does not return */
 void rt_report(FILE *f);
+void rt_where(const void *p, char *out, size_t n);
 double rt_clock(void);
