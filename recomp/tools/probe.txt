@@ -1,5 +1,14 @@
 only
-list 7f0fd800 7f0fee08
-asm 7f0fe0ac 60
-asm 7f10d3c0,7f10d4f4,7f10d620,7f10d6f8,7f10d81c,7f10dbcc,7f10dcc4,7f10dd24,7f10dd98,7f10de40,7f10dee0,7f10df60,7f10e048,7f10e0e8,7f10e1d4,7f10e2b8,7f10e30c,7f10e378,7f10e400,7f10e410,7f10e480,7f10e4ec,7f10e558,7f10e8cc,7f10e950,7f10ea28,7f10eb48,7f10ebc0,7f10ebf4,7f10ec08 240
-refs 8013558c 1
+calls 7f10d4f4
+calls 7f10dee0
+calls 7f10d81c
+asm 7f00a198,7f00a108,7f00a1d8,7f00a754,7f00a8f8,7f00a9fc,7f00a9ec,7f00aa0c,7f00a4e8,7f00a604 110
+refs 80135098 1
+asm 7f10ef58,7f10ed88,7f10ed3c 30
+asm APropSpawnPoint 40
+table APropSpawnPoint
+calls 7f110eb8
+calls 7f116ea0
+calls 7f112fb8
+list 7f03e000 7f03f0a8
+asm 7f0b0004,7f0afd6c 150
