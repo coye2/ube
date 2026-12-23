@@ -10,7 +10,27 @@ import { emitC, RT_H, fname } from '../src/recomp-c.js';
 import { Recompiler } from '../src/recomp.js';
 import { parseDol } from '../src/ppc.js';
 import { extractDol } from '../src/disc.js';
-import { openImage, discRels } from './gcdisc.mjs';
+import { openImage, discRels, discFiles } from './gcdisc.mjs';
+
+// Function entries of a game without a function list. Over-splitting is harmless (a function that runs into the next one goes on there);
+// a missed entry runs in the slow interpreter. Found: (1) prologues after the end of the previous function, (2) addresses in the data
+// sections and (3) addresses built by lis + addi/ori that start a function: a prologue, or code right after a return.
+export function guessFunctions(info, dv, text) {
+  const words = text.map((s) => [s.addr >>> 0, (s.addr + s.size) >>> 0, s.off]), at = (a) => { for (const [lo, hi, off] of words) if (a >= lo && a + 4 <= hi) return dv.getUint32(off + a - lo); return -1; };
+  const prologue = (a) => { const w = at(a); return w >= 0 && ((w >>> 16) === 0x9421 || w === 0x7c0802a6); };                       // stwu r1,-n(r1) | mflr r0
+  const ended = (a, any) => { let p = a - 4, w = at(p); while (w === 0) w = at(p -= 4); return w < 0 || w === 0x4e800020 || w === 0x4c000064 || (any && (w === 0x4e800420 || ((w >>> 26) === 18 && !(w & 1)))); };   // blr, rfi | bctr, b
+  const out = new Set(), pointed = (v) => { if (!(v & 3) && at(v) > 0 && (prologue(v) ? ended(v, true) : ended(v, false))) out.add(v); };
+  for (const [lo, hi] of words) for (let a = lo; a < hi; a += 4) {
+    if (prologue(a) && ended(a, true)) out.add(a);
+    const w = at(a); if ((w >>> 26) !== 15 || (w >>> 16 & 31)) continue;                                                            // lis rD,hi
+    const r = w >>> 21 & 31, top = (w & 0xffff) << 16;
+    for (let k = 1; k <= 12; k++) { const x = at(a + 4 * k), op = x >>> 26, src = op === 14 ? x >>> 16 & 31 : x >>> 21 & 31; if (x < 0) break;
+      if ((op === 14 || op === 24) && src === r) pointed((op === 14 ? top + ((x & 0xffff) << 16 >> 16) : top | (x & 0xffff)) >>> 0);
+      else if (op === 15 && (x >>> 21 & 31) === r) break; }
+  }
+  for (const s of info.sections) if (!s.text) for (let k = 0; k + 4 <= s.size; k += 4) pointed(dv.getUint32(s.off + k));
+  return out;
+}
 
 export function generate({ dol, out, symbols = null, extra = [], fileInsns = 12000, id = '' }) {
   mkdirSync(out, { recursive: true });
@@ -21,6 +41,7 @@ export function generate({ dol, out, symbols = null, extra = [], fileInsns = 120
   const fns = new Set([info.entry, ...extra].map((a) => a >>> 0));
   if (symbols) for (const l of symbols.split('\n')) { const m = l.match(/^(\S+) = \.(?:text|init):0x([0-9A-F]{8}); \/\/ type:(function|label)/i); if (m && (m[3] === 'function' || /^_(save|rest)[gf]pr_\d+$/.test(m[1]))) fns.add(parseInt(m[2], 16)); }   // labels: the register save/restore helpers are entered in the middle
   { const rc = new Recompiler(read, inText); rc.scanCalls(text.map((s) => [s.addr, s.addr + s.size])); for (const e of rc.entries) if (inText(e)) fns.add(e >>> 0); }
+  if (!symbols) for (const a of guessFunctions(info, dv, text)) fns.add(a);
   // data words that point at code are switch case labels (when they fall inside a function)
   const labels = new Set();
   for (const s of info.sections) if (!s.text) for (let k = 0; k + 4 <= s.size; k += 4) { const v = dv.getUint32(s.off + k); if (!(v & 3) && inText(v) && !fns.has(v)) labels.add(v); }
@@ -54,6 +75,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (existsSync(out)) for (const f of readdirSync(out)) if (/^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)) rmSync(join(out, f));   // a previous run's files
   const r = generate({ dol, out, id: id ?? '', symbols: sym && readFileSync(sym, 'utf8') });
   console.log(`${id ?? 'dol'}: ${r.functions} functions, ${r.count} insns, ${r.files.length} files, ${Date.now() - t0} ms, unsupported ${[...r.unimpl].map(([o, c]) => `${o}:${c}`).join(' ') || 'none'}`);
+  if (id && !config) {                                 // a new game: what is on the disc, by kind (names of code files only)
+    const kinds = new Map(); for (const f of await discFiles(img)) { const e = /\.([^./]+)$/.exec(f.path)?.[1].toLowerCase() ?? '-', k = kinds.get(e) ?? [0, 0]; k[0]++; k[1] += f.size; kinds.set(e, k); if (/^(rel|dol|elf|dsp|bin|map|str)$/.test(e) && k[0] <= 12) console.log(`  ${f.path} ${f.size}`); }
+    console.log('on the disc: ' + [...kinds].sort((a, b) => b[1][1] - a[1][1]).slice(0, 40).map(([e, [n, b]]) => `${e} x${n} ${(b / 1e6).toFixed(1)} MB`).join(', '));
+  }
   if (id && config) {                                  // RELs, straight from the disc
     const rels = await discRels(img), dir = join(out, 'rels'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
     for (const [n, b] of rels) writeFileSync(join(dir, n + '.rel'), b);

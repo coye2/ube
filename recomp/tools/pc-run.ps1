@@ -4,15 +4,18 @@
 #   irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex
 # With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 180 -Watch
 #   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for Wind Waker (USA, Europe, Japan)
+#   -Title    try out another GameCube game: finds the disc image whose title contains this word, builds it without a function list and
+#             runs it for a first look, all in its own folder  port-test  (Nagi and its saves are not touched)
 #   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 4 hours (off by default)
 # Everything goes in  <your user folder>\Nagi  (ww-port before the rename); delete that folder to remove it. Nothing is installed system-wide.
 # The disc image is only read. No game files leave the PC: only text (progress, errors, the run report) and a few small
 # screenshots of the game window.
 # To just play: double-click  Nagi.cmd  in that folder once a build has finished.
-param([string]$Disc = '', [int]$Seconds = 180, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
+param([string]$Disc = '', [int]$Seconds = 180, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '', [string]$Title = '')
 if ($Worker -and ($Seconds -eq 60 -or $Seconds -eq 120)) { $Seconds = 180 }   # older defaults, passed on by a watcher started then
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+if (-not $Work -and $Title) { $Work = Join-Path $env:USERPROFILE 'port-test' }
 if (-not $Work) {
   $Work = Join-Path $env:USERPROFILE 'Nagi'; $old = Join-Path $env:USERPROFILE 'ww-port'
   if ((Test-Path $old) -and -not (Test-Path $Work)) {        # the folder's old name: renamed at a fresh start, used as it is until then
@@ -38,6 +41,7 @@ if (-not $Worker) {                                          # launcher: returns
   $a = "-NoProfile -ExecutionPolicy Bypass -File `"$ps1`" -Worker -Seconds $Seconds"
   if ($Disc) { $a += " -Disc `"$Disc`"" }
   if ($Watch) { $a += ' -Watch' }
+  if ($Title) { $a += " -Title `"$Title`"" }
   try { Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like "*$ps1*-Worker*" -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }   # an earlier run of this script
     Get-Process game -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Work 'build\game.exe') } | Stop-Process -Force } catch { Write-Host "Could not stop the earlier run: $_" }
   Start-Process powershell.exe -ArgumentList $a -WindowStyle Minimized
@@ -45,7 +49,7 @@ if (-not $Worker) {                                          # launcher: returns
   return
 }
 
-$Run = 'pc ' + (Get-Date -Format 'MM-dd HH:mm:ss'); $Log = Join-Path $Work 'progress.log'
+$Run = $(if ($Title) { 'test ' } else { 'pc ' }) + (Get-Date -Format 'MM-dd HH:mm:ss'); $Log = Join-Path $Work 'progress.log'
 function Clean([string]$t) { foreach ($s in @($env:USERPROFILE, $env:USERNAME)) { if ($s -and $s.Length -gt 2) { $t = $t -replace [regex]::Escape($s), '~' -replace [regex]::Escape($s.Replace('\', '/')), '~' } }; $t }
 function Send([string]$stage, [string]$text, [string]$image = '') {
   $text = Clean $text; Add-Content -Encoding UTF8 $Log "[$(Get-Date -Format 'HH:mm:ss')] ${stage}: $text"; Write-Host "${stage}: $text"
@@ -92,6 +96,17 @@ function Game-Id([string]$f) {                                            # six 
     $null = $s.Seek($at, 'Begin'); $null = $s.Read($b, 0, 6); return [Text.Encoding]::ASCII.GetString($b) } finally { $s.Close() }
 }
 $Games = @{ GZLE01 = 'USA'; GZLP01 = 'Europe'; GZLJ01 = 'Japan'; D44J01 = 'Japan, demo' }      # versions the function lists cover
+function Disc-Title([string]$f) {                                         # the name in the disc header
+  $s = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
+  try { $b = New-Object byte[] 64; $null = $s.Read($b, 0, 4); $m = [Text.Encoding]::ASCII.GetString($b, 0, 4); $at = 0; if ($m.StartsWith('RVZ')) { $at = 0x58 } elseif ($m -eq 'CISO') { $at = 0x8000 }
+    $null = $s.Seek($at + 0x1c, 'Begin'); $null = $s.Read($b, 0, 4); if (-not ($b[0] -eq 0xc2 -and $b[1] -eq 0x33 -and $b[2] -eq 0x9f -and $b[3] -eq 0x3d)) { return '' }   # not a GameCube disc
+    $n = $s.Read($b, 0, 64); return ([Text.Encoding]::ASCII.GetString($b, 0, $n) -split "`0")[0] } finally { $s.Close() }
+}
+function Find-Title {                                                      # returns path, game ID, title
+  $seen = @(); $files = if ($Disc) { @(Get-Item -LiteralPath $Disc) } else { foreach ($d in 'Downloads', 'Desktop', 'Documents', 'dev', 'Games' | ForEach-Object { Join-Path $env:USERPROFILE $_ }) { if (Test-Path $d) { Get-ChildItem $d -Recurse -Depth 4 -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.rvz', '.iso', '.gcm', '.ciso' } } } }
+  foreach ($f in $files) { try { $t = Disc-Title $f.FullName; if ($t -and ($Disc -or $t -like "*$Title*" -or $f.Name -like "*$Title*")) { return @($f.FullName, (Game-Id $f.FullName), $t) }; $seen += "$($f.Extension) '$t'" } catch { $seen += "$($f.Extension) that could not be read: $($_.Exception.Message)" } }
+  throw "no GameCube disc image with '$Title' in its title or file name. Others found: $(if ($seen) { $seen -join '; ' } else { 'none' })."
+}
 function Find-Disc {                                                       # returns path, game ID
   if ($Disc) { if (-not (Test-Path -LiteralPath $Disc)) { throw 'the file given with -Disc does not exist' }; $f = (Resolve-Path -LiteralPath $Disc).Path; $id = Game-Id $f; if (-not $Games.ContainsKey($id)) { throw "the file given with -Disc has game ID '$id', which is not a supported version of Wind Waker" }; return @($f, $id) }
   $seen = @()
@@ -104,17 +119,20 @@ function Find-Disc {                                                       # ret
 }
 function One-Run {
   $t = Get-Date; $dl = Join-Path $Work 'downloads'; $tools = Join-Path $Work 'tools'; New-Item -ItemType Directory -Force $dl, $tools | Out-Null
+  if ($Title) { foreach ($o in 'Nagi', 'ww-port') { $p = Join-Path $env:USERPROFILE "$o\tools"; if ((Test-Path "$p/node/node.exe") -and (Test-Path "$p/zig/zig.exe")) { $tools = $p; break } } }   # already there
   $node = Join-Path $tools 'node/node.exe'; $zig = Join-Path $tools 'zig/zig.exe'
   if (-not (Test-Path $node)) { Send 'tools' 'getting Node'; Get-File $NodeUrl "$dl/node.zip" $NodeSha; Unzip "$dl/node.zip" "$tools/node" }
   if (-not (Test-Path $zig)) { Send 'tools' 'getting the C compiler (zig)'; Get-File $ZigUrl "$dl/zig.zip" $ZigSha; Unzip "$dl/zig.zip" "$tools/zig" @('ziglang/*') }
+  if ($Title) { $img, $id, $name = Find-Title; $cfg = ''; Send 'disc' ("found '$name' ($id), a $([IO.Path]::GetExtension($img)), {0:N0} MB" -f ((Get-Item -LiteralPath $img).Length / 1MB)) } else {
   $img, $id = Find-Disc; Send 'disc' ("found a $([IO.Path]::GetExtension($img)) of Wind Waker ($($Games[$id]), $id), {0:N0} MB" -f ((Get-Item -LiteralPath $img).Length / 1MB))
   $cfg = Join-Path $tools "tww-$id/config/$id"
   if (-not (Test-Path "$cfg/symbols.txt")) { Send 'tools' "getting the function list for $id (zeldaret/tww)"; Get-File "https://codeload.github.com/zeldaret/tww/zip/$Tww" "$dl/tww.zip"; Unzip "$dl/tww.zip" "$tools/tww-$id" @("tww-$Tww/config/$id/*") }
+  }
   Get-File $Code "$dl/code.zip"; Unzip "$dl/code.zip" "$Work/code" @('ube-recomp/recomp/*')
   $rc = Join-Path $Work 'code/recomp'; $gen = Join-Path $Work 'gen'; $bld = Join-Path $Work 'build'; $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $Work 'zig-cache'; $env:ZIG_LOCAL_CACHE_DIR = $env:ZIG_GLOBAL_CACHE_DIR
-  $o = Join-Path $Work 'gen.log'; $r = Exec $node @("$rc/tools/native-gen.mjs", $img, $gen, '--config', $cfg) $o
+  $o = Join-Path $Work 'gen.log'; $r = Exec $node (@("$rc/tools/native-gen.mjs", $img, $gen) + $(if ($cfg) { @('--config', $cfg) } else { @() })) $o
   if ($r -ne 0) { throw "generating C failed (exit $r):`n$(Tail $o)`n$(Tail "$o.err")" }
-  $o2 = Join-Path $Work 'icons.log'; $r2 = Exec $node @("$rc/tools/icons.mjs", $img, "$Work/icons") $o2; Send 'icons' "exit $r2`n$(Tail $o2 60)`n$(Tail "$o2.err" 10)"
+  if (-not $Title) { $o2 = Join-Path $Work 'icons.log'; $r2 = Exec $node @("$rc/tools/icons.mjs", $img, "$Work/icons") $o2; Send 'icons' "exit $r2`n$(Tail $o2 60)`n$(Tail "$o2.err" 10)" }
   Send 'generate' ("{0:N0} s`n$(Tail $o)" -f ((Get-Date) - $t).TotalSeconds)
   # picture and input: view.dll from the repo, the graphics and window libraries from their releases
   New-Item -ItemType Directory -Force $bld | Out-Null; Copy-Item "$rc/native/prebuilt/windows-x64/*.dll" $bld -Force
@@ -127,18 +145,18 @@ function One-Run {
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
   if (Test-Path "$Work/play.cmd") { Remove-Item "$Work/play.cmd" }
   New-Item -ItemType Directory -Force "$Work/textures", "$Work/saves" | Out-Null
-  try {                                                      # the built-in HD textures: made once from your disc, on your graphics card
+  if (-not $Title) { try {                                   # the built-in HD textures: made once from your disc, on your graphics card
     if (-not (Test-Path "$Work/textures-made/done.txt")) { Send 'textures' 'making HD textures from your disc (once, a few minutes)' }
     $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }
     $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up) $o3 2400; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
-  } catch { Send 'error' "HD textures: $_" }
-  Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause"
-  $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
+  } catch { Send 'error' "HD textures: $_" } }
+  if (-not $Title) { Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause" }
+  if ($Title) { $shots = 5, 10, 15, 20, 30, 40, 50, 60, 75, 90, 105, 120, 140, 160 } else { $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 }; $shots = $shots | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
   $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work, '--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }
 }
-$mutex = New-Object Threading.Mutex($false, 'ww-port-pc-run')
+$mutex = New-Object Threading.Mutex($false, $(if ($Title) { 'port-test-run' } else { 'ww-port-pc-run' }))
 $have = $false; try { $have = $mutex.WaitOne(20000) } catch [Threading.AbandonedMutexException] { $have = $true }
 if (-not $have) { Write-Host 'Already running.'; return }
 try {
@@ -155,7 +173,7 @@ try {
     try {                                                    # go on with the new version of this script too
       $z = Join-Path $Work 'downloads/code.zip'; Get-File $Code $z; Unzip $z (Join-Path $Work 'code') @('ube-recomp/recomp/*'); $n = Join-Path $Work 'code/recomp/tools/pc-run.ps1'; $me = Join-Path $Work 'pc-run.ps1'
       if ((Get-FileHash $n).Hash -ne (Get-FileHash $me).Hash) {
-        Copy-Item $n $me -Force; $a = "-NoProfile -ExecutionPolicy Bypass -File `"$me`" -Worker -Watch -Seconds $Seconds -Until $($end.ToFileTimeUtc())"; if ($Disc) { $a += " -Disc `"$Disc`"" }
+        Copy-Item $n $me -Force; $a = "-NoProfile -ExecutionPolicy Bypass -File `"$me`" -Worker -Watch -Seconds $Seconds -Until $($end.ToFileTimeUtc())"; if ($Disc) { $a += " -Disc `"$Disc`"" }; if ($Title) { $a += " -Title `"$Title`"" }
         Start-Process powershell.exe -ArgumentList $a -WindowStyle Minimized; return
       }
     } catch { Send 'error' "updating the script: $_" }

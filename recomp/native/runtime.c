@@ -123,6 +123,7 @@ void ww_project(CPU *c, void (*game)(CPU *)) {
   }
 }
 static uint32_t trail[16]; static unsigned ntrail;
+static struct { uint32_t pc; uint64_t n; } missed[1024];               /* entries that were not found ahead of time: they run in the interpreter */
 void ppc_call(CPU *c, uint32_t target) {
   uint32_t a = norm(target);
   trail[ntrail++ & 15] = a;
@@ -136,7 +137,8 @@ void ppc_call(CPU *c, uint32_t target) {
   /* REL code reached by its generated address in the middle of a function: interpret it where it is loaded */
   if (a >= 0xa0000000 && a < 0xc0000000) { const uint32_t id = (a - 0xa0000000) >> 20; const RelModule *r = rel_by_id[id]; const uint32_t b = r ? ppc_relbase(id, r->text_section) : 0; if (b) a = b + (a & 0xfffff); }
   if (!is_ram(a) || (a & 3)) rt_stop("jump to non-code address %08x (lr %08x)", target, c->lr);
-  rt.interp_calls++; ppc_interp(c, a);
+  rt.interp_calls++; { const unsigned k = a >> 2 & 1023; if (missed[k].pc != a) { if (missed[k].n) missed[k].n--; else missed[k].pc = a; } if (missed[k].pc == a) missed[k].n++; }
+  ppc_interp(c, a);
 }
 void ppc_unimpl(CPU *c, uint32_t pc, uint32_t w) { rt_stop("unsupported instruction %08x at %08x (lr %08x)", w, pc, c->lr); }
 
@@ -355,6 +357,8 @@ void rt_report(FILE *f) {
   fprintf(f, "\nhot loops:");
   for (int k = 0; k < 6; k++) { int b = 0; for (int j = 1; j < 256; j++) if (hot[j].n > hot[b].n) b = j; if (!hot[b].n) break; fprintf(f, " %08x x%llu", hot[b].pc, (unsigned long long)hot[b].n); hot[b].n = 0; }
   fprintf(f, "\n");
+  if (rt.interp_calls) { fprintf(f, "entries missed:"); for (int k = 0; k < 40; k++) { int b = 0; for (int j = 1; j < 1024; j++) if (missed[j].n > missed[b].n) b = j; if (!missed[b].n) break; fprintf(f, " %08x x%llu", missed[b].pc, (unsigned long long)missed[b].n); missed[b].n = 0; } fprintf(f, "\n"); }
+  if (!sound_info.zelda) { fprintf(f, "sound programs started: %u", sound_info.boots); for (uint32_t k = 0; k < sound_info.boots && k < 8; k++) fprintf(f, " %08x/%x", sound_info.crc[k], sound_info.len[k]); fprintf(f, "; %u command lists, %u other messages", sound_info.lists, sound_info.nother); for (uint32_t k = 0; k < sound_info.nother && k < 8; k++) fprintf(f, " %08x", sound_info.other[k]); fprintf(f, "\n"); }
   int guard = 0;                                                     /* OSThread: state @0x2C8, priority @0x2D0, queue @0x2DC, next @0x2FC */
   for (uint32_t t = ram32(OS_THREADS); is_ram(t) && guard++ < 64; t = LD32(t + 0x2fc)) {
     const uint32_t st = LD16(t + 0x2c8);

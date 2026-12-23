@@ -88,6 +88,8 @@ export function rarc(bytes) {
   }
   return out;
 }
+// every file on the disc: { path, offset, size }
+export async function discFiles(img) { const d = await openDisc(img.slice, img.size), h = Buffer.from(await d.read(0x424, 0x42c)), off = h.readUInt32BE(0); return listFst(await d.read(off, off + h.readUInt32BE(4))); }
 // every REL on the disc (loose and in RELS.arc): Map name -> decompressed bytes
 export async function discRels(img) {
   const d = await openDisc(img.slice, img.size), h = Buffer.from(await d.read(0x424, 0x42c)), off = h.readUInt32BE(0), out = new Map();

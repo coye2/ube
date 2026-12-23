@@ -44,7 +44,7 @@ static int scene(void) {
   return rt_rel_loaded("d_a_title") ? 0 : m == 2 ? 1 : 2;               /* the title screen's flight over the island is an event too */
 }
 static void steer(void) {
-  const int sc = scene(); view.state(sc, &st); if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
+  const int sc = scene(); view.state(sc, &st); if (!ppc_game_hio) st.wide = 1;            /* widescreen needs the game's own setting */ if (st.paused_ms > 0) { rt_forget(st.paused_ms); last_frame = clk(); }
   if (force_fast > 1) st.speed = force_fast;
   if (force_skip > 1 && sc == 1) { st.speed = force_skip; st.press_a = 1; }
   if (st.speed != speed_now) { speed_now = st.speed; rt_speed(speed_now); }
@@ -173,6 +173,7 @@ int main(int argc, char **argv) {
   if (!path) { fprintf(stderr, "usage: %s <disc.rvz|.iso|.ciso> [--seconds N] [--virtual]\n", argv[0]); return 2; }
   Disc *d = disc_open(path, err, sizeof err);
   if (!d) { fprintf(stderr, "%s\n", err); return 1; }
+  sound_info.zelda = !ppc_game_id[0] || !strncmp(ppc_game_id, "GZL", 3) || !strcmp(ppc_game_id, "D44J01");
   rt_init(); hw_init(d); hw.on_console = console; hw.on_di = on_di; rt.on_poll = poll;
   hw.snd = sound; hw.on_audio = on_audio; if (card) card_open(card, ((uint64_t)time(NULL) - 946684800u) * 40500000u);
   if (!rt_boot(d, &entry, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }

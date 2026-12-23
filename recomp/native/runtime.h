@@ -47,7 +47,7 @@ typedef struct HW {
   uint8_t sram[64], *aram;
   struct { int dev; uint32_t cursor, cmd; } exi[3];
   uint32_t vi_line, pe_isr, pe_token, dsp_mail; int dsp_full;
-  struct { int running; uint32_t prev, cmd0, got; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
+  struct { int running; uint32_t prev, cmd0, got, up[4]; int setup, ax; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
   struct { double base, start; int playing, fired; } ai;
   double next_vi; int vi_on, pal; uint32_t retraces;
   struct { uint32_t b, sx, sy, cx, cy, l, r; int motor; } pad;                     /* controller 1: PAD button bits, sticks 0-255 (128 = centre), triggers */
@@ -60,6 +60,7 @@ typedef struct HW {
   Disc *disc; GX gx;
 } HW;
 extern HW hw;
+extern struct SoundInfo { int zelda; uint32_t boots, crc[8], len[8], lists, other[8], nother; } sound_info;   /* which sound programs the game started; zelda = Wind Waker's */
 extern int hw_language;                                                 /* European discs: 0 English, 1 German, 2 French, 3 Spanish, 4 Italian */
 void hw_init(Disc *disc);
 uint32_t hw_read(uint32_t a, int size);
