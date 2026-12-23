@@ -32,19 +32,19 @@ export function guessFunctions(info, dv, text) {
   return out;
 }
 
-// vmtext.bin: a game's code beyond main.dol, run at virtual addresses (the SDK's VM library pages it in from ARAM). Its address is
-// where main.dol's calls land: the number of calls that reach a function start there, out of all that leave main.dol.
-export const VM_BASE = 0x7f000000;
-export function vmCalls(dol, vm) {
-  const info = parseDol(dol), dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength), v = new DataView(vm.buffer, vm.byteOffset, vm.byteLength), hit = new Set(), miss = new Set();
-  for (const s of info.sections) if (s.text) for (let k = 0; k + 4 <= s.size; k += 4) { const w = dv.getUint32(s.off + k); if ((w >>> 26) !== 18 || (w & 3) !== 1) continue; const t = (s.addr + k + ((w & 0x3fffffc) << 6 >> 6)) >>> 0, o = t - VM_BASE;
-    if (o >= 0 && o + 4 <= vm.byteLength) { const x = v.getUint32(o); ((x >>> 16) === 0x9421 || x === 0x7c0802a6 || (o && v.getUint32(o - 4) === 0x4e800020) ? hit : miss).add(t); } }
-  return [hit.size, miss.size];
+// vmtext.bin: a game's code beyond main.dol, run at virtual addresses (the SDK's VM library pages it in from ARAM). Nothing on the disc
+// says where, so every page is tried: at the right one, its calls out into main.dol land on function starts.
+export function vmBase(dol, vm) {
+  const info = parseDol(dol), dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength), v = new DataView(vm.buffer, vm.byteOffset, vm.byteLength), starts = new Set(), out = [];
+  for (const s of info.sections) if (s.text) for (let k = 0; k + 4 <= s.size; k += 4) { const w = dv.getUint32(s.off + k), p = k ? dv.getUint32(s.off + k - 4) : 0x4e800020; if ((w >>> 16) === 0x9421 || w === 0x7c0802a6 || (w && p === 0x4e800020)) starts.add(s.addr + k); }
+  for (let k = 0; k + 4 <= vm.byteLength; k += 4) { const w = v.getUint32(k); if ((w >>> 26) !== 18 || (w & 3) !== 1) continue; const t = k + ((w & 0x3fffffc) << 6 >> 6); if (t < 0 || t >= vm.byteLength) out.push(t); }
+  let best = { base: 0, hits: -1 }; for (let base = 0x7e000000; base < 0x80000000; base += 0x1000) { let hits = 0; for (const t of out) if (starts.has(base + t)) hits++; if (hits > best.hits) best = { base, hits }; }
+  return { ...best, calls: out.length };
 }
 
-export function generate({ dol, vm = null, out, symbols = null, extra = [], fileInsns = 12000, id = '' }) {
+export function generate({ dol, vm = null, base = 0x7f000000, out, symbols = null, extra = [], fileInsns = 12000, id = '' }) {
   mkdirSync(out, { recursive: true });
-  const info = parseDol(dol); if (vm) { const both = new Uint8Array(dol.length + vm.length); both.set(dol); both.set(vm, dol.length); info.sections.push({ text: true, off: dol.length, addr: VM_BASE, size: vm.length & ~3 }); dol = both; }
+  const info = parseDol(dol); if (vm) { const both = new Uint8Array(dol.length + vm.length); both.set(dol); both.set(vm, dol.length); info.sections.push({ text: true, off: dol.length, addr: base, size: vm.length & ~3 }); dol = both; }
   const dv = new DataView(dol.buffer, dol.byteOffset, dol.byteLength), text = info.sections.filter((s) => s.text);
   const inText = (a) => text.some((s) => a >= s.addr && a < s.addr + s.size);
   const read = (a) => { for (const s of text) if (a >= s.addr && a + 4 <= s.addr + s.size) return dv.getUint32(s.off + a - s.addr); return 0; };
@@ -72,7 +72,7 @@ export function generate({ dol, vm = null, out, symbols = null, extra = [], file
   writeFileSync(join(out, 'dol_entries.txt'), list.map((e) => `f = .text:0x${e.toString(16).padStart(8, '0')}; // type:function`).join('\n') + '\n');   // for tools/rel-c.mjs
   writeFileSync(join(out, 'ppc_rt.h'), vm ? RT_H.replace('#pragma once', '#pragma once\n#define PPC_VM 1') : RT_H);
   { const w = []; if (vm) for (let k = 0; k + 4 <= vm.length; k += 4) w.push('0x' + dv.getUint32(dol.length - vm.length + k).toString(16) + (k % 64 === 60 ? '\n' : ''));
-    writeFileSync(join(out, 'dol_vm.c'), `#include "runtime.h"\nconst uint32_t ppc_vm_base = 0x${VM_BASE.toString(16)}u, ppc_vm_size = ${4 * w.length}u;\nconst uint32_t ppc_vm_words[] = {${w.join(',') || 0}};\n`); }
+    writeFileSync(join(out, 'dol_vm.c'), `#include "runtime.h"\nconst uint32_t ppc_vm_base = 0x${base.toString(16)}u, ppc_vm_size = ${4 * w.length}u;\nconst uint32_t ppc_vm_words[] = {${w.join(',') || 0}};\n`); }
   writeFileSync(join(out, 'dol_table.c'), `#include "runtime.h"\n${list.map((e) => `void ${fname(e)}(CPU *c);`).join('\n')}\nconst DolFn ppc_dol_fns[] = {\n${list.map((e) => `{0x${e.toString(16)}u,${fname(e)}},`).join('\n')}\n};\nconst int ppc_dol_fn_count = ${list.length};\nconst uint32_t ppc_hook_write = 0x${symbols?.match(/^__FileWrite = \.text:0x([0-9A-F]{8});/m)?.[1] ?? '0'}u;\nconst uint32_t ppc_game_info = 0x${object('g_dComIfG_gameInfo')}u, ppc_button_white = 0x${object('fopMsgM_buttonW')}u, ppc_hook_opening = 0x${object('dScnOpen_Execute__FP10dScnOpen_c')}u, ppc_game_hio = 0x${object('g_HIO')}u, ppc_menu_flag = 0x${object('dMenu_menuFlag')}u;\nconst uint32_t ppc_flat_callers[][2] = {${['dMeter_zakoEnemyMove__FP15sub_meter_class', 'dMeter_flyGaugeMove__FP15sub_meter_classUcss', 'dMsg_ScreenDataValueInitTalk__FP13sub_msg_class', 'dMsg_mesgOutPos__FP13sub_msg_class', 'melodyShow__12dMetronome_cFv'].map(range).join('')}{0,0}};
 const uint32_t ppc_hud_draws[] = {${['draw__16dDlst_2DMETER1_cFv', 'draw__16dDlst_2DMETER2_cFv', 'draw__11dMap_2DSQ_cFv', 'draw__18dMap_2DMtMapSpcl_cFv', 'draw__12dMap_2DTri_cFv', 'draw__14dMap_2DPoint_cFv', 'draw__11dMap_2DT2_cFv', 'draw__11dDlst_2DT_cFv', 'draw__12dDlst_2DT2_cFv'].map((n) => `0x${object(n)}u,`).join('')}0xffffffffu};
 ${hooked ? `void ${project}_game(CPU *c); void ${project}(CPU *c) { ww_project(c, ${project}_game); }` : ''}\nconst char ppc_game_id[8] = "${id.replace(/[^A-Z0-9]/g, '')}";\n`);
@@ -86,8 +86,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (!src || !out) { console.error('usage: node tools/native-gen.mjs <disc.rvz | .iso | .ciso | main.dol> <out dir> [--config <tww>/config/GZLE01]'); process.exit(2); }
   const img = openImage(src), { dol, id } = await extractDol(img.slice, img.size), t0 = Date.now();
   if (existsSync(out)) for (const f of readdirSync(out)) if (/^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)) rmSync(join(out, f));   // a previous run's files
-  const vm = id && !config ? await discFile(img, 'vmtext.bin') : null; if (vm) console.log(`vmtext.bin: ${vm.length} bytes, calls from main.dol into it: ${vmCalls(dol, vm).join(' to function starts, ')} elsewhere; starts with ${Buffer.from(vm.subarray(0, 32)).toString('hex')}, at fd28 ${Buffer.from(vm.subarray(0xfd18, 0xfd40)).toString('hex')}`);
-  const r = generate({ dol, vm, out, id: id ?? '', symbols: sym && readFileSync(sym, 'utf8') });
+  const vm = id && !config ? await discFile(img, 'vmtext.bin') : null; const at = vm && vmBase(dol, vm); if (vm) console.log(`vmtext.bin: ${vm.length} bytes at ${at.base.toString(16)}, ${at.hits} of its ${at.calls} calls into main.dol reach a function start`);
+  const r = generate({ dol, vm, base: at?.base, out, id: id ?? '', symbols: sym && readFileSync(sym, 'utf8') });
   console.log(`${id ?? 'dol'}: ${r.functions} functions, ${r.count} insns, ${r.files.length} files, ${Date.now() - t0} ms, unsupported ${[...r.unimpl].map(([o, c]) => `${o}:${c}`).join(' ') || 'none'}`);
   if (id && !config) {                                 // a new game: what is on the disc, by kind (names of code files only)
     const kinds = new Map(); for (const f of await discFiles(img)) { const e = /\.([^./]+)$/.exec(f.path)?.[1].toLowerCase() ?? '-', k = kinds.get(e) ?? [0, 0]; k[0]++; k[1] += f.size; kinds.set(e, k); if (/^(rel|dol|elf|dsp|bin|map|str)$/.test(e) && k[0] <= 12) console.log(`  ${f.path} ${f.size}`); }

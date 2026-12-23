@@ -69,6 +69,11 @@ const poke = (words, base) => words.map((w, k) => `w${x(base + 4 * k)}=${x(w)}`)
   const C = new Asm(0x80003200); C.li(3, 1).blr();
   run('vmtext', { dol: makeDol([[A.base, A.words(), true], [C.base, C.words(), true]], A.base), vm: vb, args: ['p80001000'] }, (r) => r.reason === 'guest entry function returned' && r.r3 === 0x1235 && r.mem[0] === 0x1235 && r.interp === 0);
 }
+{ // functions split in the wrong places (a guessed entry in the middle of a loop) still compute the same
+  const A = new Asm(0x80003100);
+  A.li(3, 0).li(4, 10).label('outer').li(5, 7).label('inner').add(3, 3, 5).label('mid').addi(5, 5, -1).cmpwi(0, 5, 0).bgt(0, 'inner').label('tail').addi(4, 4, -1).cmpwi(0, 4, 0).bgt(0, 'outer').li(6, 0x55).add(3, 3, 6).blr();
+  for (const e of [[], ['mid'], ['inner'], ['tail', 'mid'], ['outer', 'inner', 'mid', 'tail']]) run('split-' + (e.join('-') || 'none'), { dol: makeDol([[A.base, A.words(), true]], A.base), extra: e.map((l) => A.addr(l)) }, (r) => r.reason === 'guest entry function returned' && r.r3 === 280 + 0x55);
+}
 { // interrupts: vector in RAM (interpreted) rfi-jumps into the handler; the handler's rfi (in a callee) returns to the loop
   const V = new Asm(0x80000500); V.X(339, 22, 26, 0).li32(20, 0x80003400).X(467, 20, 26, 0).XL(50, 0, 0, 0);
   const M = new Asm(0x80003100);

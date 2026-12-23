@@ -58,7 +58,8 @@ static const RelModule *rel_by_id[4096];
 static struct { uint32_t secs; } rel_cache[4096];
 static int rel_dirty;
 
-static Fn *vm_fns; static int is_vm(uint32_t a) { return a - ppc_vm_base < ppc_vm_size; }
+static Fn *vm_fns; static uint8_t *vm_ram;                          /* 0x7E000000-0x7FFFFFFF: that code, and what the game keeps beside it */
+static int is_vm(uint32_t a) { return a - ppc_vm_base < ppc_vm_size; }
 static void map_fn(uint32_t a, Fn f) {
   if (is_vm(a)) { if (!vm_fns && !(vm_fns = calloc(ppc_vm_size / 4 + 1, sizeof(Fn)))) abort(); vm_fns[(a - ppc_vm_base) >> 2] = f; return; }
   const uint32_t p = (a & RAM_MASK) >> 12; if (p >= sizeof page / sizeof *page) return;
@@ -153,7 +154,7 @@ static void stray_note(const char *what, uint32_t a, int size, const void *from)
 }
 uint32_t ppc_slow_r(uint32_t a, int size) {
   if (a < 0x02000000) { const uint8_t *p = ppc_mem + a; return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }   /* physical */
-  if (is_vm(a)) { const uint32_t w = ppc_vm_words[(a - ppc_vm_base) >> 2]; return size == 4 ? w : size == 2 ? w >> (16 - 8 * (a & 2)) & 0xffff : w >> (24 - 8 * (a & 3)) & 0xff; }
+  if (vm_ram && a >> 25 == 0x3f) { const uint8_t *p = vm_ram + (a & RAM_MASK); return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }
   if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); return hw_read(a, size); }
   if (a >> 24 == 0xe0) { const uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); return size == 4 ? (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3] : size == 2 ? (uint32_t)p[0] << 8 | p[1] : p[0]; }
   if (a >> 26 != 0x32) stray_note("read", a, size, __builtin_return_address(0));  /* 0xC8: EFB peeks */
@@ -161,6 +162,7 @@ uint32_t ppc_slow_r(uint32_t a, int size) {
 }
 void ppc_slow_w(uint32_t a, int size, uint32_t v) {
   if (a < 0x02000000) { for (int k = 0; k < size; k++) ppc_mem[a + k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
+  if (vm_ram && a >> 25 == 0x3f) { for (int k = 0; k < size; k++) vm_ram[(a & RAM_MASK) + k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
   if (a >> 26 == 0x33) { if ((a & 0xf800) == 0x6800) hw.now = rt_clock(); hw_write(a, size, v); return; }
   if (a >> 24 == 0xe0) { uint8_t *p = ppc_mem + LOCKED + (a & 0x3fff); for (int k = 0; k < size; k++) p[k] = (uint8_t)(v >> (8 * (size - 1 - k))); return; }
   if (a >> 26 != 0x32) stray_note("write", a, size, __builtin_return_address(0));
@@ -288,6 +290,7 @@ void ppc_tick(CPU *c, uint32_t pc) {
 void rt_init(void) {
   if (!ppc_mem && !(ppc_mem = malloc(RAM_MASK + 1u + 64))) { fprintf(stderr, "out of memory\n"); exit(1); }
   memset(ppc_mem, 0, RAM_MASK + 1u + 64);
+  if (ppc_vm_size) { free(vm_ram); if (!(vm_ram = calloc(1, 0x02000000))) { fprintf(stderr, "out of memory\n"); exit(1); } for (uint32_t k = 0; k < ppc_vm_size; k++) vm_ram[(ppc_vm_base + k) & RAM_MASK] = (uint8_t)(ppc_vm_words[k >> 2] >> (24 - 8 * (k & 3))); }
   memset(&cpu, 0, sizeof cpu);
   for (int k = 0; k < ppc_dol_fn_count; k++) {
     const uint32_t a = ppc_dol_fns[k].addr; map_fn(a, ppc_dol_fns[k].fn);

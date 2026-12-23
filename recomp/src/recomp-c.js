@@ -380,7 +380,8 @@ export function emitC(entries, read, { unimpl = new Map(), inText, decodeAt = (p
     const last = insns[insns.length - 1];
     const disp = [...sites].filter((t) => have.has(t)).map((t) => `case ${hex(t)}: c->resume = 0; goto L_${t.toString(16)};`).join(' ');
     const tail = body.some((l) => l.includes('RESUME_')) ? `\n  return;\nRESUME_:\n  switch (c->resume) { ${disp} default: return; }` : '';
-    out.push(`void ${fname(entry)}(CPU *c) {\n${body.join('\n')}\n  (void)0; /* end ${(last ?? entry).toString(16)} */${tail}\n}\n`);
+    const first = insns.length && insns[0] !== entry ? `  goto L_${entry.toString(16)};\n` : '';     // a loop can reach back to code before the entry
+    out.push(`void ${fname(entry)}(CPU *c) {\n${first}${body.join('\n')}\n  (void)0; /* end ${(last ?? entry).toString(16)} */${tail}\n}\n`);
   }
   for (const e of usedExt) protos.push(`void ${fname(e)}(CPU *c);`);
   return { code: `${header}\n${protos.join('\n')}\n\n${out.join('\n')}`, count, unimpl };
