@@ -122,7 +122,7 @@ Same recompiler, C backend: `src/recomp-c.js` (`emitC`, `RT_H` = the `ppc_rt.h` 
 ### Runs on the user's PC (hands-free, reports to D1)
 `tools/pc-run.ps1`: one line in Takumi, `irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex`.
 Downloads pinned Node + zig + the tww function list into `%USERPROFILE%\ww-port`, takes the newest code from this branch, finds
-the disc (game ID GZLE01), generates, builds, runs `game.exe --seconds 30`, and posts each stage to `/__recomp/report`:
+the disc (any Wind Waker region: GZLE01, GZLP01, GZLJ01, D44J01), generates, builds, runs `game.exe --seconds 30`, and posts each stage to `/__recomp/report`:
 read D1 `reports` where kind = `recomp-pc` (`$.stage` = tools/disc/generate/build/run/error/end, `$.text`). `-Watch` (opt-in, 4 h)
 reruns on every new deployed build. Crashes and hangs are reported by the program itself (`native/main.c`).
 

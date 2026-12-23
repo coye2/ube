@@ -42,7 +42,7 @@ typedef struct HW {
   uint32_t vi_line, pe_isr, pe_token, dsp_mail; int dsp_full;
   struct { int running; uint32_t prev, cmd0, got; int64_t need; int frames; struct { uint32_t mail; int irq; } q[256]; unsigned head, tail; } dsp;
   struct { double base, start; int playing, fired; } ai;
-  double next_vi; int vi_on; uint32_t retraces;
+  double next_vi; int vi_on, pal; uint32_t retraces;
   uint64_t fifo_bytes; uint32_t di_reads; uint64_t di_bytes;
   void (*on_console)(char ch);
   void (*on_di)(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar);

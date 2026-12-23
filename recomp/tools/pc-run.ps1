@@ -3,7 +3,7 @@
 # Start it (Takumi or any PowerShell):
 #   irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex
 # With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 30 -Watch
-#   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for one with game ID GZLE01
+#   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for Wind Waker (USA, Europe, Japan)
 #   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 4 hours (off by default)
 # Everything goes in  <your user folder>\ww-port ; delete that folder to remove it. Nothing is installed system-wide.
 # The disc image is only read. No game files leave the PC, only text: progress, errors and the run report.
@@ -64,24 +64,27 @@ function Game-Id([string]$f) {                                            # six 
     $at = 0; if ($m.StartsWith('RVZ')) { $at = 0x58 } elseif ($m -eq 'CISO') { $at = 0x8000 }
     $null = $s.Seek($at, 'Begin'); $null = $s.Read($b, 0, 6); return [Text.Encoding]::ASCII.GetString($b) } finally { $s.Close() }
 }
-function Find-Disc {
-  if ($Disc) { if (-not (Test-Path -LiteralPath $Disc)) { throw 'the file given with -Disc does not exist' }; $f = (Resolve-Path -LiteralPath $Disc).Path; $id = Game-Id $f; if ($id -ne 'GZLE01') { throw "the file given with -Disc has game ID '$id', not GZLE01 (Wind Waker, USA)" }; return $f }
+$Games = @{ GZLE01 = 'USA'; GZLP01 = 'Europe'; GZLJ01 = 'Japan'; D44J01 = 'Japan, demo' }      # versions the function lists cover
+function Find-Disc {                                                       # returns path, game ID
+  if ($Disc) { if (-not (Test-Path -LiteralPath $Disc)) { throw 'the file given with -Disc does not exist' }; $f = (Resolve-Path -LiteralPath $Disc).Path; $id = Game-Id $f; if (-not $Games.ContainsKey($id)) { throw "the file given with -Disc has game ID '$id', which is not a supported version of Wind Waker" }; return @($f, $id) }
   $seen = @()
   foreach ($d in @('Downloads', 'Desktop', 'Documents', 'dev', 'Games' | ForEach-Object { Join-Path $env:USERPROFILE $_ }) + @('C:\games')) {
     if (-not (Test-Path $d)) { continue }
-    foreach ($f in Get-ChildItem $d -Recurse -Depth 4 -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.rvz', '.iso', '.gcm', '.ciso' }) { try { $id = Game-Id $f.FullName; if ($id -eq 'GZLE01') { return $f.FullName }; $seen += $f.Extension } catch {} }
+    foreach ($f in Get-ChildItem $d -Recurse -Depth 4 -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.rvz', '.iso', '.gcm', '.ciso' }) {
+      try { $id = Game-Id $f.FullName; if ($Games.ContainsKey($id)) { return @($f.FullName, $id) }; $seen += "$($f.Extension) with game ID '$($id -replace '[^ -~]', '?')', $($f.Length) bytes" } catch { $seen += "$($f.Extension) that could not be read: $($_.Exception.Message)" } }
   }
-  throw "no Wind Waker (USA, GZLE01) disc image found in Downloads, Desktop, Documents, dev, Games or C:\games ($($seen.Count) other disc images there). Start again with -Disc and its location."
+  throw "no Wind Waker disc image found in Downloads, Desktop, Documents, dev, Games or C:\games. Other disc images there: $(if ($seen) { $seen -join '; ' } else { 'none' }). Start again with -Disc and its location."
 }
 function One-Run {
   $t = Get-Date; $dl = Join-Path $Work 'downloads'; $tools = Join-Path $Work 'tools'; New-Item -ItemType Directory -Force $dl, $tools | Out-Null
-  $node = Join-Path $tools 'node/node.exe'; $zig = Join-Path $tools 'zig/zig.exe'; $cfg = Join-Path $tools 'tww/config/GZLE01'
+  $node = Join-Path $tools 'node/node.exe'; $zig = Join-Path $tools 'zig/zig.exe'
   if (-not (Test-Path $node)) { Send 'tools' 'getting Node'; Get-File $NodeUrl "$dl/node.zip" $NodeSha; Unzip "$dl/node.zip" "$tools/node" }
   if (-not (Test-Path $zig)) { Send 'tools' 'getting the C compiler (zig)'; Get-File $ZigUrl "$dl/zig.zip" $ZigSha; Unzip "$dl/zig.zip" "$tools/zig" @('ziglang/*') }
-  if (-not (Test-Path "$cfg/symbols.txt")) { Send 'tools' 'getting the function list (zeldaret/tww)'; Get-File "https://codeload.github.com/zeldaret/tww/zip/$Tww" "$dl/tww.zip"; Unzip "$dl/tww.zip" "$tools/tww" @("tww-$Tww/config/GZLE01/*") }
+  $img, $id = Find-Disc; Send 'disc' ("found a $([IO.Path]::GetExtension($img)) of Wind Waker ($($Games[$id]), $id), {0:N0} MB" -f ((Get-Item -LiteralPath $img).Length / 1MB))
+  $cfg = Join-Path $tools "tww-$id/config/$id"
+  if (-not (Test-Path "$cfg/symbols.txt")) { Send 'tools' "getting the function list for $id (zeldaret/tww)"; Get-File "https://codeload.github.com/zeldaret/tww/zip/$Tww" "$dl/tww.zip"; Unzip "$dl/tww.zip" "$tools/tww-$id" @("tww-$Tww/config/$id/*") }
   Get-File $Code "$dl/code.zip"; Unzip "$dl/code.zip" "$Work/code" @('ube-recomp/recomp/*')
   $rc = Join-Path $Work 'code/recomp'; $gen = Join-Path $Work 'gen'; $bld = Join-Path $Work 'build'; $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $Work 'zig-cache'; $env:ZIG_LOCAL_CACHE_DIR = $env:ZIG_GLOBAL_CACHE_DIR
-  $img = Find-Disc; Send 'disc' ("found a $([IO.Path]::GetExtension($img)) of Wind Waker, {0:N0} MB" -f ((Get-Item -LiteralPath $img).Length / 1MB))
   $o = Join-Path $Work 'gen.log'; $r = Exec $node @("$rc/tools/native-gen.mjs", $img, $gen, '--config', $cfg) $o
   if ($r -ne 0) { throw "generating C failed (exit $r):`n$(Tail $o)`n$(Tail "$o.err")" }
   Send 'generate' ("{0:N0} s`n$(Tail $o)" -f ((Get-Date) - $t).TotalSeconds)

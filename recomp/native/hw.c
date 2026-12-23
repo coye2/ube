@@ -164,7 +164,7 @@ void hw_write(uint32_t a, int size, uint32_t v) {
   else if (r == 0x5028 && low) aram_dma(nw);
 }
 void hw_update(void) {
-  const double now = hw.now, f = 1000.0 / 60;
+  const double now = hw.now, f = hw.pal && ((R(0x2000) >> 8) & 3) == 1 ? 1000.0 / 50 : 1000.0 / 60;   /* VI DCR format 1 = PAL 50 Hz */
   if (!hw.vi_on) { hw.vi_on = 1; hw.next_vi = now; }
   if (now < hw.next_vi) return;
   hw.next_vi += f; if (now > hw.next_vi + 100) hw.next_vi = now + f;

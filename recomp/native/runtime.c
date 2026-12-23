@@ -276,7 +276,8 @@ int rt_boot(Disc *disc, uint32_t *entry, char *err, size_t errn) {
   if (!ok) { snprintf(err, errn, "the disc's main.dol looks damaged"); return 0; }
   ST32(0x80000020, 0x0d15ea5e); ST32(0x80000024, 1); ST32(0x80000028, 0x01800000); ST32(0x8000002c, 3);
   ST32(0x800000f8, 162000000); ST32(0x800000fc, 486000000);             /* bus / CPU clock */
-  ST32(0x800000cc, 0); ST32(0x800000d0, 0x01000000);                    /* NTSC, 16 MiB ARAM */
+  hw.pal = h[3] == 'P';                                               /* game ID region: European discs boot in PAL */
+  ST32(0x800000cc, hw.pal); ST32(0x800000d0, 0x01000000);               /* video mode, 16 MiB ARAM */
   const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t hi = 0x81800000;
   if (fs && room < 0x400000) { hi = (0x81800000 - room - 0x20) & ~31u; disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, room); }
   ST32(0x80000034, hi);
