@@ -8,6 +8,7 @@
 typedef struct { uint32_t addr; void (*fn)(CPU *); } DolFn;
 extern const DolFn ppc_dol_fns[];
 extern const int ppc_dol_fn_count;
+extern const uint32_t ppc_hook_write;                                     /* address of __FileWrite when the symbols name it, else 0 */
 typedef struct { uint32_t off; void (*fn)(CPU *); } RelFn;
 typedef struct { uint32_t id, text_section, text_size, count; const RelFn *fns; const char *name; } RelModule;
 extern const RelModule ppc_rel_modules[];

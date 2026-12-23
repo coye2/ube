@@ -110,6 +110,9 @@ static uint32_t trail[16]; static unsigned ntrail;
 void ppc_call(CPU *c, uint32_t target) {
   uint32_t a = norm(target);
   trail[ntrail++ & 15] = a;
+  if (a == ppc_hook_write && a && hw.on_console) {                     /* the C library's output routine: (file, text, &length) = OSReport / OSPanic text */
+    const uint32_t s = c->r[4], n = LD32(c->r[5]); if (is_ram(s) && n < 4096) for (uint32_t k = 0; k < n; k++) hw.on_console((char)LD8(s + k));
+  }
   const Fn f = lookup(a);
   if (f) { f(c); return; }
   /* REL code reached by its generated address in the middle of a function: interpret it where it is loaded */
@@ -291,6 +294,7 @@ int rt_boot(Disc *disc, uint32_t *entry, char *err, size_t errn) {
   const uint32_t fo = be32(h + 0x424), fs = be32(h + 0x428), fm = be32(h + 0x42c), room = fs > fm ? fs : fm; uint32_t hi = 0x81800000;
   if (fs && room < 0x400000) { hi = (0x81800000 - room - 0x20) & ~31u; disc_read(disc, fo, fs, ppc_mem + PHYS(hi)); ST32(0x80000038, hi); ST32(0x8000003c, room); }
   ST32(0x80000034, hi);
+  if (hw.pal) hw.regs[0x2000 >> 2] = 0x0101;                         /* the boot ROM leaves VI running in PAL; with VI off, VIInit falls back to NTSC and the game panics */
   cpu.msr = 0x2032;                                                  /* FP available, MMU on, recoverable */
   return 1;
 }
