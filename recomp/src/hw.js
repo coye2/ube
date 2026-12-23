@@ -330,6 +330,7 @@ export class Hardware {
 function defaultSram() {
   const s = new Uint8Array(64), dv = new DataView(s.buffer);
   s[0x12] = 0; s[0x13] = 0x2c;             // language (0 English ... 4 Italian), flags 0x2c (progressive off, stereo)
+  s[0x3a] = s[0x3b] = 0xff;                // checksum of the memory cards' (all-zero) flash IDs
   let sum = 0, inv = 0;
   for (let i = 0x0c; i < 0x14; i += 2) { const w = dv.getUint16(i); sum = (sum + w) & 0xffff; inv = (inv + (~w & 0xffff)) & 0xffff; }
   dv.setUint16(0, sum); dv.setUint16(2, inv);

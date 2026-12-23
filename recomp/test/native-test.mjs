@@ -7,7 +7,7 @@ import { generate } from '../tools/native-gen.mjs';
 import { writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 const root = new URL('..', import.meta.url).pathname, work = root + '.cfuzz/native/', [CC, ...CCA] = (process.env.CC ?? 'gcc').split(' '), RUN = process.env.RUN ? [process.env.RUN] : [];
-const RT = ['runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((f) => root + 'native/' + f);
+const RT = ['runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'card.c', 'zelda_ucode.c', 'gx.c', 'disc.c', 'rvz.c', 'third_party/zstddeclib.c'].map((f) => root + 'native/' + f);
 const HARNESS = `#include "runtime.h"
 #include <stdlib.h>
 static void sc(CPU *c) { rt_stop("guest sc"); }

@@ -23,6 +23,7 @@ void hw_init(Disc *disc) {
   uint8_t *s = hw.sram; s[0x12] = 0; s[0x13] = 0x2c;   /* language: 0 English, 1 German, 2 French, 3 Spanish, 4 Italian, 5 Dutch */
   uint32_t sum = 0, inv = 0;
   for (int i = 0x0c; i < 0x14; i += 2) { uint32_t w = s[i] << 8 | s[i + 1]; sum += w; inv += ~w & 0xffff; }
+  s[0x3a] = s[0x3b] = 0xff;                                                                        /* checksum of the memory cards' (all-zero) flash IDs */
   s[0] = (uint8_t)(sum >> 8); s[1] = (uint8_t)sum; s[2] = (uint8_t)(inv >> 8); s[3] = (uint8_t)inv;
 }
 
@@ -34,12 +35,14 @@ static void dsp_next(void) {
   if (hw.dsp.q[k].irq) R(0x5008) |= 0x80;
 }
 static void dsp_send(uint32_t mail, int irq) { const unsigned k = hw.dsp.tail++ & 255; hw.dsp.q[k].mail = mail; hw.dsp.q[k].irq = irq; if (!hw.dsp_full) dsp_next(); }
+void hw_dsp_mail(uint32_t mail, int irq) { dsp_send(mail, irq); }
 static void dsp_reply(uint32_t mail) { dsp_send(0xdcd10004, 1); dsp_send(mail, 0); }
 static void dsp_recv(uint32_t m) {
   if (!hw.dsp.running) {
-    if (hw.dsp.prev == 0x80f3d001) { hw.dsp.running = 1; hw.dsp.need = -1; dsp_send(0xdcd10000, 1); dsp_send(0xf3551111, 0); }
+    if (hw.dsp.prev == 0x80f3d001) { hw.dsp.running = 1; hw.dsp.need = -1; dsp_send(0xdcd10000, 1); dsp_send(0xf3551111, 0); if (hw.snd) zelda_reset(); }
     hw.dsp.prev = m; return;
   }
+  if (hw.snd) { zelda_mail(m); return; }
   if (hw.dsp.need < 0) { if (m >= 0x100) return; hw.dsp.need = m ? m : 1; hw.dsp.got = 0; return; }   /* word count, then the words */
   if (hw.dsp.got++ == 0) hw.dsp.cmd0 = m;
   if (hw.dsp.got < hw.dsp.need) return;
@@ -73,11 +76,12 @@ static uint8_t ipl_byte(int c, uint8_t in) {
   if (addr == 0x800400 && wr && in && hw.on_console) hw.on_console((char)in);
   return 0;
 }
-static uint8_t exi_byte(int c, uint8_t in) { return c == 0 && hw.exi[0].dev == 1 ? ipl_byte(0, in) : 0; }
+static uint8_t exi_byte(int c, uint8_t in) { return c == 0 && hw.exi[0].dev == 1 ? ipl_byte(0, in) : c == 0 && hw.exi[0].dev == 0 && card_present() ? card_byte(in) : 0; }
 static void exi_write(uint32_t r, uint32_t nw, uint32_t old) {
   const int c = (int)((r - 0x6800) / 0x14); const uint32_t base = 0x6800 + c * 0x14, reg = r - base;
   if (reg == 0) {
     const int cs = (nw >> 7) & 7, dev = cs & 1 ? 0 : cs & 2 ? 1 : cs & 4 ? 2 : -1;
+    if (c == 0 && dev != hw.exi[0].dev && card_present()) { if (hw.exi[0].dev == 0) card_select(0); if (dev == 0) card_select(1); }
     if (dev != hw.exi[c].dev) { hw.exi[c].dev = dev; hw.exi[c].cursor = hw.exi[c].cmd = 0; }
     R(r) = (nw & ~0x180au) | (old & 0x80a & ~nw);
   } else if (reg == 0xc && (nw & 1)) {
@@ -151,6 +155,14 @@ static uint32_t cause(void) {
   const uint32_t d = R(0x5008); if ((d & 0x180) == 0x180 || (d & 0x60) == 0x60 || (d & 0x18) == 0x18) c |= INT_DSP;
   return c;
 }
+/* ---- AI DMA: plays 32-byte blocks of 8 stereo samples; the interrupt comes when a buffer starts, so the game can set the next one ---- */
+static uint32_t dma_rate(void) { return R(0x6c00) & 0x40 ? 32000 : 48000; }
+static void dma_start(double t) {
+  hw.dma.at = R(0x5030) & 0x01ffffe0; hw.dma.blocks = R(0x5034) & 0x7fff; hw.dma.end = t + hw.dma.blocks * 8000.0 / dma_rate(); hw.dma.buffers++;
+  if (hw.on_audio && hw.dma.blocks && hw.dma.at + hw.dma.blocks * 32 <= RAM_MASK + 1u) hw.on_audio(ppc_mem + hw.dma.at, hw.dma.blocks * 8, dma_rate());
+  R(0x5008) |= 8;
+}
+double hw_next(void) { double t = hw.next_vi; if (hw.dma.on && hw.dma.end < t) t = hw.dma.end; return t; }
 uint32_t hw_pending(void) { return cause() & R(0x3004); }
 
 uint32_t hw_read(uint32_t a, int size) {
@@ -169,6 +181,8 @@ uint32_t hw_read(uint32_t a, int size) {
     case 0x5014: w |= 1; break;                                                                     /* ARAM ready */
     case 0x5004: w = hw.dsp_full ? hw.dsp_mail : 0; break;
     case 0x5000: w = 0; break;
+    case 0x5038: if (hw.dma.on) { const double left = (hw.dma.end - hw.now) * dma_rate() / 8000; w = (w & 0xffff0000) | (left > 0 ? (uint32_t)left : 0); } break;
+    case 0x6800: if (card_present()) w |= 0x1000; break;                                            /* something is plugged into slot A */
     default: break;
   }
   if (r == 0x5004 && (size == 4 || (size == 2 && (a & 2)))) { hw.dsp_full = 0; dsp_next(); }            /* the low half pops the mail */
@@ -189,17 +203,20 @@ void hw_write(uint32_t a, int size, uint32_t v) {
   else if (r == 0x601c) di_write(nw);
   else if (r == 0x6000) R(r) = (old & ~(nw & 0x54)) | (nw & 0x2a);
   else if (r == 0x5008) dsp_cr(old);
+  else if (r == 0x5034 && low && hw.snd) { const int on = nw >> 15 & 1; if (on && !hw.dma.on) dma_start(hw.now); hw.dma.on = on; }
   else if (r == 0x5028 && low) aram_dma(nw);
   else if (r == 0x6434) si_com(nw, old);
   else if (r == 0x6438) R(r) = old & ~(nw & 0x0f0f0f0f);
 }
 void hw_update(void) {
   const double now = hw.now, f = hw.pal && ((R(0x2000) >> 8) & 3) == 1 ? 1000.0 / 50 : 1000.0 / 60;   /* VI DCR format 1 = PAL 50 Hz */
+  if (card_present() && card_irq()) R(0x6800) |= 2;
+  if (hw.dma.on && now >= hw.dma.end && !(R(0x5008) & 8)) dma_start(now > hw.dma.end + 100 ? now : hw.dma.end);
   if (!hw.vi_on) { hw.vi_on = 1; hw.next_vi = now; }
   if (now < hw.next_vi) return;
   hw.next_vi += f; if (now > hw.next_vi + 100) hw.next_vi = now + f;
   hw.retraces++;
-  if (hw.dsp.frames > 0) { hw.dsp.frames--; dsp_reply(0xf355ff00); }
+  if (!hw.snd && hw.dsp.frames > 0) { hw.dsp.frames--; dsp_reply(0xf355ff00); }
   const uint32_t cr = R(0x6c00);
   if ((cr & 0x10) && hw.ai.playing) { const uint32_t n = ai_count(), it = R(0x6c0c); if (n >= it && !hw.ai.fired) { hw.ai.fired = 1; R(0x6c00) = cr | 8; } else if (n < it) hw.ai.fired = 0; }
   for (int k = 0; k < 4; k++) if (R(0x2030 + 4 * k) & 0x10000000) R(0x2030 + 4 * k) |= 0x80000000;

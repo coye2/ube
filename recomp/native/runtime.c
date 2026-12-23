@@ -40,7 +40,11 @@ static double host_ms(void) {
   struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
 #endif
 }
-double rt_clock(void) { return rt.virtual_ms > 0 ? vnow : host_ms() - t_start; }
+static double speed = 1, sp_host, sp_guest;                              /* guest clock = sp_guest + (host - sp_host) * speed */
+double rt_clock(void) { return rt.virtual_ms > 0 ? vnow : sp_guest + (host_ms() - t_start - sp_host) * speed; }
+double rt_host(void) { return host_ms() - t_start; }
+void rt_speed(double s) { sp_guest = rt_clock(); sp_host = host_ms() - t_start; speed = s; }
+void rt_forget(double host) { sp_host += host; }                           /* takes a stop of this many host ms out of the guest clock */
 static double timebase(void) { return rt_clock() * 40500.0; }      /* 40.5 MHz: bus clock / 4 */
 uint32_t ppc_mftb(CPU *c, uint32_t spr) {
   (void)c; if (rt.virtual_ms > 0) vnow += 0.0005;
@@ -240,7 +244,7 @@ void ppc_tick(CPU *c, uint32_t pc) {
   if (hw_pending()) { exception(c, 0x500, pc); return; }
   if (ram32(OS_THREADS) && !ram32(OS_THREAD)) {                      /* no thread is runnable: nothing happens before the next event */
     rt.idle++;
-    double next = hw.next_vi; if (dec_at / 40500.0 < next) next = dec_at / 40500.0;
+    double next = hw_next(); if (dec_at / 40500.0 < next) next = dec_at / 40500.0;
     const double wait = next - hw.now;
     if (wait > 0) {
       if (rt.virtual_ms > 0) vnow = next;

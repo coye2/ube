@@ -5,7 +5,9 @@
 #include <aurora/texture.hpp>
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/vi.h>
+#include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
 #include <algorithm>
 #include <chrono>
@@ -65,6 +67,23 @@ int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*lo
 }
 void view_commands(const void *data, uint32_t n) { if (s_frame) GXCallDisplayList(data, n); }
 void view_sync(void) { if (s_frame) AuroraGXSync(); }
+/* Sound. The game's clock and the sound card's differ slightly, so the stream is played up to 0.5% faster or slower to keep about 60 ms queued. */
+static SDL_AudioStream *s_audio; static uint32_t s_rate, s_gaps; static bool s_no_audio; float view_volume = 1;
+void view_audio(const int16_t *lr, uint32_t frames, uint32_t rate) {
+  if (s_no_audio || !frames) return;
+  if (!s_audio || rate != s_rate) {
+    if (s_audio) { SDL_DestroyAudioStream(s_audio); s_audio = nullptr; }
+    const SDL_AudioSpec spec{SDL_AUDIO_S16LE, 2, (int)rate};
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO) || !(s_audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr))) { s_no_audio = true; if (s_log) s_log(2, (std::string("no sound: ") + SDL_GetError()).c_str()); return; }
+    s_rate = rate; SDL_ResumeAudioStreamDevice(s_audio);
+  }
+  const int queued = SDL_GetAudioStreamQueued(s_audio) / 4, want = (int)rate * 60 / 1000;
+  if (queued > want * 5) { SDL_ClearAudioStream(s_audio); return; }                           /* far ahead (after a stall): drop */
+  if (!queued) { s_gaps++; const std::vector<int16_t> quiet((size_t)want * 2); SDL_PutAudioStreamData(s_audio, quiet.data(), (int)(quiet.size() * 2)); }
+  SDL_SetAudioStreamGain(s_audio, view_volume); SDL_SetAudioStreamFrequencyRatio(s_audio, 1.0f + std::clamp((float)(queued - want) / (float)want * 0.005f, -0.005f, 0.005f));
+  SDL_PutAudioStreamData(s_audio, lr, (int)(frames * 4));
+}
+uint32_t view_audio_gaps(void) { return s_gaps; }
 int view_textures(const char *dir) {
   try {
     const std::filesystem::path p(dir);

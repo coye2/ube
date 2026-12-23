@@ -45,6 +45,9 @@ typedef struct HW {
   struct { double base, start; int playing, fired; } ai;
   double next_vi; int vi_on, pal; uint32_t retraces;
   struct { uint32_t b, sx, sy, cx, cy, l, r; } pad;                     /* controller 1: PAD button bits, sticks 0-255 (128 = centre), triggers */
+  int snd;                                                              /* 1 = the real sound program (zelda_ucode.c) and AI DMA; 0 = only its acknowledgements */
+  struct { int on; uint32_t at, blocks; double end; uint32_t buffers; } dma;   /* AI DMA: the buffer being played and when it ends */
+  void (*on_audio)(const uint8_t *be, uint32_t frames, uint32_t rate);  /* every buffer as it starts: big-endian 16-bit pairs, right then left */
   uint64_t fifo_bytes; uint32_t di_reads; uint64_t di_bytes;
   void (*on_console)(char ch);
   void (*on_di)(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar);
@@ -56,6 +59,23 @@ uint32_t hw_read(uint32_t a, int size);
 void hw_write(uint32_t a, int size, uint32_t v);
 void hw_update(void);                                                   /* video retrace, audio frame; uses hw.now */
 uint32_t hw_pending(void);
+void hw_dsp_mail(uint32_t mail, int irq);
+double hw_next(void);                                                   /* when the next device event is due */
+
+/* ---- zelda_ucode.c: the sound program ---- */
+typedef struct { uint64_t frames, voices, sources; uint32_t unknown, halted; } ZeldaStats;
+extern ZeldaStats zelda_stats;
+void zelda_reset(void);
+void zelda_mail(uint32_t mail);
+
+/* ---- card.c: memory card in slot A ---- */
+typedef struct { int on; uint32_t reads, writes, erases, failed; } CardStats;
+extern CardStats card_stats;
+int card_open(const char *path, uint64_t time);                         /* creates a formatted card when there is no file */
+int card_present(void);
+void card_select(int on);
+uint8_t card_byte(uint8_t in);
+int card_irq(void);                                                     /* 1 = an erase or write just finished */
 
 /* ---- runtime.c ---- */
 typedef struct RT {
@@ -76,4 +96,7 @@ void rt_run(uint32_t entry);                                            /* retur
 void rt_stop(const char *fmt, ...);                                     /* from guest context: ends rt_run, does not return */
 void rt_report(FILE *f);
 void rt_where(const void *p, char *out, size_t n);
-double rt_clock(void);
+double rt_clock(void);                                                 /* guest time, ms */
+double rt_host(void);                                                  /* real time since the start, ms */
+void rt_speed(double times);                                            /* fast forward */
+void rt_forget(double host_ms);

@@ -5,6 +5,7 @@
 #include "gxa.h"
 #include "view.h"
 #include <stdlib.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -17,17 +18,17 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 
 /* ---- picture and input ---- */
 static struct { int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
-  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); int (*textures)(const char *); void (*pad)(uint32_t *); void (*close)(void); } view;
+  int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); int (*textures)(const char *); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
 static struct { double at; const char *file; } shots[16]; static int nshots; static double autoplay; static const char *textures;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
-  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.textures = view_textures; view.pad = view_pad; view.close = view_close; return 1;
+  view.open = view_open; view.commands = view_commands; view.sync = view_sync; view.before_copy = view_before_copy; view.frame = view_frame; view.shot = view_shot; view.textures = view_textures; view.audio = view_audio; view.audio_gaps = view_audio_gaps; view.pad = view_pad; view.close = view_close; return 1;
 #elif defined _WIN32
   HMODULE m = LoadLibraryA("view.dll"); if (!m) { fprintf(stderr, "view.dll does not load (error %lu)\n", GetLastError()); return 0; }
 #define GET(n) if (!(view.n = (void *)GetProcAddress(m, "view_" #n))) { fprintf(stderr, "view.dll is too old\n"); return 0; }
-  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(textures) GET(pad) GET(close) return 1;
+  GET(open) GET(commands) GET(sync) GET(before_copy) GET(frame) GET(shot) GET(textures) GET(audio) GET(audio_gaps) GET(pad) GET(close) return 1;
 #else
   return 0;
 #endif
@@ -41,11 +42,23 @@ static void on_frame(uint32_t w, uint32_t h) {
   if (autoplay > 0 && t >= autoplay * 1000) { const unsigned k = (unsigned)(t - autoplay * 1000), n = k / 1500; if (k % 1500 < 200) hw.pad.b |= n % 3 ? 0x100 : 0x1000; }   /* tests: taps Start, A, A, ... */
 }
 
+/* ---- sound ---- */
+static struct { double sum; uint64_t n; int peak; uint32_t clipped; } snd;
+static void on_audio(const uint8_t *be, uint32_t frames, uint32_t rate) {
+  static int16_t lr[2 * 8192]; if (frames > 8192) frames = 8192;
+  for (uint32_t i = 0; i < frames; i++) for (int c = 0; c < 2; c++) {
+    const int v = (int16_t)(be[4 * i + 2 * (1 - c)] << 8 | be[4 * i + 2 * (1 - c) + 1]); lr[2 * i + c] = (int16_t)v;
+    snd.sum += (double)v * v; snd.n++; if (abs(v) > snd.peak) snd.peak = abs(v); snd.clipped += abs(v) >= 32767;
+  }
+  if (viewing == 1) view.audio(lr, frames, rate);
+}
+
 static int next_line;
 static int poll(void) {
   const double t = rt_clock();
   if (t >= next_line * 1000.0) {
     if (viewing) { fprintf(stderr, "%3d s: %u frames shown, slowest %.0f ms | ", next_line, shown, worst_ms); worst_ms = 0; }
+    if (hw.snd) { fprintf(stderr, "sound %.0f peak %d clipped %u, %llu voices | ", snd.n ? sqrt(snd.sum / (double)snd.n) : 0, snd.peak, snd.clipped, (unsigned long long)zelda_stats.voices); memset(&snd, 0, sizeof snd); zelda_stats.voices = 0; }
     fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
     next_line = (int)(t / 1000) + 1;
@@ -55,6 +68,8 @@ static int poll(void) {
 static void finish(int code) {
   static int once; if (once++) return;
   fflush(stdout); rt_report(stderr);
+  if (hw.snd) fprintf(stderr, "sound: %llu frames, %u buffers, sources %llx, %u unknown, halted by %08x, %u gaps\n", (unsigned long long)zelda_stats.frames, hw.dma.buffers, (unsigned long long)zelda_stats.sources, zelda_stats.unknown, zelda_stats.halted, viewing ? view.audio_gaps() : 0);
+  if (card_stats.on) fprintf(stderr, "memory card: %u pages read, %u written, %u sectors erased, %u file errors\n", card_stats.reads, card_stats.writes, card_stats.erases, card_stats.failed);
   fprintf(stderr, "last disc commands:\n");
   for (unsigned k = ndi > 24 ? ndi - 24 : 0; k < ndi; k++) fprintf(stderr, "  %08x offset %llx length %x -> %08x\n", di[k % 24].cmd, (unsigned long long)di[k % 24].off, di[k % 24].len, di[k % 24].mar);
   fflush(stderr); if (code) _exit(code);
@@ -81,13 +96,15 @@ static void on_signal(int s) { snprintf(rt.reason, sizeof rt.reason, s == SIGALR
 static void guards(void) { signal(SIGSEGV, on_signal); signal(SIGILL, on_signal); signal(SIGFPE, on_signal); signal(SIGALRM, on_signal); if (grace_s) alarm(grace_s); }
 #endif
 int main(int argc, char **argv) {
-  const char *path = NULL; char err[256]; uint32_t entry;
+  const char *path = NULL, *card = NULL; int sound = 1; char err[256]; uint32_t entry;
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--seconds") && k + 1 < argc) rt.limit_ms = atof(argv[++k]) * 1000;
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
     else if (!strcmp(argv[k], "--window")) viewing = 1;
     else if (!strcmp(argv[k], "--headless")) viewing = 2;
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
+    else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
+    else if (!strcmp(argv[k], "--no-sound")) sound = 0;
     else if (!strcmp(argv[k], "--textures") && k + 1 < argc) textures = argv[++k];
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
     else path = argv[k];
@@ -96,6 +113,7 @@ int main(int argc, char **argv) {
   Disc *d = disc_open(path, err, sizeof err);
   if (!d) { fprintf(stderr, "%s\n", err); return 1; }
   rt_init(); hw_init(d); hw.on_console = console; hw.on_di = on_di; rt.on_poll = poll;
+  hw.snd = sound; hw.on_audio = on_audio; if (card) card_open(card, ((uint64_t)time(NULL) - 946684800u) * 40500000u);
   if (!rt_boot(d, &entry, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
   guards();
