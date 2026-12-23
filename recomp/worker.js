@@ -60,7 +60,7 @@ self.onmessage = async ({ data }) => {
       post({ status: `Booting ${name} for ${SECONDS} seconds${threads ? '' : ' (single thread: page is not cross-origin isolated)'}…` });
       await setupLowMemory(rt, disc, header);
       if (threads) {
-        if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 2400);
+        if (data.capture) rt.hw.gx.armCapture(data.captureAt ?? 900);
         probe = await runThreaded(rt, info.entry, { seconds: data.capture ? 90 : SECONDS, file, stopWhen: data.capture ? () => rt.hw.gx.cap[0] === 3 : null,
           spawn: () => new Worker(new URL('./thread-worker.js', import.meta.url), { type: 'module' }) });
       } else {
