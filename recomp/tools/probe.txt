@@ -1,7 +1,9 @@
 only
-asm 7f00daf8 330
-calls 7f00daf8
-asm 7f0c57d4,7f0b0870 90
-calls 7f0c57d4
-calls 7f0b0870
-list 7f00c800 7f00f000
+calls 7f0c5730
+asm 7f0c5730 40
+asm 7f0c647c 160
+calls 7f0c647c
+list 7f0c5000 7f0c6b00
+asm 7f0c52e8,7f0c538c,7f0c50ac,7f0c5124 90
+asm 7f03e5c4 312
+strings \.trb$|entities
