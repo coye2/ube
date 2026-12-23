@@ -211,7 +211,7 @@ static void collect() {
   }
 }
 namespace aurora::gfx { void shutdown_pipeline_cache(); namespace render_worker { void synchronize(); } }
-static const char *const APP_ID = "";                                       /* Magma's own Discord application; until there is one, the one typed into the settings */
+static const char *const APP_ID = "1585418142044397772";                    /* Magma's own Discord application (public, not a secret); discord_id= in the settings replaces it */
 std::string discord_id() { return APP_ID; }
 extern "C" {
 int view_open(const char *title, uint32_t w, uint32_t h, int headless, void (*log)(int, const char *)) {
