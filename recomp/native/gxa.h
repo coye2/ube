@@ -17,6 +17,7 @@ void gxa_flush(void);
 extern float gxa_wide; extern int gxa_edge;
 extern int gxa_backdrop;                             /* 1 = this frame's 3D drawing is only a backdrop that does not reach the sides of the wider picture (menus) */
 extern float gxa_zoom;                               /* how much the game's camera is zoomed at the moment, so that this can be told */
+int gxa_seen(const char *file);                       /* write every new texture the game draws with to this file (added to at its end), for tools/hd-pack.mjs */
 extern int gxa_corners;                              /* 1 = in levels, flat drawing in the corners goes to the sides (for games without gxa_edge's hook) */
 extern int gxa_3d;                                   /* 1 = 3D drawing on the whole screen gets the wider view here too (the game's own camera stays 4:3) */
 extern int gxa_skip;                                                    /* 1 = leave out all drawing (fast forward); state and copies still go through */

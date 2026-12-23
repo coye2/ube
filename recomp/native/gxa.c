@@ -83,8 +83,29 @@ static uint32_t level_size(uint32_t fmt, uint32_t w, uint32_t h) {
   if (!bw[fmt]) return 0;
   return (w + bw[fmt] - 1) / bw[fmt] * ((h + bh[fmt] - 1) / bh[fmt]) * (fmt == 6 ? 64 : 32);
 }
+/* textures seen, for the HD pack maker: records of {length, BTI header with this texture's key in its unused bytes 0x10-0x17, palette, data} */
+static FILE *seen_f; static uint64_t *seen_keys; static struct { uint32_t addr, n; } seen_at[4096]; static uint32_t seen_n;
+static int seen_add(uint64_t k) { if (!k) k = 1; uint32_t i = (uint32_t)(k * 0x9e3779b97f4a7c15ull >> 48); while (seen_keys[i]) { if (seen_keys[i] == k) return 0; i = (i + 1) & 0xffff; } if (seen_n >= 50000) return 0; seen_keys[i] = k; seen_n++; return 1; }
+int gxa_seen(const char *file) {
+  if (!(seen_keys = calloc(65536, sizeof *seen_keys))) return 0;
+  FILE *f = fopen(file, "rb"); long good = 0, end = 0;
+  if (f) { uint8_t h[0x24]; fseek(f, 0, SEEK_END); end = ftell(f); fseek(f, 0, SEEK_SET);
+    while (fread(h, 1, sizeof h, f) == sizeof h) { const long n = (long)(h[0] << 24 | h[1] << 16 | h[2] << 8 | h[3]); if (n < 0x20 || n > 1 << 24 || good + 4 + n > end) break; uint64_t k; memcpy(&k, h + 0x14, 8); seen_add(k); good += 4 + n; if (fseek(f, good, SEEK_SET)) break; }
+    fclose(f); }
+  seen_f = fopen(file, good && good == end ? "ab" : "wb"); if (good != end) { memset(seen_keys, 0, 65536 * sizeof *seen_keys); seen_n = 0; }   /* cut off by a crash: starts over */
+  fprintf(stderr, "textures seen before: %u\n", seen_n); return seen_f != NULL;
+}
+static void seen_texture(uint32_t a, uint32_t w, uint32_t h, uint32_t fmt, uint32_t levels, uint32_t size, uint32_t m0, uint64_t key, const uint8_t *pal, uint32_t npal, uint32_t palfmt) {
+  if (w < 8 || h < 8 || w > 1024 || h > 1024) return;
+  for (int k = 0; k < ncopies; k++) if (copies[k].addr == a) return;                       /* a copy of the screen */
+  if (!seen_add(key)) return;
+  const uint32_t s = (a >> 5) * 2654435761u >> 20; if (seen_at[s].addr != a) { seen_at[s].addr = a; seen_at[s].n = 0; } if (++seen_at[s].n > 40) return;   /* a picture made anew all the time */
+  const uint32_t at = 0x20 + ((npal * 2 + 31) & ~31u), n = at + size; uint8_t hd[0x24] = { n >> 24, n >> 16, n >> 8, n, fmt, 1, w >> 8, w, h >> 8, h, m0 & 3, m0 >> 2 & 3, npal > 0, palfmt, npal >> 8, npal, 0, 0, 0, 0x20 };
+  memcpy(hd + 0x14, &key, 8); hd[0x1c] = levels; hd[0x20] = at >> 24; hd[0x21] = at >> 16; hd[0x22] = at >> 8; hd[0x23] = at; static const uint8_t zero[32];
+  fwrite(hd, 1, sizeof hd, seen_f); if (npal) { fwrite(pal, 1, npal * 2, seen_f); fwrite(zero, 1, at - 0x20 - npal * 2, seen_f); } fwrite(ppc_mem + a, 1, size, seen_f); fflush(seen_f);
+}
 static void drop_copy(int k) { ext(A_DESTROY_COPY); p64((uint64_t)(uintptr_t)(ppc_mem + copies[k].addr)); copies[k] = copies[--ncopies]; }
-static void bind_texture(int i) {
+static void bind_texture(int i, int lookup) {                                /* lookup: used to shift other textures, not a picture */
   const uint32_t b = (i < 4 ? 0x80u : 0xa0u) + (i & 3), m0 = bp[b], m1 = bp[b + 4], i0 = bp[b + 8], a = (bp[b + 0x14] & 0xffffff) << 5 & RAM_MASK;
   const uint32_t w = (i0 & 0x3ff) + 1, h = (i0 >> 10 & 0x3ff) + 1, fmt = i0 >> 20 & 15; const int mips = (m0 >> 5 & 3) != 0;
   uint32_t size = 0, lw = w, lh = h, levels = mips ? ((m1 >> 8 & 0xff) + 15) / 16 + 1 : 1;
@@ -92,7 +113,7 @@ static void bind_texture(int i) {
   if (!size || !a || size > RAMSIZE - a) return;
   for (int k = 0; k < ncopies; k++) if (copies[k].addr == a) { if (cached_hash(a, copies[k].size) != copies[k].h) drop_copy(k); break; }   /* the CPU has overwritten a screen copy */
   uint64_t content = cached_hash(a, size), id = ((uint64_t)a << 32 | (i0 & 0xffffff)) * 0x9e3779b97f4a7c15ull ^ (uint64_t)levels << 7;
-  const int ci = fmt >= 8 && fmt <= 10;
+  const int ci = fmt >= 8 && fmt <= 10; uint64_t key = (content ^ i0) * 0x9e3779b97f4a7c15ull ^ levels; const uint8_t *seen_pal = NULL; uint32_t seen_npal = 0, seen_pf = 0;
   if (ci) {
     const uint32_t t = bp[b + 0x18], slot = t & 0x3ff, tf = t >> 10 & 3, off = 0x80000 + (slot << 9);
     uint32_t n = fmt == 8 ? 16 : fmt == 9 ? 256 : 16384; if (tlut_entries[slot] && n > tlut_entries[slot]) n = tlut_entries[slot];
@@ -101,8 +122,9 @@ static void bind_texture(int i) {
     if (npal + 2 * n > sizeof pal) { gxa_flush(); sink.sync(); npal = 0; }
     uint8_t *const mine = pal + npal; memcpy(mine, tmem + off, 2 * n); npal += (2 * n + 31) & ~31u;
     ext(A_TLUT); p8(i); p64((uint64_t)(uintptr_t)mine); p32(tf); p16(n); p32(id32(ph ^ n)); p32(id32(ph));
-    id ^= ph * 31;
+    id ^= ph * 31; key ^= ph * 31; seen_pal = mine; seen_npal = n; seen_pf = tf;
   }
+  if (seen_f && !lookup) seen_texture(a, w, h, fmt, levels, size, m0, key, seen_pal, seen_npal, seen_pf);
   p8(0x61); p32(b << 24 | m0); p8(0x61); p32((b + 4) << 24 | m1); p8(0x61); p32((b + 8) << 24 | i0);
   ext(A_TEXOBJ); p8(i); p64((uint64_t)(uintptr_t)(ppc_mem + a)); p32(w); p32(h); p32(fmt); p32(ci ? i : 0); p8(mips); p32(id32(id)); p32(id32(content));
   tex_dirty &= ~(1u << i);
@@ -110,9 +132,10 @@ static void bind_texture(int i) {
 static void bind_textures(void) {                                           /* only the maps the TEV stages of this draw sample */
   unsigned used = 0; const uint32_t gen = bp[0], stages = (gen >> 10 & 15) + 1, ind = gen >> 16 & 7;
   for (uint32_t s = 0; s < stages; s++) { const uint32_t r = bp[0x28 + s / 2] >> (s & 1 ? 12 : 0); if (r & 0x40) used |= 1u << (r & 7); }
-  for (uint32_t s = 0; s < ind; s++) used |= 1u << (bp[0x27] >> (6 * s) & 7);
+  unsigned look = 0; for (uint32_t s = 0; s < ind; s++) look |= 1u << (bp[0x27] >> (6 * s) & 7);
+  used |= look;
   used &= tex_dirty;
-  for (int i = 0; used; i++, used >>= 1) if (used & 1) bind_texture(i);
+  for (int i = 0; used; i++, used >>= 1) if (used & 1) bind_texture(i, look >> i & 1);
 }
 static void tlut_load(uint32_t v) {
   const uint32_t src = (bp[0x64] & 0x1fffff) << 5 & RAM_MASK, slot = v & 0x3ff, n = (v >> 10 & 0x7ff) * 32, off = 0x80000 + (slot << 9);

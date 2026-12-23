@@ -133,15 +133,23 @@ export function finish(s, colour, alpha, out) {
 }
 if (!isMainThread && workerData?.hdpack) parentPort.on('message', ({ s, files, out }) => { for (const i of s.items) i.t.rgba = Buffer.from(i.t.rgba); const n = finish(s, unpng(readFileSync(files[0])), files[1] ? unpng(readFileSync(files[1])) : null, out); for (const f of files) if (f) rmSync(f, { force: true }); parentPort.postMessage(n); });
 
-export async function build(disc, out, tool, { limit = Infinity, log = console.log } = {}) {
+// textures the game itself has shown (game.exe --seen), for games whose files are not understood
+export function* seenIn(file) { const b = readFileSync(file); for (let p = 0; p + 0x24 <= b.length;) { const n = b.readUInt32BE(p); if (n < 0x20 || p + 4 + n > b.length) break; yield { name: '', b: b.subarray(p + 4, p + 4 + n) }; p += 4 + n; } }
+export async function build(disc, out, tool, { limit = Infinity, seenFile = null, log = console.log } = {}) {
   const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(0), mark = join(out, 'done.txt'), img = openImage(disc), d = await openDisc(img.slice, img.size), id = Buffer.from(await d.read(0, 6)).toString('latin1');
-  if (existsSync(mark) && readFileSync(mark, 'utf8').startsWith(`${VERSION} ${id} `)) { log(`already made: ${readFileSync(mark, 'utf8').trim()}`); return 0; }
-  const h = Buffer.from(await d.read(0x424, 0x42c)), off = h.readUInt32BE(0), all = new Map(); let seen = 0, bad = 0;
-  for (const f of listFst(await d.read(off, off + h.readUInt32BE(4)))) {
+  if (!seenFile && existsSync(mark) && readFileSync(mark, 'utf8').startsWith(`${VERSION} ${id} `)) { log(`already made: ${readFileSync(mark, 'utf8').trim()}`); return 0; }
+  const h = Buffer.from(await d.read(0x424, 0x42c)), off = h.readUInt32BE(0), all = new Map(); let seen = 0, bad = 0, old = 0; const have = (n) => seenFile && existsSync(join(out, n.split('_').find((p) => /^[0-9a-f]{16}$/.test(p)).slice(0, 2), n + '.png'));
+  const add = (t) => {
+    seen++; if (SKIP.test(t.name)) return; let k; try { k = info(t); } catch { bad++; return; } if (!k || all.has(k.name) || k.w < 8 || k.h < 8 || all.size >= limit) return; if (have(k.name)) { old++; return; }
+    const rgba = k.px(); delete k.px; let a = false, flat = true; for (let i = 0; i < rgba.length; i += 4) { if (rgba[i + 3] < 255) a = true; if (flat && rgba.compare(rgba, 0, 4, i, i + 4)) flat = false; } if (flat) return; all.set(k.name, { ...k, rgba, hasAlpha: a });
+  };
+  if (seenFile) for (const t of seenIn(seenFile)) try { add(t); } catch { bad++; }
+  if (!seenFile) for (const f of listFst(await d.read(off, off + h.readUInt32BE(4)))) {
     if (!/\.(arc|bti|bmd|bdl|szs|bfn)$/i.test(f.path) || all.size >= limit) continue;
-    try { for (const t of texturesIn(f.path.split('/').pop(), await d.read(f.offset, f.offset + f.size))) { seen++; if (SKIP.test(t.name)) continue; let k; try { k = info(t); } catch { bad++; continue; } if (!k || all.has(k.name) || k.w < 8 || k.h < 8 || all.size >= limit) continue; const rgba = k.px(); delete k.px; let a = false, flat = true; for (let i = 0; i < rgba.length; i += 4) { if (rgba[i + 3] < 255) a = true; if (flat && rgba.compare(rgba, 0, 4, i, i + 4)) flat = false; } if (flat) continue; all.set(k.name, { ...k, rgba, hasAlpha: a }); } } catch { bad++; }
+    try { for (const t of texturesIn(f.path.split('/').pop(), await d.read(f.offset, f.offset + f.size))) add(t); } catch { bad++; }
   }
   const list = [...all.values()], ss = sheets(list); log(`${list.length} different pictures of ${seen} textures (${bad} unreadable), ${ss.length} sheets, ${sec()} s`);
+  if (seenFile) log(`${old} already made; ${(list.reduce((n, t) => n + t.w * t.h, 0) / 1e6).toFixed(2)} million pixels to enlarge`); if (seenFile && !list.length) return 0;
   const tmp = join(out, 'work'), a = join(tmp, 'in'), b = join(tmp, 'out'); rmSync(tmp, { recursive: true, force: true }); mkdirSync(a, { recursive: true }); mkdirSync(b, { recursive: true });
   ss.forEach((s, k) => { const n = String(k).padStart(4, '0'); writeFileSync(join(a, `${n}c.png`), png(draw(s, false), s.w, s.h, 3, 1)); s.alpha = s.items.some((i) => i.t.hasAlpha && i.t.fmt >= 2); if (s.alpha) writeFileSync(join(a, `${n}a.png`), png(draw(s, true), s.w, s.h, 3, 1)); });
   log(`sheets drawn, ${sec()} s`);
@@ -155,7 +163,7 @@ export async function build(disc, out, tool, { limit = Infinity, log = console.l
   rmSync(tmp, { recursive: true, force: true }); writeFileSync(mark, `${VERSION} ${id} ${n} pictures\n`); log(`${n} HD textures in ${sec()} s`); return n;
 }
 if (isMainThread && import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const args = process.argv.slice(2), k = args.indexOf('--limit'), limit = k >= 0 ? +args.splice(k, 2)[1] : Infinity;
-  if (args.length < 3) { console.error('usage: node tools/hd-pack.mjs <disc> <out dir> <realesrgan-ncnn-vulkan> [--limit N]'); process.exit(2); }
-  await build(args[0], args[1], args[2], { limit });
+  const args = process.argv.slice(2), k = args.indexOf('--limit'), limit = k >= 0 ? +args.splice(k, 2)[1] : Infinity, m = args.indexOf('--seen'), seenFile = m >= 0 ? args.splice(m, 2)[1] : null;
+  if (args.length < 3) { console.error('usage: node tools/hd-pack.mjs <disc> <out dir> <realesrgan-ncnn-vulkan> [--limit N] [--seen FILE]'); process.exit(2); }
+  await build(args[0], args[1], args[2], { limit, seenFile });
 }

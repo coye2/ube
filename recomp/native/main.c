@@ -197,7 +197,7 @@ static int check_disc(const char *path, char *msg, int n) {
   snprintf(msg, n, "Disc image found."); return 1;
 }
 int main(int argc, char **argv) {
-  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL; int sound = 1, menu = 0; uint32_t win_w = 1280, win_h = 0; char err[256]; uint32_t entry;
+  const char *path = NULL, *card = NULL, *settings = NULL, *folder = NULL, *seen = NULL; int sound = 1, menu = 0; uint32_t win_w = 1280, win_h = 0; char err[256]; uint32_t entry;
   for (int k = 1; k < argc; k++) {
     if (!strcmp(argv[k], "--seconds") && k + 1 < argc) rt.limit_ms = atof(argv[++k]) * 1000;
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
@@ -205,6 +205,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--headless")) viewing = 2;
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
+    else if (!strcmp(argv[k], "--seen") && k + 1 < argc) seen = argv[++k];
     else if (!strcmp(argv[k], "--no-sound")) sound = 0;
     else if (!strcmp(argv[k], "--settings") && k + 1 < argc) settings = argv[++k];
     else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];
@@ -233,7 +234,7 @@ int main(int argc, char **argv) {
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
   guards();
   if (viewing) {
-    { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); }
+    { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); if (seen) gxa_seen(seen); }
   }
   rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
   finish(0); done();

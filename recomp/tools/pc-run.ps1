@@ -150,13 +150,21 @@ function One-Run {
     $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }
     $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up) $o3 2400; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
   } catch { Send 'error' "HD textures: $_" } }
-  if ($Title) { Set-Content -Encoding Default "$Work/Magma.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\magma.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause" }
+  if ($Title) { Set-Content -Encoding Default "$Work/Magma.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\magma.ini`" --seen `"$Work\textures-seen.bin`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause" }
   if (-not $Title) { Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window --menu --settings `"$Work\nagi.ini`" --folder `"$Work`" --card `"$Work\saves\card-a.raw`"`r`nif errorlevel 1 pause" }
   if ($Title) { $shots = 5, 10, 15, 20, 30, 40, 50, 60, 75, 90, 105, 120, 140, 160 } else { $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 }; $shots = $shots | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
+  $rounds = 1; if ($Title -and -not (Test-Path "$Work/textures-made/done.txt")) { $rounds = 2 }        # the second time with the pictures made from what the first one showed
+  for ($round = 1; $round -le $rounds; $round++) {
   if ($Title -and (Test-Path "$Work/saves/test-card.raw")) { Remove-Item "$Work/saves/test-card.raw" }       # the test starts a new game every time; your own card is card-a.raw
-  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work) + $(if ($Title) { Set-Content -Encoding ASCII "$Work/port.ini" 'shape=0'; @('--settings', "$Work/port.ini") } else { @() }) + @('--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
+  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work) + $(if ($Title) { Set-Content -Encoding ASCII "$Work/port.ini" 'shape=0'; @('--settings', "$Work/port.ini") } else { @() }) + @('--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa + $(if ($Title) { @('--seen', "$Work/textures-seen.bin") } else { @() })) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s" } catch { Send 'error' "screenshot at $s s: $_" } }
+  if ($Title) { try {                                       # HD textures of what the game has shown so far
+    $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }
+    $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up, '--seen', "$Work/textures-seen.bin", '--limit', '200') $o3 1200; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
+    if ($round -eq 1 -and $rounds -eq 2) { $r3 = Exec $node @("$rc/tools/seen-find.mjs", $img, "$Work/textures-seen.bin") $o3 900; Send 'find' "exit $r3`n$(Tail $o3 90)`n$(Tail "$o3.err" 20)" }
+  } catch { Send 'error' "HD textures: $_" } }
+  }
 }
 $mutex = New-Object Threading.Mutex($false, $(if ($Title) { 'port-test-run' } else { 'ww-port-pc-run' }))
 $have = $false; try { $have = $mutex.WaitOne(20000) } catch [Threading.AbandonedMutexException] { $have = $true }
