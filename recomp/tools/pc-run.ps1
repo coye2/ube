@@ -1,19 +1,28 @@
-# PC port, hands-free: gets the tools, builds Wind Waker from your own disc image, runs it in a window for 60 seconds, and
+# Nagi (PC port), hands-free: gets the tools, builds Wind Waker from your own disc image, runs it in a window for 60 seconds, and
 # sends the report to your Cloudflare database (ube-reports, kind recomp-pc), the same place the phone page reports to.
 # Start it (Takumi or any PowerShell):
 #   irm https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1 | iex
 # With options:  & ([scriptblock]::Create((irm <that address>))) -Disc 'D:\game.rvz' -Seconds 180 -Watch
 #   -Disc     the disc image (.rvz/.iso/.ciso); otherwise common folders are searched for Wind Waker (USA, Europe, Japan)
 #   -Watch    after the run, rebuild and rerun whenever a new version is pushed, for 4 hours (off by default)
-# Everything goes in  <your user folder>\ww-port ; delete that folder to remove it. Nothing is installed system-wide.
+# Everything goes in  <your user folder>\Nagi  (ww-port before the rename); delete that folder to remove it. Nothing is installed system-wide.
 # The disc image is only read. No game files leave the PC: only text (progress, errors, the run report) and a few small
 # screenshots of the game window.
-# To just play: double-click  play.cmd  in the ww-port folder once a build has finished.
+# To just play: double-click  Nagi.cmd  in that folder once a build has finished.
 param([string]$Disc = '', [int]$Seconds = 120, [switch]$Watch, [switch]$Worker, [string]$Until = '', [string]$Work = '', [string]$Site = 'https://ube-recomp.pwr97pnmkn.workers.dev', [string]$Code = '')
 if ($Worker -and $Seconds -eq 60) { $Seconds = 120 }   # 60 was the default; a watcher started then passes it on
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-if (-not $Work) { $Work = Join-Path $env:USERPROFILE 'ww-port' }
+if (-not $Work) {
+  $Work = Join-Path $env:USERPROFILE 'Nagi'; $old = Join-Path $env:USERPROFILE 'ww-port'
+  if ((Test-Path $old) -and -not (Test-Path $Work)) {        # the folder's old name: renamed at a fresh start, used as it is until then
+    if ($Worker -or "$PSCommandPath".StartsWith($old)) { $Work = $old }
+    else {
+      try { Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like '*ww-port\pc-run.ps1*-Worker*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 1
+        Rename-Item $old 'Nagi' } catch { $Work = $old }
+    }
+  }
+}
 if (-not $Code) { $Code = 'https://codeload.github.com/coye2/ube/zip/refs/heads/recomp' }
 $Self = 'https://raw.githubusercontent.com/coye2/ube/recomp/recomp/tools/pc-run.ps1'
 $NodeUrl = 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip'; $NodeSha = '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366'
@@ -28,7 +37,7 @@ if (-not $Worker) {                                          # launcher: returns
   $a = "-NoProfile -ExecutionPolicy Bypass -File `"$ps1`" -Worker -Seconds $Seconds"
   if ($Disc) { $a += " -Disc `"$Disc`"" }
   if ($Watch) { $a += ' -Watch' }
-  try { Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like '*ww-port\pc-run.ps1*-Worker*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }   # an earlier run of this script
+  try { Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { $_.CommandLine -like "*$ps1*-Worker*" -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }   # an earlier run of this script
     Get-Process game -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Work 'build\game.exe') } | Stop-Process -Force } catch { Write-Host "Could not stop the earlier run: $_" }
   Start-Process powershell.exe -ArgumentList $a -WindowStyle Minimized
   Write-Host "Started in a minimized window. Progress is sent to ube-reports and saved in $Work/progress.log"
@@ -114,7 +123,8 @@ function One-Run {
   $t2 = Get-Date; $o = Join-Path $Work 'build.log'; $r = Exec $node @("$rc/tools/native-build.mjs", $gen, $bld, '--jobs', "$jobs", '--cc', $cc) $o
   if ($r -ne 0) { throw "building failed (exit $r):`n$(Tail $o 5)`n$(Tail "$o.err" 80)" }
   Send 'build' ("{0:N0} s`n$(Tail $o 2)" -f ((Get-Date) - $t2).TotalSeconds)
-  Set-Content -Encoding Default "$Work/play.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window`r`nif errorlevel 1 pause"
+  if (Test-Path "$Work/play.cmd") { Remove-Item "$Work/play.cmd" }
+  Set-Content -Encoding Default "$Work/Nagi.cmd" "@echo off`r`ncd /d `"$Work\build`"`r`ngame.exe `"$img`" --window`r`nif errorlevel 1 pause"
   $shots = 20, 32, 42, 52, 62, 72, 82, 92, 102, 112 | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
   $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--autoplay', '24', '--seconds', "$Seconds") + $sa) $o ($Seconds + 60)
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- game text ---`n$(Tail $o 80)"
@@ -128,6 +138,7 @@ try {
   $end = (Get-Date).AddHours(4); if ($Until) { $end = [DateTime]::FromFileTimeUtc([long]$Until).ToLocalTime() }
   while ($true) {
     $build = ''; try { $build = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {}
+    while (Get-Process game -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Work 'build\game.exe') }) { Start-Sleep 15 }   # someone is playing: wait until the game is closed
     try { One-Run } catch { Send 'error' "$_`n$($_.InvocationInfo.PositionMessage)" }
     if (-not $Watch) { break }
     $new = $build; while ($new -eq $build -and (Get-Date) -lt $end) { Start-Sleep 30; try { $new = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {} }

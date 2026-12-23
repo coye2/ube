@@ -6,8 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#14121f">
+<meta name="apple-mobile-web-app-title" content="Nagi">
 <link rel="manifest" href="manifest.webmanifest">
-<title>GC Recomp</title>
+<title>Nagi</title>
 <style>
   :root { color-scheme: dark; --bg:#14121f; --card:#1f1c30; --ink:#f2eefc; --dim:#a29cc0; --acc:#8b7cff; --ok:#5fd39a; --bad:#ff7a8a; }
   * { box-sizing: border-box; }
@@ -66,7 +67,7 @@
       <div class="face"><button class="fy" data-b="2048">Y</button><button class="fx" data-b="1024">X</button><button class="fb" data-b="512">B</button><button class="fa" data-b="256">A</button></div>
     </div>
   </section>
-  <h1>GC Recomp</h1>
+  <h1>Nagi</h1>
   <p class="lead"><small style="opacity:.6">build __BUILD__</small><br>Pick your own GameCube disc image (.iso / .gcm / .ciso) or a .dol. It is saved on this device so later runs start by themselves. Its code is recompiled to WebAssembly here on your device. Nothing is uploaded.</p>
   <label class="drop"><input id="file" type="file"><strong>Choose a game file</strong><span>.iso, .gcm, .ciso or .dol</span></label>
   <div id="auto" class="card" hidden><small id="autoinfo"></small><div style="display:flex;gap:8px;margin-top:10px"><button id="again" class="btn">Run again</button><button id="forget" class="btn">Forget saved game</button></div></div>
@@ -135,7 +136,7 @@
   let lastReport = '';
   function reportText(m) {
     const s = m.stats, p = m.probe, L = [];
-    L.push(`GC Recomp report · ${BUILD} · ${navigator.userAgent}`);
+    L.push(`Nagi report · ${BUILD} · ${navigator.userAgent}`);
     L.push(`Game: ${m.name ?? 'DOL'} (${m.id ?? '-'}) · entry ${(m.entry >>> 0).toString(16)}`);
     L.push(`Recompile: ${s.functions} functions, ${s.instructions} instructions, ${s.wasmMB} MB in ${s.modules} modules, translate ${s.translateMs} ms, compile ${s.wasmCompileMs} ms`);
     if (s.unimplemented.length) L.push('Unimplemented: ' + s.unimplemented.map(([o, n]) => `${o}×${n}`).join(', '));
@@ -252,7 +253,7 @@
       if (m.saveError) note('Could not save the game on this device: ' + m.saveError);
       if (m.error) {
         $('#status').className = 'err'; $('#status').textContent = m.error;
-        lastReport = `GC Recomp error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
+        lastReport = `Nagi error · ${BUILD}\n${m.error}`; $('#copy').classList.add('show'); sendReport('error', lastReport, null); w.terminate(); return;
       }
       if (m.captured) { try { localStorage.setItem('captureV', CAPTURE_V); } catch {} banner('✅ Frame sent — thanks!', '#1a7f37'); setTimeout(() => banner(''), 4000); }
       if (m.gpu && (m.gpu.error || Date.now() - (window.lastPlayReport ?? 0) > 30000)) { window.lastPlayReport = Date.now(); sendReport('play', `Play · ${BUILD} · ${navigator.userAgent}\n${m.gpu.error ? 'renderer error: ' + m.gpu.error : JSON.stringify(m.gpu)}`, m.gpu); }
@@ -295,7 +296,7 @@
 
   if (q.has('lab')) {
     document.querySelector('.drop').hidden = true;
-    document.querySelector('h1').textContent = 'GC Recomp Lab';
+    document.querySelector('h1').textContent = 'Nagi Lab';
     $('#status').textContent = 'Running tests…';
     const w = new Worker('lab-worker.js', { type: 'module' }), log = [];
     w.onmessage = ({ data: m }) => {

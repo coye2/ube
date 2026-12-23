@@ -1,4 +1,4 @@
-# GC Recomp
+# Nagi (formerly GC Recomp)
 
 A PWA that recompiles GameCube PowerPC code to WebAssembly on the device. You bring your own disc image, so no Nintendo code or assets ship with the app.
 

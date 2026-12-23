@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
   guards();
   if (viewing) {
-    if (!view_load() || !view.open("Wind Waker", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
+    if (!view_load() || !view.open("Nagi", 1280, 960, viewing == 2, view_log)) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     else { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); }
   }
   rt_run(entry); hw.gx.on_cmd = NULL; if (viewing) view.close();
