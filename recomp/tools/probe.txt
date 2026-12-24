@@ -1,4 +1,2 @@
-only
-files \.trj$
-head Bonus05.players.trj 8
-head Bonus05.players.trj$ 256
+asm 7f170e34 60
+asm 7f007474 120

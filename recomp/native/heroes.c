@@ -37,6 +37,17 @@ static uint32_t virt(uint32_t off, uint32_t size, const char *was, const char *a
   if (nvf == 256 || size > SLOT) return 0;
   vf[nvf].off = off; vf[nvf].size = size; vf[nvf].as = as; vf[nvf].was = was; vf[nvf].text = text; return VBASE + nvf++ * SLOT;
 }
+/* The pack's list of symbols ("BMYS", size, count, then 12 bytes each: section, place of the name, 0, checksum, place) names the textures "<group>_TTL". 1 = renamed. */
+static uint16_t sum_of(const char *t) { uint16_t h = 0; while (*t) h = (uint16_t)(h * 31 + (uint8_t)*t++); return h; }
+static int symbol(uint8_t *b, uint32_t n, const char *was, const char *as) {
+  char old[48], now[48]; snprintf(old, 48, "%s_TTL", was); snprintf(now, 48, "%s_TTL", as); const uint32_t l = (uint32_t)strlen(old);
+  for (uint32_t p = 0; p + 12 < n; p += 4) if (!memcmp(b + p, "BMYS", 4)) {
+    const uint32_t count = be(b + p + 8), first = p + 12; if (count > 4096 || first + 12 * count > n) continue; const uint32_t text = first + 12 * count;
+    for (uint32_t k = 0; k < count; k++) { uint8_t *e = b + first + 12 * k; const uint32_t at = text + (e[2] << 8 | e[3]); if (at + l >= n) continue; char t[48] = ""; memcpy(t, b + at, l + 1); if (!same(t, old)) continue;
+      const uint16_t h = (uint16_t)(e[6] << 8 | e[7]); memcpy(b + at, now, l); if (h != sum_of(t)) return 2; const uint16_t g = sum_of(now); e[6] = (uint8_t)(g >> 8); e[7] = (uint8_t)g; return 1; }
+  }
+  return 0;
+}
 int heroes_read(uint64_t off, uint32_t len, uint8_t *dst) {
   if (off < VBASE || off >= VBASE + (uint64_t)nvf * SLOT) return 0; const uint32_t k = (uint32_t)(off - VBASE) / SLOT, at = (uint32_t)(off - VBASE) % SLOT;
   if (!vf[k].data) {
@@ -46,6 +57,7 @@ int heroes_read(uint64_t off, uint32_t len, uint8_t *dst) {
       if (!memcmp(b, "LKPT", 4)) { memcpy(b + 12, a, l); hits++; }                                                /* the library itself */
       else for (uint32_t p = 0; p + 80 < n; p += 4 * !memcmp(b + p, "LDMT", 4) + 1) if (!memcmp(b + p, "LDMT", 4))   /* models: the name follows close behind, packed (as a run of plain letters) or not */
         for (uint32_t q = p + 4; q < p + 24; q++) { uint32_t m = 0; while (m < l && tolower(b[q + m]) == w[m]) m++; if (m == l) { memcpy(b + q, a, l); hits++; break; } }
+      const int sym = memcmp(b, "LKPT", 4) ? symbol(b, n, w, a) : 1; if (sym != 1) fprintf(stderr, "heroes: %s: texture symbol %s\n", a, sym ? "has another checksum than expected" : "not found");
       fprintf(stderr, "heroes: %s.%s loaded, name changed %d times\n", a, !memcmp(b, "LKPT", 4) ? "tkl" : "pack", hits);
       vf[k].data = b;
     }
