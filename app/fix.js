@@ -90,7 +90,8 @@ globalThis.PopFix = (() => {
         curve(15, W('edge'), al, int(0), int(0), C(10), C(11), R(15), R(16)), curve(11, W('sleeve'), al, int(0), int(0), C(10), C(11), R(15), R(16)), curve(3, W('fold'), al, int(-2), int(2), all(C(10), int(2), SUB), C(11), all(R(15), int(2), SUB), R(16)),
         unless(all(W('cuffAt'), NOT), all(part('cuffAt', 1), spot, curve(16, W('edge'), al, R(15), R(16), mix(R(10), R(4)), mix(R(11), R(5)), R(4), R(5)), curve(12, W('cuff'), al, R(15), R(16), mix(R(10), R(4)), mix(R(11), R(5)), R(4), R(5)))));
       const lower = all(part('legFrom', 1), spot, call(R(3), 'lineStyle', G('lineWidth'), R(7), al), POP, call(R(3), 'moveTo', R(15), R(16)), POP, call(R(3), 'curveTo', mix(R(10), R(4)), mix(R(11), R(5)), R(4), R(5)), POP), below = all(lower, jump(0x99, plain.length));   /* under a long coat only the lower part of a leg shows */
-      const cloth = all(cloth0, jump(0x99, plain.length)), wear = (n) => all(G('body'), M(n), S(17), R(17), M('sleeve'), S(6));
+      const pad = unless(all(W('padTo'), NOT), all(part('padTo', 1), spot, curve(18, W('edge'), al, int(0), int(0), C(10), C(11), R(15), R(16)), curve(14, W('pad'), al, int(0), int(0), C(10), C(11), R(15), R(16))));   /* a shoulder pad that goes with the arm */
+      const cloth = all(cloth0, pad, jump(0x99, plain.length)), wear = (n) => all(G('body'), M(n), S(17), R(17), M('sleeve'), S(6));
       return all(G('clip'), S(2), G('joint'), S(3), R(2), M('_x'), R(3), M('_x'), SUB, S(4), R(2), M('_y'), R(3), M('_y'), SUB, S(5),
         arm ? all(wear('overshirt'), unless(R(6), wear('shirt'))) : all(G('body'), M('overshirt'), M('legFrom'), S(6)), G('lineColor'), S(7), arm ? [] : unless(all(G('colorPants'), NOT), all(G('pantsColor'), S(7))), G('lineAlpha'), G('lineWidth'), int(1000), MUL, ADD, S(8),
         same, ...keys.map(([n, r]) => set(n, R(r))), math('sqrt', all(R(4), R(4), MUL, R(5), R(5), MUL, ADD)), S(9), unless(R(9), all(num(.01), S(9))), R(4), int(40), MUL, R(9), DIV, S(10), R(5), int(40), MUL, R(9), DIV, S(11),
@@ -108,7 +109,18 @@ globalThis.PopFix = (() => {
         const put = (n, x) => all(str(n), x, op(0x1d)), when = (n, b) => all(n, NOT, jump(IF, b.length), b), rest = all(put('popZ', int(0))), think = all(unless(all(R(3), M('pausedGame')), unless(G('Static'), all(int(0), str('chooseTarget'), op(0x3d), POP))), op(0x96, [3]), op(0x3e));
         let b = all(put('popZ', all(G('popZ'), int(0), op(0x61), int(1), ADD)), int(3), G('popZ'), LESS, jump(IF, think.length), think, rest);
         for (const n of ['leftIsDown', 'rightIsDown', 'upIsDown', 'downIsDown', 'trackingClip', 'tracking', 'following', 'warping', 'checkHits', 'jumping']) b = unless(G(n), b); b = when(all(G('speed'), int(1), LESS), b); b = when(all(int(-1), G('speed'), LESS), b); b = when(all(G('charState'), str('stand'), EQ), b); b = when(G('npc'), b);
-        const f = at + head.length + 2, size = at16(from, f - 2), n = stretch(from, f, 0, b, at); if (n) { n.set(u16(size + b.length), f - 2); o = n; }
+        const f = at + head.length + 2, size = at16(from, f - 2), n = stretch(from, f, 0, b, at); const A = (n) => all(G('avatar'), M(n)), to = (n, x) => all(A('hair'), str(n), x, op(0x4f)), tie = unless(all(A('hair'), M('tight'), NOT), all(to('_x', all(A('head'), M('_x'), int(11), ADD)), to('_y', all(A('head'), M('_y'), int(10), SUB)), to('_rotation', all(A('head'), M('_rotation')))));   /* walking pushes head and hair by different amounts: the new hair is set back on the head at the end */
+        const n2 = n && stretch(n, f + b.length + size, 0, tie, at); if (n2) { n2.set(u16(size + b.length + tie.length), f - 2); o = n2; }
+      } }
+    /* Hair, head and pack hang on springs. The new hair ("tight") covers the forehead, so it must not trail: it goes wherever the head goes, at the same moment */
+    { const from = o || d, head = all([0x8e, 0x3d, 0], enc.encode('follow'), [0, 7, 0, 3, 0x29, 0]); let at = -1; for (let i = from.indexOf(0x8e); i >= 0; i = from.indexOf(0x8e, i + 1)) if (head.every((x, k) => from[i + k] === x)) { at = i; break; }
+      if (at >= 0) {
+        const f = at + 64, own = (r, n) => all(R(r), M(n)), put = (r, n, x) => all(R(r), str(n), x, op(0x4f)), stop = all(op(0x96, [3]), op(0x3e)), axis = (v, del, x) => all(own(1, v), own(2, x), own(1, del), ADD, own(1, x), SUB, own(1, 'k'), MUL, ADD, own(1, 'damp'), MUL, S(3), put(1, v, R(3)), put(1, x, all(own(1, x), R(3), ADD)));
+        const tilt = put(1, '_rotation', all(own(1, 'vy'), int(2), DIV)), turned = put(1, '_rotation', all(own(2, 'radians2'), int(180), MUL, num(Math.PI), DIV, num(.8), MUL, int(180), ADD)), pack = put(1, '_rotation', all(own(1, '_rotation'), own(2, '_rotation'), own(1, '_rotation'), SUB, int(2), DIV, ADD));
+        const other = all(own(1, 'doRotation'), NOT, NOT, jump(IF, tilt.length + 5), tilt, jump(0x99, turned.length), turned), hairs = all(own(1, '_parent'), M('hair'), S(4), unless(all(own(4, 'tight'), NOT), all(put(4, '_x', all(own(1, '_x'), int(11), ADD)), put(4, '_y', all(own(1, '_y'), int(10), SUB)), put(4, '_rotation', own(1, '_rotation')))));
+        const b = all(unless(all(own(1, 'tight'), NOT), stop), own(1, 'target'), S(2), axis('vx', 'delX', '_x'), axis('vy', 'delY', '_y'), own(1, '_name'), S(5), R(5), str('pack'), EQ, jump(IF, other.length + 5), other, jump(0x99, pack.length), pack, unless(all(R(5), str('head'), EQ, NOT), hairs));
+        let p = f; while (p < f + 420 && !(from[p] === 0x8e && from[p + 1] === 8 && from[p + 2] === 0)) p++; const size = at16(from, p + 9), n = p < f + 420 && size === 418 && stretch(from, p + 11, size, b, at);
+        if (n) { n[p + 6] = 6; n.set(u16(b.length), p + 9); n.set(u16(at16(from, f - 2) + b.length - size), f - 2); o = n; }
       } }
     return o;
   }
