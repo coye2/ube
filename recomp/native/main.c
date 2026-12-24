@@ -22,7 +22,7 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 static struct { void (*tags)(const int *, const float *, const int *); int (*pad2)(uint32_t *, int); void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
-static struct { double at; const char *file; } shots[16]; static int nshots; static double snap = -1; static double autoplay;
+static struct { double at; const char *file; } shots[16]; static int nshots; static double snap = -1; static unsigned stall; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
@@ -135,6 +135,7 @@ static void on_retrace(void) {
     }
   }
   if (quiet % 6 == 0 && !view.idle()) rt_stop("window closed");
+  if (stall > 0 && shown > 600 && quiet > stall * 60) rt_stop("the picture froze");
 }
 
 /* ---- sound ---- */
@@ -224,6 +225,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];
     else if (!strcmp(argv[k], "--size") && k + 1 < argc) sscanf(argv[++k], "%ux%u", &win_w, &win_h);
     else if (!strcmp(argv[k], "--menu")) menu = 1;
+    else if (!strcmp(argv[k], "--stall") && k + 1 < argc) stall = (unsigned)atoi(argv[++k]);                 /* tests: end when no picture came for this many seconds */
     else if (!strcmp(argv[k], "--fast") && k + 1 < argc) force_fast = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--skip") && k + 1 < argc) force_skip = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);

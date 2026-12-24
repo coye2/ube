@@ -165,19 +165,20 @@ function One-Run {
   if ($Title) { $shots = 5, 10, 15, 20, 30, 40, 50, 60, 75, 90, 105, 120, 140, 160 } else { $shots = 20, 45, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170 }; $shots = $shots | Where-Object { $_ -lt $Seconds }; $sa = @(); foreach ($s in $shots) { $f = Join-Path $Work "shot$s.bmp"; if (Test-Path $f) { Remove-Item $f }; $sa += '--shot', "$s", $f }
   $tm = "$Work/textures-made"; $flag = "$tm/running.txt"; $off = "$tm/off.txt"             # the PC went off or froze during a run with HD textures: no more of them until this is understood
   if ($Title -and (Test-Path $flag)) { Remove-Item $flag; if (Test-Path "$tm/done.txt") { Move-Item "$tm/done.txt" $off -Force }; $ev = try { (Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = (Get-Date).AddHours(-3) } -MaxEvents 12 -ErrorAction Stop | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $($_.Id)" }) -join "`n" } catch { 'none' }; Send 'stopped' "the last run with HD textures never finished; they are off now`nboot: $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)`n$ev" }
-  $hd = $Title -and -not (Test-Path $off)
+  $quick = $Title -and (Test-Path "$rc/tools/heroes.txt"); if ($quick) { $Seconds = 135 }        # trying out heroes: shorter, stops when the picture freezes, without the other checks
+  $hd = $Title -and -not (Test-Path $off) -and -not $quick
   if ($hd) { try {                                       # HD textures: all of the disc's, plus what the game has shown besides those
     $up = "$tools/upscale/realesrgan-ncnn-vulkan.exe"; if (-not (Test-Path $up)) { Get-File $UpUrl "$dl/upscale.zip" $UpSha; New-Item -ItemType Directory -Force "$tools/upscale" | Out-Null; Expand-Archive -Force "$dl/upscale.zip" "$tools/upscale" }
     $o3 = Join-Path $Work 'textures.log'; $r3 = Exec $node @("$rc/tools/hd-pack.mjs", $img, "$Work/textures-made", $up, '--seen', "$Work/textures-seen.bin") $o3 2400; Send 'textures' "exit $r3`n$(Tail $o3 20)`n$(Tail "$o3.err" 20)"
   } catch { Send 'error' "HD textures: $_" } }
   if ($Title -and (Test-Path "$Work/saves/test-card.raw")) { Remove-Item "$Work/saves/test-card.raw" }       # the test starts a new game every time; your own card is card-a.raw
   if ($hd -and (Test-Path "$tm/done.txt")) { Set-Content $flag "$(Get-Date)"; Send 'start' 'playing with HD textures' }
-  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work) + $(if ($Title) { Set-Content -Encoding ASCII "$Work/port.ini" "shape=0`nname=Player One`nname2=Player Two"; @('--settings', "$Work/port.ini") } else { @() }) + @('--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa + $(if ($Title) { @('--seen', "$Work/textures-seen.bin", '--people', "$Work/icons/people.txt", '--two', '90') + $(if (Test-Path "$rc/tools/heroes.txt") { @('--heroes', (Get-Content "$rc/tools/heroes.txt" -TotalCount 1).Trim()) } else { @() }) } else { @() })) $o ($Seconds + 60)
+  $o = Join-Path $Work 'run.log'; $r = Exec "$bld/game.exe" (@($img, '--window', '--folder', $Work) + $(if ($Title) { Set-Content -Encoding ASCII "$Work/port.ini" "shape=0`nname=Player One`nname2=Player Two"; @('--settings', "$Work/port.ini") } else { @() }) + @('--skip', '10', '--card', "$Work/saves/test-card.raw", '--autoplay', '24', '--seconds', "$Seconds") + $sa + $(if ($Title) { @('--seen', "$Work/textures-seen.bin", '--people', "$Work/icons/people.txt", '--two', '90') + $(if (Test-Path "$rc/tools/heroes.txt") { @('--heroes', (Get-Content "$rc/tools/heroes.txt" -TotalCount 1).Trim(), '--stall', '14') } else { @() }) } else { @() })) $o ($Seconds + 60)
   if ($Title -and (Test-Path $flag)) { Remove-Item $flag }
   Send 'run' "exit $r`n--- report ---`n$(Tail "$o.err" 200)`n--- names ---`n$((Select-String -Path "$o.err" -Pattern '^names at|discord|^heroes' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line }) -join "`n")`n--- game text ---`n$(Tail $o 80)"
   foreach ($s in $shots) { try { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s"; if ($Title -and $s -in 60, 90, 140) { Send-Shot (Join-Path $Work "shot$s.bmp") "$s s close" $true } } catch { Send 'error' "screenshot at $s s: $_" } }
   # playing online, on this PC alone: the game hosts, Edge joins it without a window and reports what it receives
-  if ($Title) { try {
+  if ($Title -and -not $quick) { try {
     $sum = (Get-FileHash "$bld/online.dll").Hash + (Get-FileHash "$bld/view.dll").Hash; $seen = "$Work/online-checked.txt"; $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($edge -and -not ((Test-Path $seen) -and (Get-Content $seen -Raw).Trim() -eq $sum)) {
       if (Test-Path "$Work/saves/test-card.raw") { Remove-Item "$Work/saves/test-card.raw" }
@@ -200,7 +201,7 @@ try {
     while (Get-Process game -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $Work 'build\game.exe') }) { Start-Sleep 15 }   # someone is playing: wait until the game is closed
     try { One-Run } catch { Send 'error' "$_`n$($_.InvocationInfo.PositionMessage)" }
     if (-not $Watch) { break }
-    $new = $build; while ($new -eq $build -and (Get-Date) -lt $end) { Start-Sleep 30; try { $new = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {} }
+    $new = $build; while ($new -eq $build -and (Get-Date) -lt $end) { Start-Sleep 6; try { $new = [string](Invoke-RestMethod "$Site/__recomp/build") } catch {} }
     if ($new -eq $build) { break }
     Send 'watch' "new version $new, running again"
     try {                                                    # go on with the new version of this script too

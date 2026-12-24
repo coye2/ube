@@ -1,3 +1,3 @@
 only
-btec (Bonus05/players|Bonus03/(avatars|fairies)|Bonus01/avatars|A02L02_vegtown/(avatars|sandygloves))\.trj$
-files (Bonus05/players|Bonus03/(avatars|fairies)|Bonus01/avatars|A02L02_vegtown/(avatars|sandygloves))\.trj$
+btec (Bonus05/players|Bonus03/avatars|A02L01_ruinforest/(avatars|fairies))\.trj$
+files (avatars|players|fairies|gloves)\.trj$
