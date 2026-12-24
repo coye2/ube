@@ -70,6 +70,11 @@ globalThis.PopFix = (() => {
   }
   /* 3. Arms and legs (char.swf). Every character's four limbs were worked out and drawn anew at every step, with some 200 slow lookups each, moving or not. The same sums here with registers, and
      nothing at all while the limb stays as it was: the largest single cost of a street full of people. New too: a jacket can say what colour its sleeve is ("sleeve"), then the arm wears it. */
+  /* puts code in the place of "gone" bytes at p and corrects the lengths of the tags around it (only tags with a long length can be stretched) */
+  function stretch(from, p, gone, b, at) {
+    const l = [], more = b.length - gone; for (let q = start(from), end = from.length; q < end;) { const t = tag(from, q); if (at >= t.s && at < t.e) { l.push([q, t]); if (t.c !== 39) break; q = t.s + 4; end = t.e; } else q = t.e; }
+    if (!l.length || l.some(([q, t]) => t.s - q !== 6)) return null; const o = all(from.subarray(0, p), b, from.subarray(p + gone)); for (const [q, t] of l) o.set(u32(t.e - t.s + more), q + 2); return o;
+  }
   function limbs(d) {
     const op = (c, a) => a ? all([c], u16(a.length), a) : Uint8Array.of(c), str = (x) => op(0x96, all([0], enc.encode(x), [0])), int = (x) => op(0x96, all([7], u32(x))), num = (x) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, x, true); return op(0x96, all([6], b.subarray(4), b.subarray(0, 4))); };
     const R = (n) => op(0x96, [4, n]), S = (n) => all(op(0x87, [n]), op(0x17)), G = (n) => all(str(n), op(0x1c)), M = (n) => all(str(n), op(0x4e)), SUB = op(0x0b), MUL = op(0x0c), DIV = op(0x0d), ADD = op(0x47), NOT = op(0x12), EQ = op(0x49), LESS = op(0x48), POP = op(0x17), jump = (c, by) => op(c, u16(by)), IF = 0x9d;
@@ -78,19 +83,33 @@ globalThis.PopFix = (() => {
     const body = (arm) => {
       const keys = [['delX', 4], ['delY', 5], ['popC', 7], ['popS', 6], ['popA', 8]], stop = all(op(0x96, [3]), op(0x3e)); let same = stop; for (const [n, r] of [...keys].reverse()) same = all(R(2), M(n), R(r), EQ, NOT, jump(IF, same.length), same);
       const turn = all(num(arm ? -Math.PI / 2 : Math.PI / 2), R(12), R(9), SUB, MUL, R(12), DIV, S(13), math('cos', R(13)), S(14), math('sin', R(13)), S(15), R(10), R(14), MUL, R(11), R(15), MUL, SUB, S(16), R(10), R(15), MUL, R(11), R(14), MUL, ADD, S(11), R(16), S(10));
-      const plain = line(G('lineWidth'), R(7)), cloth = all(line(int(21), int(0x2a2422)), line(int(16), R(6)), jump(0x99, plain.length)), wear = (n) => all(G('body'), M(n), M('sleeve'), S(6));
+      const plain = line(G('lineWidth'), R(7)), W = (n) => all(R(17), M(n)), curve = (w, c, al, x0, y0, cx, cy, x1, y1) => all(call(R(3), 'lineStyle', int(w), c, al), POP, call(R(3), 'moveTo', x0, y0), POP, call(R(3), 'curveTo', cx, cy, x1, y1), POP);
+      /* a sleeve: from the shoulder down to "sleeveTo" percent of the arm, dark edge, cloth, a lighter fold; from "cuffAt" percent a cuff in its own colour. 14 = that part of the way, 15, 16 = the point there */
+      const part = (n, el) => all(int(el), S(14), unless(all(W(n), NOT), all(W(n), int(100), DIV, S(14)))), on = (e, c) => all(e, R(14), MUL, c, int(1), R(14), SUB, MUL, int(2), MUL, ADD, R(14), MUL), spot = all(on(R(4), R(10)), S(15), on(R(5), R(11)), S(16)), mix = (c, e) => all(c, int(1), R(14), SUB, MUL, e, R(14), MUL, ADD);
+      const C = (r) => all(R(r), R(14), MUL), al = G('lineAlpha'), cloth0 = all(part('sleeveTo', 1), spot, unless(all(W('sleeveTo'), NOT), plain),
+        curve(15, W('edge'), al, int(0), int(0), C(10), C(11), R(15), R(16)), curve(11, W('sleeve'), al, int(0), int(0), C(10), C(11), R(15), R(16)), curve(3, W('fold'), al, int(-2), int(2), all(C(10), int(2), SUB), C(11), all(R(15), int(2), SUB), R(16)),
+        unless(all(W('cuffAt'), NOT), all(part('cuffAt', 1), spot, curve(16, W('edge'), al, R(15), R(16), mix(R(10), R(4)), mix(R(11), R(5)), R(4), R(5)), curve(12, W('cuff'), al, R(15), R(16), mix(R(10), R(4)), mix(R(11), R(5)), R(4), R(5)))));
+      const lower = all(part('legFrom', 1), spot, call(R(3), 'lineStyle', G('lineWidth'), R(7), al), POP, call(R(3), 'moveTo', R(15), R(16)), POP, call(R(3), 'curveTo', mix(R(10), R(4)), mix(R(11), R(5)), R(4), R(5)), POP), below = all(lower, jump(0x99, plain.length));   /* under a long coat only the lower part of a leg shows */
+      const cloth = all(cloth0, jump(0x99, plain.length)), wear = (n) => all(G('body'), M(n), S(17), R(17), M('sleeve'), S(6));
       return all(G('clip'), S(2), G('joint'), S(3), R(2), M('_x'), R(3), M('_x'), SUB, S(4), R(2), M('_y'), R(3), M('_y'), SUB, S(5),
-        arm ? all(wear('overshirt'), unless(R(6), wear('shirt'))) : all(op(0x96, [3]), S(6)), G('lineColor'), S(7), arm ? [] : unless(all(G('colorPants'), NOT), all(G('pantsColor'), S(7))), G('lineAlpha'), G('lineWidth'), int(1000), MUL, ADD, S(8),
+        arm ? all(wear('overshirt'), unless(R(6), wear('shirt'))) : all(G('body'), M('overshirt'), M('legFrom'), S(6)), G('lineColor'), S(7), arm ? [] : unless(all(G('colorPants'), NOT), all(G('pantsColor'), S(7))), G('lineAlpha'), G('lineWidth'), int(1000), MUL, ADD, S(8),
         same, ...keys.map(([n, r]) => set(n, R(r))), math('sqrt', all(R(4), R(4), MUL, R(5), R(5), MUL, ADD)), S(9), unless(R(9), all(num(.01), S(9))), R(4), int(40), MUL, R(9), DIV, S(10), R(5), int(40), MUL, R(9), DIV, S(11),
-        int(60), S(12), unless(all(R(1), M('isCreature')), all(int(80), S(12))), unless(all(R(9), R(12), LESS, NOT), turn), call(R(3), 'clear'), POP, unless(all(R(6), NOT), cloth), plain, stop);
+        int(60), S(12), unless(all(R(1), M('isCreature')), all(int(80), S(12))), unless(all(R(9), R(12), LESS, NOT), turn), call(R(3), 'clear'), POP, arm ? all(unless(all(R(6), NOT), cloth), plain) : all(G('body'), M('overshirt'), S(17), unless(all(W('legFrom'), NOT), below), plain), stop);
     };
     let o = null; for (const [name, arm] of [['swing', true], ['walk', false]]) {
       const head = all([0x8e, 0x19 + name.length - (arm ? 5 : 4), 0], enc.encode(name), [0, 2, 0, 2, 0xaa, 0, 0], enc.encode('clip'), [0, 0], enc.encode('joint'), [0]), from = (o || d); if (name === 'swing') head[1] = 0x1a;
       let at = -1; for (let i = from.indexOf(0x8e); i >= 0; i = from.indexOf(0x8e, i + 1)) if (head.every((x, k) => from[i + k] === x)) { at = i; break; } if (at < 0) continue; const f = at + head.length + 2; let p = f; while (p < f + 60 && !(from[p] === 0x8e && from[p + 1] === 8 && from[p + 2] === 0)) p++; if (p >= f + 60) continue;
-      const size = at16(from, p + 9), b = body(arm), more = b.length - size, l = []; for (let q = start(from), end = from.length; q < end;) { const t = tag(from, q); if (at >= t.s && at < t.e) { l.push([q, t]); if (t.c !== 39) break; q = t.s + 4; end = t.e; } else q = t.e; }
-      if (!l.length || l.some(([, t]) => t.s - (l.find((x) => x[1] === t)[0]) !== 6)) continue;       /* only tags with a long length can be stretched */
-      o = all(from.subarray(0, p + 11), b, from.subarray(p + 11 + size)); o[p + 6] = 17; o.set(u16(b.length), p + 9); o.set(u16(at16(from, f - 2) + more), f - 2); for (const [q, t] of l) o.set(u32(t.e - t.s + more), q + 2);
+      const size = at16(from, p + 9), b = body(arm), n = stretch(from, p + 11, size, b, at); if (!n) continue; o = n; o[p + 6] = 18; o.set(u16(b.length), p + 9); o.set(u16(at16(from, f - 2) + b.length - size), f - 2);
     }
+    /* People who just stand there went through all of walking, falling, walls and floors at every step: four fifths of a street's work. They now do so every fourth step; whether to
+       set off is still decided at every one. Not for the player, nor for anyone moving, following or being led by the story */
+    { const from = o || d, name = enc.encode('playerMovement'), head = all([0x8e, name.length + 8, 0], name, [0, 0, 0, 4, 0xe9, 0]); let at = -1; for (let i = from.indexOf(0x8e); i >= 0; i = from.indexOf(0x8e, i + 1)) if (head.every((x, k) => from[i + k] === x)) { at = i; break; }
+      if (at >= 0) {
+        const put = (n, x) => all(str(n), x, op(0x1d)), when = (n, b) => all(n, NOT, jump(IF, b.length), b), rest = all(put('popZ', int(0))), think = all(unless(all(R(3), M('pausedGame')), unless(G('Static'), all(int(0), str('chooseTarget'), op(0x3d), POP))), op(0x96, [3]), op(0x3e));
+        let b = all(put('popZ', all(G('popZ'), int(0), op(0x61), int(1), ADD)), int(3), G('popZ'), LESS, jump(IF, think.length), think, rest);
+        for (const n of ['leftIsDown', 'rightIsDown', 'upIsDown', 'downIsDown', 'trackingClip', 'tracking', 'following', 'warping', 'checkHits', 'jumping']) b = unless(G(n), b); b = when(all(G('speed'), int(1), LESS), b); b = when(all(int(-1), G('speed'), LESS), b); b = when(all(G('charState'), str('stand'), EQ), b); b = when(G('npc'), b);
+        const f = at + head.length + 2, size = at16(from, f - 2), n = stretch(from, f, 0, b, at); if (n) { n.set(u16(size + b.length), f - 2); o = n; }
+      } }
     return o;
   }
   return { scenes, layers, limbs, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
