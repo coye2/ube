@@ -89,7 +89,7 @@ for (const n of rels.keys()) { mkdirSync(dir + 'cfg/rels/' + n, { recursive: tru
 writeFileSync(dir + 'cfg/symbols.txt', 'main = .text:0x80003100; // type:function size:0x20\n');
 execFileSync('node', [root + 'tools/native-gen.mjs', dir + 'c20000-5.rvz', dir + 'gen', '--config', dir + 'cfg']);
 for (const f of ['dol_000.c', 'rel_d_a_arc.c', 'rel_d_a_loose.c', 'rels_table.c']) if (!existsSync(dir + 'gen/' + f)) fail('missing ' + f);
-execFileSync(CC, [...CCA, '-O1', '-w', '-I' + dir + 'gen', '-I' + root + 'native', '-o', dir + 'game', ...['dol_000.c', 'dol_table.c', 'dol_vm.c', 'rel_d_a_arc.c', 'rel_d_a_loose.c', 'rels_table.c'].map((f) => dir + 'gen/' + f), ...['main.c', 'runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'card.c', 'zelda_ucode.c', 'ax_ucode.c', 'gx.c', 'gxa.c', 'disc.c', 'heroes.c', 'rvz.c'].map(N), dir + 'zstd.o', '-lm'], { stdio: 'inherit' });
+execFileSync(CC, [...CCA, '-O1', '-w', '-I' + dir + 'gen', '-I' + root + 'native', '-o', dir + 'game', ...['dol_000.c', 'dol_table.c', 'dol_vm.c', 'rel_d_a_arc.c', 'rel_d_a_loose.c', 'rels_table.c'].map((f) => dir + 'gen/' + f), ...['main.c', 'runtime.c', 'interp.c', 'fiber.c', 'hw.c', 'card.c', 'zelda_ucode.c', 'ax_ucode.c', 'gx.c', 'gxa.c', 'disc.c', 'rvz.c'].map(N), dir + 'zstd.o', '-lm'], { stdio: 'inherit' });
 const g = spawnSync([...RUN, dir + 'game'][0], [...RUN, dir + 'game'].slice(1).concat([dir + 'c20000-5.rvz', '--seconds', '2', '--virtual']), { encoding: 'utf8', timeout: 20000 });
 if (g.status !== 0 || !/stopped: guest entry function returned/.test(g.stderr)) fail('boot from rvz: ' + g.stderr);
 console.log('rvz pipeline OK (.rvz -> C for main.dol + 2 RELs -> compiled -> booted from the .rvz)');

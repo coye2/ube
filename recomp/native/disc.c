@@ -49,9 +49,7 @@ Disc *disc_open(const char *path, char *err, size_t errn) {
 fail:
   fclose(d->f); free(d->index); free(d); return NULL;
 }
-int (*disc_extra)(uint64_t off, uint32_t len, uint8_t *dst);                 /* files that are not on the disc: heroes.c */
 void disc_read(Disc *d, uint64_t off, uint32_t len, uint8_t *dst) {
-  if (off >= 0x60000000u && disc_extra && disc_extra(off, len, dst)) return;
   if (d->rvz) { rvz_read(d->rvz, off, len, dst); return; }
   if (!d->bs) { raw(d, off, len, dst); return; }
   while (len) {

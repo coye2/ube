@@ -2,7 +2,6 @@
  * --window opens view.dll (view.cpp) for picture and input, --headless draws without a window. Prints a report:
  * stdout = the game's own debug text, stderr = one line per second, then rt_report. A crash or a hang is reported too. */
 #include "runtime.h"
-#include "heroes.h"
 #include "gxa.h"
 #include "view.h"
 #include <math.h>
@@ -22,7 +21,7 @@ static void on_di(uint32_t cmd, uint64_t off, uint32_t len, uint32_t mar) { cons
 static struct { void (*tags)(const int *, const float *, const int *); int (*pad2)(uint32_t *, int); void (*splash)(void); void (*picture)(const uint8_t *, uint32_t, uint32_t, float); int (*idle)(void); int (*open)(const char *, uint32_t, uint32_t, int, void (*)(int, const char *)); void (*commands)(const void *, uint32_t); void (*sync)(void); void (*before_copy)(void);
   int (*frame)(uint32_t, uint32_t); int (*shot)(const char *); void (*settings)(const char *, const char *); const char *(*disc)(const char *); int (*language)(void); int (*launcher)(int (*)(const char *, char *, int)); void (*state)(int, ViewState *); void (*rumble)(int); void (*audio)(const int16_t *, uint32_t, uint32_t); uint32_t (*audio_gaps)(void); void (*pad)(uint32_t *); void (*close)(void); } view;
 static int viewing; static unsigned shown; static double worst_ms, last_frame;
-static struct { double at; const char *file; } shots[16]; static int nshots; static double snap = -1; static unsigned stall; static double autoplay;
+static struct { double at; const char *file; } shots[16]; static int nshots; static double snap = -1; static double autoplay;
 static void view_log(int level, const char *t) { if (level >= 2 || (!shown && level == 1)) fprintf(stderr, "[view %d] %s\n", level, t); }
 static int view_load(void) {
 #ifdef VIEW_STATIC
@@ -115,7 +114,7 @@ static void on_retrace(void) {
   if (++quiet < 4) { nfirst = active = 0; bar = -1; return; }
   const uint32_t top = hw.regs[0x201c >> 2], bot = hw.regs[0x2024 >> 2], sw = hw.regs[0x2048 >> 2] >> 16, lines = hw.regs[0x2000 >> 2] >> 20 & 0x3ff, w = (sw >> 8 & 0x7f) * 16;
   const uint32_t a = ((top & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, b = ((bot & 0xffffff) << (top >> 28 & 1 ? 5 : 0)) & RAM_MASK, two = a != b, step = (sw & 0xff) * 32 / (two ? 2 : 1), h = lines * (two ? 2 : 1);
-  if (w && w <= 1024 && h && h <= 640 && step >= w * 2 && a && a + step * h <= 0x02000000) {
+  if (w && w <= 1024 && h && h <= 640 && step >= w * 2 && a && a + step * h <= 0x01800000) {
     uint32_t hash = 0; for (uint32_t y = 0; y < h; y += 6) for (uint32_t x = (y / 6 % 8) * 4; x + 4 <= w * 2; x += 32) { uint32_t v; memcpy(&v, ppc_mem + a + y * step + x, 4); hash = (hash ^ v) * 0x01000193u + 1; }
     int k = 0; while (k < nfirst && first[k].at != a) k++;
     if (k < nfirst) active |= first[k].hash != hash; else if (nfirst < 4) { first[nfirst].at = a; first[nfirst++].hash = hash; }
@@ -135,7 +134,6 @@ static void on_retrace(void) {
     }
   }
   if (quiet % 6 == 0 && !view.idle()) rt_stop("window closed");
-  if (stall > 0 && shown > 600 && quiet > stall * 60) rt_stop("the picture froze");
 }
 
 /* ---- sound ---- */
@@ -214,7 +212,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--virtual")) rt.virtual_ms = 0.01;
     else if (!strcmp(argv[k], "--window")) viewing = 1;
     else if (!strcmp(argv[k], "--headless")) viewing = 2;
-    else if (!strcmp(argv[k], "--heroes") && k + 1 < argc) { heroes_on = 1; char b[80]; snprintf(b, sizeof b, "%s", argv[++k]); int n = 0; for (char *p = strtok(b, ","); p && n < 4; p = strtok(NULL, ",")) heroes_pick[n++] = heroes_named(p); }   /* patrick,sandy,timmy,sam: players 1 to 4; - = as the level has it */
     else if (!strcmp(argv[k], "--shot") && k + 2 < argc && nshots < 16) { shots[nshots].at = atof(argv[k + 1]); shots[nshots++].file = argv[k + 2]; k += 2; }
     else if (!strcmp(argv[k], "--card") && k + 1 < argc) card = argv[++k];
     else if (!strcmp(argv[k], "--seen") && k + 1 < argc) seen = argv[++k];
@@ -225,7 +222,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[k], "--folder") && k + 1 < argc) folder = argv[++k];
     else if (!strcmp(argv[k], "--size") && k + 1 < argc) sscanf(argv[++k], "%ux%u", &win_w, &win_h);
     else if (!strcmp(argv[k], "--menu")) menu = 1;
-    else if (!strcmp(argv[k], "--stall") && k + 1 < argc) stall = (unsigned)atoi(argv[++k]);                 /* tests: end when no picture came for this many seconds */
     else if (!strcmp(argv[k], "--fast") && k + 1 < argc) force_fast = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--skip") && k + 1 < argc) force_skip = atoi(argv[++k]);
     else if (!strcmp(argv[k], "--autoplay") && k + 1 < argc) autoplay = atof(argv[++k]);
