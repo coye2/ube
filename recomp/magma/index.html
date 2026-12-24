@@ -46,7 +46,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 <div id="play" hidden><video id="v" playsinline muted autoplay></video><audio id="a" autoplay></audio>
 <div id="pads"><div id="stick" class="t0"></div><div id="base" class="t" style="width:124px;height:124px"><div id="knob"></div></div>
 <div class="t b" id="A">A</div><div class="t b" id="B">B</div><div class="t b" id="X">X</div><div class="t b" id="Y">Y</div><div class="t b" id="L">L</div><div class="t b" id="R">R</div><div class="t b" id="Z">Z</div><div class="t b" id="S">START</div></div>
-<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div><div id="tip" hidden>Controller not found yet. Hold the Menu button (three lines) to switch to game controls, or press any button.</div></div>
+<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div><div id="tip" hidden>Controller not found yet. Leave full screen, select the controller icon to the right of the address bar and choose Use game controls.</div></div>
 <script>
 'use strict';
 const $=(i)=>document.getElementById(i),BIT={A:0x100,B:0x200,X:0x400,Y:0x800,Z:0x10,R:0x20,L:0x40,S:0x1000};
@@ -54,8 +54,8 @@ let pc,dc,ws,timer,joined=false,rtt=0,seq=0,frozen=false,lastPong=0,test={};
 const say=(t)=>{$('say').textContent=t};
 const code=new URLSearchParams(location.search).get('c')||'';$('code').value=code.toUpperCase().slice(0,6);
 $('code').oninput=()=>{$('code').value=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'')};
-const XBOX=/Xbox/i.test(navigator.userAgent);if(XBOX){addEventListener('gamepadconnected',()=>{});const ask=()=>{try{navigator.getGamepads()}catch{}};ask();setInterval(ask,250)}
-if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: if the controller only moves a cursor, hold the Menu button (three lines) and choose Use game controls. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
+const XBOX=/Xbox/i.test(navigator.userAgent);if(XBOX){addEventListener('gamepadconnected',()=>{});let was=true;const ask=()=>{let on=false;try{for(const g of navigator.getGamepads()||[])if(g&&g.connected)on=on||!!(g.buttons[0]?.pressed||g.buttons[9]?.pressed)}catch{}if(on&&!was&&!joined&&!$('go').disabled&&$('code').value.length===6)$('card').requestSubmit();was=on};setInterval(ask,60)}
+if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: type the code, then select the controller icon to the right of the address bar and choose Use game controls. After that, press A to join. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
 $('card').onsubmit=(e)=>{e.preventDefault();$('code').blur();if($('code').value.length===6)wide();join($('code').value)};
 function leave(t){clearInterval(timer);clearTimeout(join.late);joined=false;for(const x of[dc,pc,ws])try{x&&x.close()}catch{}pc=dc=ws=null;$('play').hidden=true;$('door').hidden=false;$('door').style.display='';$('go').disabled=false;$('tip').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});say(t||'')}
 onpopstate=()=>{if(joined)history.pushState(1,'')};   /* B or Back must not throw the player out */
