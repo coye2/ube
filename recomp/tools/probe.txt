@@ -1,10 +1,4 @@
 only
-asm 7f170eec 60
-asm 7f170f60 40
-asm 7f170644 60
-asm 7f1756a0 60
-asm 7f0063a0 40
-list 7f170600 7f170ff0
-asm 7f1706b0 200
-asm 7f170a00 200
-calls 7f170f9c
+files \.trj$
+head Bonus05.players.trj 8
+head Bonus05.players.trj$ 256
