@@ -126,5 +126,11 @@ globalThis.PopFix = (() => {
       } }
     return o;
   }
-  return { scenes, layers, limbs, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
+  /* 4. The travel map gets a stop for our own island (island/lastshow/mapstop.bin: its picture, then the tag that sets it down). The map finds its stops by name, so nothing else changes */
+  function stop(d, part) {
+    const n = at16(part, 0) + at16(part, 2) * 65536, defs = part.subarray(4, 4 + n), put = part.subarray(4 + n);
+    for (let p = start(d); p < d.length;) { const t = tag(d, p); if (t.c === 39 && at16(d, t.s) === 189 && t.s - p === 6) { let q = t.s + 4; while (tag(d, q).c !== 1) q = tag(d, q).e; return all(d.subarray(0, p), defs, d.subarray(p, p + 2), u32(t.e - t.s + put.length), d.subarray(t.s, q), put, d.subarray(q)); } p = t.e; }
+    return null;
+  }
+  return { scenes, layers, limbs, stop, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
 })();

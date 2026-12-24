@@ -47,7 +47,7 @@ async function getIslands() {
 /* a movie as it is handed out: see fix.js. The last ones are kept, since a scene asks for the same few again and again */
 const done = new Map();
 function movie(name, b) {
-  if (done.has(name)) return done.get(name); let out = b; if (/^[CF]WS$/.test(b.toString('latin1', 0, 3))) try { const d = b[0] === 0x43 ? zlib.inflateSync(b.subarray(8)) : b.subarray(8); let x = fix.layers(d); if (name === 'framework.swf') x = fix.scenes(x || d); if (name === 'char.swf') x = fix.limbs(x || d) || x; if (x) out = Buffer.from(fix.whole(b, x)); } catch (e) { say('movie ' + name + ': ' + e.message); }
+  if (done.has(name)) return done.get(name); let out = b; if (/^[CF]WS$/.test(b.toString('latin1', 0, 3))) try { const d = b[0] === 0x43 ? zlib.inflateSync(b.subarray(8)) : b.subarray(8); let x = fix.layers(d); if (name === 'framework.swf') x = fix.scenes(x || d); if (name === 'char.swf') x = fix.limbs(x || d) || x; if (name === 'popups/travelmap.swf') x = fix.stop(x || d, fs.readFileSync(new URL('island/lastshow/mapstop.bin', import.meta.url))) || x; if (x) out = Buffer.from(fix.whole(b, x)); } catch (e) { say('movie ' + name + ': ' + e.message); }
   done.set(name, out); if (done.size > 400) done.delete(done.keys().next().value); return out;
 }
 const missing = new Set();

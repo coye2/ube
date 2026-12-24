@@ -19,7 +19,7 @@ async function bring(name) {
 }
 const have = async (name) => (await read(name)) || (coming.get(name) ?? (() => { const p = bring(name).finally(() => coming.delete(name)); coming.set(name, p); return p; })());
 async function movie(name, b) {
-  const kind = String.fromCharCode(b[0], b[1], b[2]); if (kind !== 'CWS' && kind !== 'FWS') return b; const d = kind === 'CWS' ? await unpack(b.subarray(8), 'deflate') : b.subarray(8); let x = PopFix.layers(d); if (name === 'framework.swf') x = PopFix.scenes(x || d); if (name === 'char.swf') x = PopFix.limbs(x || d) || x; return x ? PopFix.whole(b, x) : b;
+  const kind = String.fromCharCode(b[0], b[1], b[2]); if (kind !== 'CWS' && kind !== 'FWS') return b; const d = kind === 'CWS' ? await unpack(b.subarray(8), 'deflate') : b.subarray(8); let x = PopFix.layers(d); if (name === 'framework.swf') x = PopFix.scenes(x || d); if (name === 'char.swf') x = PopFix.limbs(x || d) || x; if (name === 'popups/travelmap.swf') { const r = await fetch('/app/island/lastshow/mapstop.bin'); if (r.ok) x = PopFix.stop(x || d, new Uint8Array(await r.arrayBuffer())) || x; } return x ? PopFix.whole(b, x) : b;
 }
 /* movies already unpacked and corrected: every scene asks for the same large ones again. At most 48 MB */
 const warm = new Map(); let heat = 0; function keep(name, b) { if (b.length > 8e6) return; warm.set(name, b); heat += b.length; for (const [k, v] of warm) { if (heat < 48e6) break; warm.delete(k); heat -= v.length; } }
