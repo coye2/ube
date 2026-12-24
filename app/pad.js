@@ -19,6 +19,10 @@
     requestAnimationFrame(step); const dt = Math.min(3, (t - last) / 16.7); last = t; let g = null; for (const p of navigator.getGamepads?.() || []) if (p && p.connected && p.buttons.length > 9) { g = p; break; }
     const b = (i) => !!g?.buttons[i]?.pressed, hit = (i) => b(i) && !was[i], stick = (i) => { const x = g?.axes[i] || 0, y = g?.axes[i + 1] || 0, q = Math.hypot(x, y); if (q < .2) return [0, 0]; const m = Math.min(1, (q - .2) / .7) / q; return [x * m, y * m]; };
     let [lx, ly] = stick(0); const [rx, ry] = stick(2); if (b(14)) lx = -1; if (b(15)) lx = 1; if (b(12)) ly = -1; if (b(13)) ly = 1; if (t < walk.until) { lx = walk.x; ly = walk.y; } if (keys.has('ArrowLeft')) lx = -1; if (keys.has('ArrowRight')) lx = 1; if (keys.has('ArrowUp')) ly = -1; if (keys.has('ArrowDown')) ly = 1;
+    const menu = document.getElementById('wear'); if (menu && g) {      /* the wardrobe: stick or D-pad goes from button to button, A takes, B closes */
+      const l = [...menu.querySelectorAll('button')], q = l.indexOf(document.activeElement), dir = Math.abs(lx) > .5 ? Math.sign(lx) : 0, down = Math.abs(ly) > .5 ? Math.sign(ly) : 0;
+      if ((dir || down) && t > (menu.next || 0)) { menu.next = t + 190; let to = q + dir; if (down && q >= 0) { const r = l[q].getBoundingClientRect(), far = (x) => { const e = x.getBoundingClientRect(); return (e.top - r.top) * down < 8 ? 1e9 : Math.abs(e.top - r.top) * 4 + Math.abs(e.left - r.left); }; to = l.reduce((m, x, i) => far(x) < far(l[m]) ? i : m, q); } l[Math.max(0, Math.min(l.length - 1, to))]?.focus(); }
+      if (hit(0)) document.activeElement?.click?.(); if (hit(1)) popWearClose(); was = g.buttons.map((x) => x.pressed); return; }
     const world = t - W.at < 400 && !W.busy, aim = (x, y) => { cur.at = t; const f = (v) => v * (4 + 12 * Math.abs(v)) * dt; send('pointermove', cur.x + f(x), cur.y + f(y)); };
     if (!busy) {
       if (rx || ry) { if (!lx && !ly) drop(); aim(rx, ry); }

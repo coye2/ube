@@ -47,7 +47,7 @@ async function getIslands() {
 /* a movie as it is handed out: see fix.js. The last ones are kept, since a scene asks for the same few again and again */
 const done = new Map();
 function movie(name, b) {
-  if (done.has(name)) return done.get(name); let out = b; if (/^[CF]WS$/.test(b.toString('latin1', 0, 3))) try { const d = b[0] === 0x43 ? zlib.inflateSync(b.subarray(8)) : b.subarray(8); let x = fix.layers(d); if (name === 'framework.swf') x = fix.scenes(x || d); if (x) out = Buffer.from(fix.whole(b, x)); } catch (e) { say('movie ' + name + ': ' + e.message); }
+  if (done.has(name)) return done.get(name); let out = b; if (/^[CF]WS$/.test(b.toString('latin1', 0, 3))) try { const d = b[0] === 0x43 ? zlib.inflateSync(b.subarray(8)) : b.subarray(8); let x = fix.layers(d); if (name === 'framework.swf') x = fix.scenes(x || d); if (name === 'char.swf') x = fix.limbs(x || d) || x; if (x) out = Buffer.from(fix.whole(b, x)); } catch (e) { say('movie ' + name + ': ' + e.message); }
   done.set(name, out); if (done.size > 400) done.delete(done.keys().next().value); return out;
 }
 const missing = new Set();
@@ -61,7 +61,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/app/log' && req.method === 'POST') { say('player: ' + String(await body(req)).slice(0, 4000).replace(/\s+/g, ' ')); return send(200, 'text/plain', ''); }
     if (u.pathname.startsWith('/app/')) { const f = path.join(here, path.normalize(decodeURIComponent(u.pathname.slice(5)))); if (!f.startsWith(here) || !fs.existsSync(f)) return send(404, 'text/plain', ''); return send(200, type(f), fs.readFileSync(f)); }
     if (!zip) return send(503, 'text/plain', '');
-    const name = nameOf(u.pathname); if (!name || name === 'index.html' || name === 'index.php') { res.writeHead(302, { location: '/base.php' }); return res.end(); }
+    const name = nameOf(u.pathname), own = PopSite.own(name); if (own && fs.existsSync(path.join(here, own))) return send(200, 'application/x-shockwave-flash', fs.readFileSync(path.join(here, own))); if (!name || name === 'index.html' || name === 'index.php') { res.writeHead(302, { location: '/base.php' }); return res.end(); }
     const b = zip.get(ROOT + name); if (!b) { if (!missing.has(name)) { missing.add(name); say('missing ' + req.method + ' /' + name + u.search); } return send(404, 'text/plain', ''); }
     if (!name.endsWith('.php')) return send(200, type(name), name.endsWith('.swf') ? movie(name, b) : b);
     const post = req.method === 'POST' ? Object.fromEntries(new URLSearchParams(String(await body(req)))) : null, q = Object.fromEntries(u.searchParams); if (name === 'base.php') say('scene ' + req.method + ' ' + u.search + ' ' + JSON.stringify(post || q)); const p = program(name, String(b), q, post); send(200, p.type, p.text);
