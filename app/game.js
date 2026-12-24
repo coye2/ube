@@ -23,7 +23,7 @@ for (const [name, side, at] of [['offsetX', 'left', 'clientX'], ['offsetY', 'top
 addEventListener('resize', layout);
 /* from scene to scene inside the same page: Flash's player stays loaded, only the movie starts anew. Every 15th time a fresh page after all, to give memory back */
 let soft = 0; window.popSoft = (island, room, path) => {
-  if (!window.popTrySoft) return false; const g = document.getElementById('game'); if (room === 'Home' || !g || g.src !== '/framework.swf' || movies().length !== 1 || typeof flashpointLoad !== 'function' || document.querySelectorAll('pop-movie').length !== 1 || !window.popInScene || ++soft > 15) return false;
+  const g = document.getElementById('game'); if (room === 'Home' || !g || g.src !== '/framework.swf' || movies().length !== 1 || typeof flashpointLoad !== 'function' || document.querySelectorAll('pop-movie').length !== 1 || !window.popInScene || ++soft > 15) return false;
   window.popRestart?.(); fetch('/app/log', { method: 'POST', body: 'scene ' + island + ' ' + room }).catch(() => {}); history.replaceState(null, '', '/base.php?' + new URLSearchParams({ room, island, startup_path: path })); g.player?.remove(); g.player = null; setTimeout(() => flashpointLoad(island, room, path), 80); return true;
 };
 class Movie extends HTMLElement {
