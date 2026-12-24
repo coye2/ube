@@ -30,5 +30,5 @@ addEventListener('fetch', (e) => {
   const u = new URL(e.request.url); if (u.origin !== location.origin) return;
   if (u.pathname === '/app/log') { e.respondWith((async () => { const t = await e.request.text(); if (/^speed/.test(t)) await fetch('https://ube-recomp.pwr97pnmkn.workers.dev/__recomp/report', { method: 'POST', mode: 'no-cors', body: JSON.stringify({ run: 'pop __BUILD__', kind: 'pop', text: t.slice(0, 600) }) }).catch(() => {}); return new Response(''); })()); return; }
   if (u.pathname === '/' || u.pathname.startsWith('/app/')) { e.respondWith((async () => (await (await caches.open(SHELL)).match(u.pathname)) || fetch(e.request))()); return; }
-  if (u.pathname === '/sw.js' || u.pathname.startsWith('/cdn-cgi/')) return; e.respondWith(answer(e.request, u).catch((x) => new Response(String(x), { status: 500 })));
+  if (u.pathname === '/sw.js' || u.pathname.startsWith('/apple-touch-icon') || u.pathname.startsWith('/cdn-cgi/')) return; e.respondWith(answer(e.request, u).catch((x) => new Response(String(x), { status: 500 })));
 });
