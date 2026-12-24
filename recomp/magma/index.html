@@ -46,7 +46,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 <div id="play" hidden><video id="v" playsinline muted autoplay></video><audio id="a" autoplay></audio>
 <div id="pads"><div id="stick" class="t0"></div><div id="base" class="t" style="width:124px;height:124px"><div id="knob"></div></div>
 <div class="t b" id="A">A</div><div class="t b" id="B">B</div><div class="t b" id="X">X</div><div class="t b" id="Y">Y</div><div class="t b" id="L">L</div><div class="t b" id="R">R</div><div class="t b" id="Z">Z</div><div class="t b" id="S">START</div></div>
-<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div><div id="tip" hidden>Controller not found yet. Leave full screen, select the controller icon to the right of the address bar and choose Use game controls.</div></div>
+<div id="t1" class="tag"></div><div id="t2" class="tag"></div><div id="info"></div><button id="big" type="button">Full screen (G)</button><div id="turn">Turn your phone sideways</div><div id="note" hidden></div><div id="tip" hidden>Left stick walks, A and B are A and B. In a level, hold A for a second to join in.</div></div>
 <script>
 'use strict';
 const $=(i)=>document.getElementById(i),BIT={A:0x100,B:0x200,X:0x400,Y:0x800,Z:0x10,R:0x20,L:0x40,S:0x1000};
@@ -55,7 +55,7 @@ const say=(t)=>{$('say').textContent=t};
 const code=new URLSearchParams(location.search).get('c')||'';$('code').value=code.toUpperCase().slice(0,6);
 $('code').oninput=()=>{$('code').value=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'')};
 const XBOX=/Xbox/i.test(navigator.userAgent);if(XBOX){addEventListener('gamepadconnected',()=>{});let was=true;const ask=()=>{let on=false;try{for(const g of navigator.getGamepads()||[])if(g&&g.connected)on=on||!!(g.buttons[0]?.pressed||g.buttons[9]?.pressed)}catch{}if(on&&!was&&!joined&&!$('go').disabled&&$('code').value.length===6)$('card').requestSubmit();was=on};setInterval(ask,60)}
-if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: type the code, then select the controller icon to the right of the address bar and choose Use game controls. After that, press A to join. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
+if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: type the code and press Join. Left stick walks, A and B are A and B, the right stick turns the camera. Hold A for a second to join in as player 2. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
 $('card').onsubmit=(e)=>{e.preventDefault();$('code').blur();if($('code').value.length===6)wide();join($('code').value)};
 function leave(t){clearInterval(timer);clearTimeout(join.late);joined=false;for(const x of[dc,pc,ws])try{x&&x.close()}catch{}pc=dc=ws=null;$('play').hidden=true;$('door').hidden=false;$('door').style.display='';$('go').disabled=false;$('tip').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});say(t||'')}
 onpopstate=()=>{if(joined)history.pushState(1,'')};   /* B or Back must not throw the player out */
@@ -109,7 +109,7 @@ function look(){const y=mine();$('look').textContent=$('name').value.trim()||'Yo
 for(const i of['name','font','effect','c1','c2'])$(i).oninput=look;look();
 let seen=false,l3=false;
 function start(){
-  joined=true;history.pushState(1,'');if(XBOX){$('play').classList.add('pad');setTimeout(()=>{$('tip').hidden=seen||!joined},3000)}clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;wake();$('v').play().catch(()=>{});$('a').play().catch(()=>{});
+  joined=true;history.pushState(1,'');if(XBOX){$('play').classList.add('pad');$('tip').hidden=seen;setTimeout(()=>{$('tip').hidden=true},12000)}clearTimeout(join.late);lastPong=performance.now();$('door').style.display='none';$('play').hidden=false;wake();$('v').play().catch(()=>{});$('a').play().catch(()=>{});
   try{navigator.wakeLock?.request('screen').catch(()=>{})}catch{}let n=0,old=null;
   timer=setInterval(async()=>{
     if(dc?.readyState!=='open')return;const p=read(),b=new Uint8Array(11);seq=(seq+1)&0xffff;b.set([1,seq>>8,seq&255,p.b>>8,p.b&255,...p.s]);dc.send(b);
@@ -135,12 +135,33 @@ $('big').onclick=(e)=>{full();e.currentTarget.blur()};$('v').ondblclick=full;doc
 let idle;const wake=()=>{$('play').classList.remove('idle');clearTimeout(idle);idle=setTimeout(()=>$('play').classList.add('idle'),2500)};addEventListener('pointermove',wake);addEventListener('pointerdown',wake);
 onkeydown=(e)=>{if(!joined)return;if(e.code==='F11'||e.code==='F12')return;if(!e.repeat&&(e.code==='KeyG'||(e.code==='Enter'&&e.altKey))){e.preventDefault();return full()}if(!e.metaKey&&!e.ctrlKey)e.preventDefault();keys.add(e.code);$('play').classList.add('pad')};onkeyup=(e)=>keys.delete(e.code);
 onblur=()=>{keys.clear();down.clear()};document.addEventListener('visibilitychange',()=>{keys.clear();down.clear();sx=sy=0});addEventListener('pointerdown',(e)=>{if(e.pointerType==='touch')$('play').classList.remove('pad')},true);
-for(const t of['touchstart','touchmove','gesturestart','dblclick','contextmenu'])document.addEventListener(t,(e)=>{if(joined&&!(XBOX&&t==='contextmenu'))e.preventDefault()},{passive:false});
+for(const t of['touchstart','touchmove','gesturestart','dblclick','contextmenu'])document.addEventListener(t,(e)=>{if(joined&&!false)e.preventDefault()},{passive:false});
+/* Xbox without game controls: the browser turns the left stick into a mouse, A into a click, B into Back, the right stick into scrolling. Played from those. */
+const M={x:0,y:0,at:0,a:false,since:0,b:0,s:0,started:false,wx:0,wy:0,w:0,ex:0,ey:0};
+if(XBOX){
+  const on=()=>joined&&!seen,lock=()=>{const e=document.documentElement;if(!document.pointerLockElement&&e.requestPointerLock)try{Promise.resolve(e.requestPointerLock()).catch(()=>{})}catch{}};
+  addEventListener('mousemove',(e)=>{if(!on())return;const t=performance.now(),k=t-M.at>120?0:.5;M.x=M.x*k+e.movementX*(1-k);M.y=M.y*k+e.movementY*(1-k);M.at=t;
+    const l=!document.pointerLockElement;M.ex=!l?0:e.clientX<=2?-1:e.clientX>=innerWidth-3?1:0;M.ey=!l?0:e.clientY<=2?-1:e.clientY>=innerHeight-3?1:0},true);
+  addEventListener('mousedown',(e)=>{if(!on())return;e.preventDefault();lock();if(e.button===0){M.a=true;M.since=performance.now()}else if(e.button===2)M.s=performance.now()+150},true);
+  addEventListener('mouseup',(e)=>{if(e.button===0)M.a=false},true);
+  addEventListener('contextmenu',(e)=>{if(on()){e.preventDefault();M.s=performance.now()+150}},true);
+  addEventListener('wheel',(e)=>{if(!on())return;M.wx=Math.sign(e.deltaX);M.wy=-Math.sign(e.deltaY);M.w=performance.now()},{capture:true,passive:true});
+  addEventListener('popstate',()=>{if(on())M.b=performance.now()+150});
+  addEventListener('submit',()=>{if(!seen)lock()},true);
+}
+function mouse(){                                                          /* buttons, stick x y, camera x y */
+  const t=performance.now(),o=[0,0,0,0,0];if(M.a)o[0]|=BIT.A;if(t<M.b)o[0]|=BIT.B;
+  if(M.a&&!M.started&&t-M.since>1200){M.started=true;M.s=t+150}if(t<M.s){o[0]|=BIT.S;M.started=true}
+  if(t-M.at<120){const q=Math.hypot(M.x,M.y);if(q>.5){const g=Math.min(1,q/5+.35)/q;o[1]=M.x*g;o[2]=-M.y*g}}
+  else{if(M.ex)o[1]=M.ex;if(M.ey)o[2]=-M.ey}
+  if(t-M.w<150){o[3]=M.wx;o[4]=M.wy}return o;
+}
 function read(){
   let b=0,x=sx,y=sy,cx=0,cy=0,l=0,r=0;for(const d of down)b|=BIT[d];for(const k of keys)if(KEY[k])b|=BIT[KEY[k]];
   const k=(c)=>keys.has(c)?1:0,kx=k('KeyD')-k('KeyA'),ky=k('KeyW')-k('KeyS');if(kx||ky){const m=kx&&ky?.707:1;x=kx*m;y=ky*m}cx=k('ArrowRight')-k('ArrowLeft');cy=k('ArrowUp')-k('ArrowDown');
   for(const g of navigator.getGamepads?.()||[]){if(!g||!g.connected||g.buttons.length<10)continue;const p=(i)=>g.buttons[i]?.pressed,M=[[0,'A'],[2,'B'],[1,'X'],[3,'Y'],[5,'Z'],[6,'L'],[7,'R'],[9,'S'],[8,'S'],[11,'S']];let any=false;if(!seen){seen=true;$('tip').hidden=true}{const k=!!p(10);if(k&&!l3)full();l3=k}for(const[i,n]of M)if(p(i)){b|=BIT[n];any=true}
     [[14,1],[15,2],[13,4],[12,8]].forEach(([i,v])=>{if(p(i)){b|=v;any=true}});const s=(i)=>{const a=g.axes[i]||0,c=-(g.axes[i+1]||0),q=Math.hypot(a,c);if(q<.15)return null;const m=Math.min(1,(q-.15)/.8)/q;any=true;return[a*m,c*m]},u=s(0),w=s(2);if(u)[x,y]=u;if(w)[cx,cy]=w;if(any)$('play').classList.add('pad');break}
+  if(XBOX&&!seen&&joined){const m=mouse();b|=m[0];if(m[1]||m[2]){x=m[1];y=m[2]}if(m[3]||m[4]){cx=m[3];cy=m[4]}}
   if(b&0x40)l=255;if(b&0x20)r=255;const c=(v)=>Math.round(128+90*Math.max(-1,Math.min(1,v)));return{b,s:[c(x),c(y),c(cx),c(cy),l,r]};
 }
 if(code.length===6)say('Press the button to join.');
