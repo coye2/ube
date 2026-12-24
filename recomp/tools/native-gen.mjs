@@ -46,7 +46,7 @@ export function vmBase(dol, vm) {
 // Volcano Island: TRenderContext::SetProjectionParams(this, {centre x, y, scale x, y, near, far}), called for every camera; what is off
 // screen is worked out from the same numbers.
 // Entity manager: create(this, class name), called for every object of a level (native/heroes.c).
-const HOOKS = { GU6E78: [{ call: 0x7f17bad4, fn: 0x7f17e114, wrap: 'toshi_projection' }, { call: 0x7f0c75f4, fn: 0x7f0c521c, wrap: 'magma_create' }] };
+const HOOKS = { GU6E78: [{ call: 0x7f17bad4, fn: 0x7f17e114, wrap: 'toshi_projection' }, { call: 0x7f0c75f4, fn: 0x7f0c521c, wrap: 'magma_create' }, { call: 0x7f0c5804, fn: 0x7f176a30, wrap: 'magma_alloc' }] };
 
 export function generate({ dol, vm = null, base = 0x7f000000, out, symbols = null, extra = [], fileInsns = 12000, id = '' }) {
   mkdirSync(out, { recursive: true });

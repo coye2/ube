@@ -113,4 +113,8 @@ void magma_create(CPU *c, void (*game)(CPU *)) {                          /* 7f0
     } }
   c->r[3] = obj;
 }
+void magma_alloc(CPU *c, void (*game)(CPU *)) {                           /* 7f176a30(size, heap, ...): says when the game runs out of memory */
+  static int told; static uint32_t top; const uint32_t n = c->r[3], heap = c->r[4], lr = c->lr; game(c); if (c->r[3] > top && c->r[3] < 0x82000000u) top = c->r[3];
+  if (!c->r[3] && told++ < 6) fprintf(stderr, "heroes: no memory for %u bytes (heap %08x) asked at %08x; highest address given so far %08x, arena %08x-%08x\n", n, heap, lr, top, LD32(0x80000030u), LD32(0x80000034u));
+}
 int heroes_named(const char *s) { static const char *const N[6] = { "danny", "spongebob", "timmy", "sam", "sandy", "patrick" }; for (int k = 0; k < 6; k++) if (same(N[k], s)) return k; return -1; }

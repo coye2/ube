@@ -1,0 +1,8 @@
+asm 7f176a30 60
+list 7f176400 7f177a00
+calls 7f176b0c
+asm 80007a00 2
+asm 7f004674 1
+asm 7f00fd28 120
+asm 80003250 60
+strings heap|arena|memory
