@@ -26,7 +26,8 @@ globalThis.PopFix = (() => {
       put(M + 'PopModelConst.gameplayWidth', 'c'), put('g._x', ['/', ['-', 'W', 'c'], 2]), mine('d', ['-', 'c', 640]), mine('h', ['/', 'd', 2]), when(['not', 'g.popD'], put('g.popD', 0)),
       when(['not', ['==', 'g.popD', 'd']], ...['btnMap', 'btnWardrobe', 'btnInventory', 'wardrobeDim', 'wardrobeSelect', 'roomName', 'savingGame'].map((n) => put(`g.navBar.${n}._x`, ['+', `g.navBar.${n}._x`, ['-', 'd', 'g.popD']])),
         ...['menu', 'gameMenu', 'note', 'info'].map((n) => put(`g.${n}._x`, ['+', `g.${n}._x`, ['-', 'd', 'g.popD']])), put('g.takeClick._width', 'c'), put('g.takeClick._x', ['/', 'c', 2]), put('g.navBar.grappleHit._width', 'c'), put('g.navBar.grappleHit._x', ['/', 'c', 2]), put('g.popD', 'd')),
-      ...['popupClip', 'popupClip2', 'popupBack', 'popupClose', 'mcUnpauseLayer'].map((n) => when(`g.${n}`, put(`g.${n}._x`, 'h'))), put('g.popupBack.bg._x', ['-', 0, 'h']), put('g.popupBack.bg._width', 'c')));
+      ...['popupClip', 'popupClip2', 'popupBack', 'popupClose', 'mcUnpauseLayer'].map((n) => when(`g.${n}`, put(`g.${n}._x`, 'h'))), put('g.popupBack.bg._x', ['-', 0, 'h']), put('g.popupBack.bg._width', 'c'),
+      ...['g.camera.scene.pausedGame', 'g.popupBack._visible', 'c', 'g._x', ['+', 'g.camera._y', 'g.camera.scene.char._y'], ['+', ['+', 'g._x', 'g.camera._x'], 'g.camera.scene.char._x']].map(v), lit('popAt'), lit(7), v('flash.external.ExternalInterface'), lit('call'), op(0x52), op(0x17)));
     const each = all(op(0x9b, all([0], u16(0), u16(every.length))), every);
     return all(when('_root.popWide', put(M + 'PopAppStates.state_gameplay_dimensions.2.width', ['num', '_root.popWide']), lit(-7), lit('popWidth'), lit(2), v('_root'), lit('createEmptyMovieClip'), op(0x52), op(0x17), v('_root.popWidth'), lit('onEnterFrame'), each, op(0x4f)), [0]);
   }
