@@ -115,6 +115,8 @@ static int video_bar(const uint8_t *s, uint32_t w, uint32_t h, uint32_t step) {
   for (uint32_t k = 0; k < h / 2; k++) for (int e = 0; e < 2; e++) { const uint8_t *p = s + (e ? h - 1 - k : k) * step; int n = 0; for (uint32_t x = 0; x < w * 2; x += 8) if (p[x] > 34 && ++n > 3) return (int)k; }
   return -1;
 }
+static int slow_ms;                                                       /* tests: MAGMA_SLOW=33 = a screen that takes this long for a picture */
+static void slow_screen(void) { const double e = rt_host() + slow_ms; while (rt_host() < e) ; }
 static void on_retrace(void) {
   static struct { uint32_t at, hash; } first[4]; static int nfirst, active; static uint32_t shown_hash; static uint8_t *rgba; static int bar = -1;
   if (!viewing || !view.picture) return;
@@ -126,6 +128,8 @@ static void on_retrace(void) {
     int k = 0; while (k < nfirst && first[k].at != a) k++;
     if (k < nfirst) active |= first[k].hash != hash; else if (nfirst < 4) { first[nfirst].at = a; first[nfirst++].hash = hash; }
     if (active) {
+      /* Showing a picture can take longer than a retrace (a screen or graphics driver that runs at 30 a second). The game must get time in between, or it never decodes the next one. */
+      static double ended, took; const double now = rt_host(), rest = took > 10 ? (took < 45 ? took / 3 : 15) : 0; if (now - ended < rest || (hash == shown_hash && rgba && now - ended < 100)) return;
       if (hash != shown_hash || !rgba) {
         shown_hash = hash; if (!rgba && !(rgba = malloc(1024 * 640 * 4))) return;
 #define C8(v) (uint8_t)((v) < 0 ? 0 : (v) > 255 ? 255 : (v))
@@ -137,7 +141,7 @@ static void on_retrace(void) {
       }
       const double t = clk(); for (int i = 0; i < nshots; i++) if (shots[i].file && t >= shots[i].at * 1000) { save_bmp(shots[i].file, rgba, w, h); shots[i].file = NULL; break; }
       if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
-      last_frame = t; shown++; view.picture(rgba, w, h, bar > 0 ? (float)h / (float)(h - 2 * bar) : 1); if (!view.frame(w, h)) rt_stop("window closed"); input(t); return;
+      last_frame = t; shown++; view.picture(rgba, w, h, bar > 0 ? (float)h / (float)(h - 2 * bar) : 1); if (slow_ms) slow_screen(); if (!view.frame(w, h)) rt_stop("window closed"); ended = rt_host(); took = ended - now; input(t); return;
     }
   }
   if (quiet % 6 == 0 && !view.idle()) rt_stop("window closed");
@@ -236,6 +240,7 @@ int main(int argc, char **argv) {
     else path = argv[k];
   }
   if (!win_h) win_h = viewing == 2 ? 960 : 720;
+  if (getenv("MAGMA_SLOW")) slow_ms = atoi(getenv("MAGMA_SLOW"));
   if (menu && folder && viewing == 1) {                                   /* a game started by hand: what happened goes in a file beside the settings, the one before is kept; nothing is sent anywhere */
     char now[600], old[600]; snprintf(now, sizeof now, "%s/magma-log.txt", folder); snprintf(old, sizeof old, "%s/magma-log-before.txt", folder); remove(old); rename(now, old);
     if (freopen(now, "w", stderr)) { setvbuf(stderr, NULL, _IONBF, 0); played = 1; }

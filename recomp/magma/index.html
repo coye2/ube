@@ -55,7 +55,7 @@ const say=(t)=>{$('say').textContent=t};
 const code=new URLSearchParams(location.search).get('c')||'';$('code').value=code.toUpperCase().slice(0,6);
 $('code').oninput=()=>{$('code').value=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'')};
 const XBOX=/Xbox/i.test(navigator.userAgent);
-if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: if the controller only moves a cursor, hold the Menu button (three lines) to switch to game controls. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
+if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: if the controller only moves a cursor, hold the Menu button (three lines) and choose Use game controls. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
 $('card').onsubmit=(e)=>{e.preventDefault();$('code').blur();if($('code').value.length===6)wide();join($('code').value)};
 function leave(t){clearInterval(timer);clearTimeout(join.late);joined=false;for(const x of[dc,pc,ws])try{x&&x.close()}catch{}pc=dc=ws=null;$('play').hidden=true;$('door').hidden=false;$('door').style.display='';$('go').disabled=false;$('tip').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});say(t||'')}
 onpopstate=()=>{if(joined)history.pushState(1,'')};   /* B or Back must not throw the player out */
@@ -135,7 +135,7 @@ $('big').onclick=(e)=>{full();e.currentTarget.blur()};$('v').ondblclick=full;doc
 let idle;const wake=()=>{$('play').classList.remove('idle');clearTimeout(idle);idle=setTimeout(()=>$('play').classList.add('idle'),2500)};addEventListener('pointermove',wake);addEventListener('pointerdown',wake);
 onkeydown=(e)=>{if(!joined)return;if(e.code==='F11'||e.code==='F12')return;if(!e.repeat&&(e.code==='KeyG'||(e.code==='Enter'&&e.altKey))){e.preventDefault();return full()}if(!e.metaKey&&!e.ctrlKey)e.preventDefault();keys.add(e.code);$('play').classList.add('pad')};onkeyup=(e)=>keys.delete(e.code);
 onblur=()=>{keys.clear();down.clear()};document.addEventListener('visibilitychange',()=>{keys.clear();down.clear();sx=sy=0});addEventListener('pointerdown',(e)=>{if(e.pointerType==='touch')$('play').classList.remove('pad')},true);
-for(const t of['touchstart','touchmove','gesturestart','dblclick','contextmenu'])document.addEventListener(t,(e)=>{if(joined)e.preventDefault()},{passive:false});
+for(const t of['touchstart','touchmove','gesturestart','dblclick','contextmenu'])document.addEventListener(t,(e)=>{if(joined&&!(XBOX&&t==='contextmenu'))e.preventDefault()},{passive:false});
 function read(){
   let b=0,x=sx,y=sy,cx=0,cy=0,l=0,r=0;for(const d of down)b|=BIT[d];for(const k of keys)if(KEY[k])b|=BIT[KEY[k]];
   const k=(c)=>keys.has(c)?1:0,kx=k('KeyD')-k('KeyA'),ky=k('KeyW')-k('KeyS');if(kx||ky){const m=kx&&ky?.707:1;x=kx*m;y=ky*m}cx=k('ArrowRight')-k('ArrowLeft');cy=k('ArrowUp')-k('ArrowDown');
