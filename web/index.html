@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Pop Islands</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="manifest" href="/app/manifest.webmanifest"><link rel="apple-touch-icon" href="/app/icon-180.png"><link rel="icon" href="/app/icon.ico"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Pop Islands"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#139ffd">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#139ffd;color:#fff;font:500 17px/1.45 ui-rounded,-apple-system,system-ui,sans-serif;-webkit-text-size-adjust:none;-webkit-tap-highlight-color:transparent}[hidden]{display:none!important}
+#home{position:fixed;inset:0;overflow:auto;display:grid;place-content:safe center center;justify-items:center;gap:16px;box-sizing:border-box;padding:calc(20px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left))}
+h1{margin:0;font-size:34px;font-weight:800}#home img{width:84px;border-radius:20px}ol{margin:0;padding-left:24px;max-width:420px}li{margin:7px 0}p{margin:0;max-width:420px;text-align:center}
+.b{font:inherit;font-weight:700;color:#0b3a5c;background:#ffd84a;border:0;border-radius:14px;padding:13px 26px;text-decoration:none;display:inline-block}.b.two{background:#0b6fb8;color:#fff}.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+#bar{width:min(320px,76vw);height:14px;border-radius:7px;background:#0b6fb8;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#ffd84a}
+#play{position:fixed;inset:0 env(safe-area-inset-right) 0 env(safe-area-inset-left);display:none}#game{width:100%;height:100%;border:0;display:block}
+.side{position:fixed;right:max(8px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);width:46px;height:46px;border:0;border-radius:23px;background:#0b6fb8;color:#fff;display:grid;place-items:center;z-index:2;padding:0}.side svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#turn{position:fixed;left:0;right:0;bottom:calc(34px + env(safe-area-inset-bottom));text-align:center;font-weight:700;pointer-events:none;z-index:2}@media (orientation:landscape){#turn{display:none}h1{font-size:28px}#home img{display:none}#home{gap:9px}li{margin:3px 0}}
+</style>
+<main id="home"><img src="/app/icon-180.png" alt=""><h1>Pop Islands</h1><p id="text" role="status">Starting...</p><div id="bar" hidden><i></i></div>
+<ol id="steps" hidden><li id="add">Tap Share, then <b>Add to Home Screen</b>, and open Pop Islands from there.</li><li>Tap <b>Download the islands</b> (210 MB, from Flashpoint Archive) and save the file.</li><li>Come back, tap <b>Choose the file</b> and pick it in Downloads.</li></ol>
+<div class="row" id="buttons" hidden><a class="b" target="_blank" rel="noopener" href="https://download.flashpointarchive.org/gib-roms/Games/51240ae7-1fa8-4ee7-8d64-9dbf5019eab8-1778180003621.zip">Download the islands</a><button class="b two" id="pick">Choose the file</button></div><input type="file" id="file" accept=".zip,application/zip" hidden></main>
+<div id="play"><iframe id="game" title="Poptropica" allow="autoplay; fullscreen"></iframe></div><button class="side" id="zoom" aria-label="Zoom" hidden><svg viewBox="0 0 24 24"><path id="icon" d="M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7"/></svg></button><div id="turn" hidden>Turn your phone sideways</div>
+<script>
+const $=(i)=>document.getElementById(i),say=(t)=>{$('text').textContent=t},alone=navigator.standalone||matchMedia('(display-mode: standalone)').matches,apple=/iPhone|iPad|iPod/.test(navigator.userAgent);
+const db=()=>new Promise((ok,no)=>{const r=indexedDB.open('pop',1);r.onupgradeneeded=()=>{r.result.createObjectStore('files');r.result.createObjectStore('about')};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const about=async()=>{const d=await db();return new Promise((ok)=>{const r=d.transaction('about').objectStore('about').get('islands');r.onsuccess=()=>{ok(r.result);d.close()};r.onerror=()=>{ok();d.close()}})};
+function ask(t){say(t||'The old islands, on your phone. This is needed once:');$('add').hidden=!(apple&&!alone);$('steps').hidden=$('buttons').hidden=false;$('bar').hidden=true}
+function play(){$('home').hidden=true;$('play').style.display='block';$('turn').hidden=false;$('game').src='/base.php'}
+/* the zip is read piece by piece: its list of files at the end, then every file, still packed, into the phone's storage */
+async function take(file){
+  $('steps').hidden=$('buttons').hidden=true;$('bar').hidden=false;say('Putting the islands on your phone. Keep this open.');const u16=(v,p)=>v.getUint16(p,true),u32=(v,p)=>v.getUint32(p,true),text=new TextDecoder();
+  const tail=new DataView(await file.slice(Math.max(0,file.size-65557)).arrayBuffer());let e=tail.byteLength-22;while(e>=0&&u32(tail,e)!==0x06054b50)e--;if(e<0)throw Error('This is not the islands file.');
+  const at=u32(tail,e+16),dir=new DataView(await file.slice(at,at+u32(tail,e+12)).arrayBuffer()),l=[];for(let p=0,i=u16(tail,e+10);i--;){const n=u16(dir,p+28),name=text.decode(new Uint8Array(dir.buffer,p+46,n));if(!name.endsWith('/'))l.push({name:name.replace(/\\/g,'/').toLowerCase(),packed:u16(dir,p+10)===8,size:u32(dir,p+20),off:u32(dir,p+42)});p+=46+n+u16(dir,p+30)+u16(dir,p+32)}
+  const root='content/www.poptropica.com/',use=l.filter((f)=>f.name.startsWith(root)&&!/^flashpoint\/(customsource|originalfiles|replacements)\//.test(f.name.slice(root.length))).sort((a,b)=>a.off-b.off);if(!use.some((f)=>f.name===root+'framework.swf'))throw Error('This file has no old islands in it.');
+  navigator.storage?.persist?.();const d=await db();await new Promise((ok,no)=>{const t=d.transaction(['files','about'],'readwrite');t.objectStore('files').clear();t.objectStore('about').clear();t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});
+  for(let i=0;i<use.length;){                                              /* about 4 MB at a time */
+    const from=use[i].off;let j=i,end=from;while(j<use.length&&(j===i||use[j].off+use[j].size-from<4e6)){end=use[j].off+use[j].size+30+1024;j++}const b=await file.slice(from,Math.min(end,file.size)).arrayBuffer(),v=new DataView(b);
+    await new Promise((ok,no)=>{const t=d.transaction('files','readwrite'),s=t.objectStore('files');for(const f of use.slice(i,j)){const p=f.off-from,q=p+30+u16(v,p+26)+u16(v,p+28);s.put({packed:f.packed,data:b.slice(q,q+f.size)},f.name.slice(root.length))}t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error||Error('There is not enough free space.'))});i=j;$('bar').firstElementChild.style.width=100*i/use.length+'%'}
+  await new Promise((ok,no)=>{const t=d.transaction('about','readwrite');t.objectStore('about').put({files:use.length,at:Date.now()},'islands');t.oncomplete=ok;t.onerror=()=>no(t.error)});d.close();
+}
+$('pick').onclick=()=>$('file').click();$('file').onchange=async()=>{const f=$('file').files[0];if(!f)return;try{await take(f);say('Ready. You can delete the downloaded file now.');$('bar').hidden=true;const b=document.createElement('button');b.className='b';b.textContent='Play';b.onclick=play;$('home').append(b)}catch(e){$('file').value='';ask(e.message)}};
+let near=false;window.scene=(on,z)=>{near=z;$('zoom').hidden=!on;$('icon').setAttribute('d',z?'M4 10h6V4M20 14h-6v6M10 10 3 3M14 14l7 7':'M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7')};$('zoom').onclick=()=>$('game').contentWindow.popZoom(!near);
+(async()=>{
+  if(!('serviceWorker' in navigator)||typeof DecompressionStream==='undefined')return say('This needs iOS 16.4 or newer, or a current Chrome.');
+  try{await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;if(!navigator.serviceWorker.controller)await new Promise((r)=>{navigator.serviceWorker.addEventListener('controllerchange',r,{once:true});setTimeout(r,3000)});if(!navigator.serviceWorker.controller&&!sessionStorage.again){sessionStorage.again=1;return location.reload()}if(await about())return play();ask()}catch(e){say('It could not start: '+e.message)}
+})();
+</script></html>

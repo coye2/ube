@@ -1,0 +1,21 @@
+/* Pop Islands on a phone: what the PC version's small server does, here in a service worker. The islands lie in IndexedDB, packed as they came; nothing of them is on the web server. */
+importScripts('/app/fix.js', '/app/site.js'); const { program, type, nameOf } = PopSite, SHELL = 'pop-__BUILD__', FILES = __FILES__;
+addEventListener('install', (e) => { skipWaiting(); e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); });
+addEventListener('activate', (e) => e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== SHELL) await caches.delete(k); await clients.claim(); })()));
+let base = null; const db = () => base ??= new Promise((ok, no) => { const r = indexedDB.open('pop', 1); r.onupgradeneeded = () => { r.result.createObjectStore('files'); r.result.createObjectStore('about'); }; r.onsuccess = () => { r.result.onclose = r.result.onversionchange = () => { r.result.close(); base = null; }; ok(r.result); }; r.onerror = () => { base = null; no(r.error); }; });
+const read = async (n) => { const d = await db(); return new Promise((ok, no) => { const r = d.transaction('files').objectStore('files').get(n); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
+const unpack = async (b, how) => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
+async function movie(name, b) {
+  const kind = String.fromCharCode(b[0], b[1], b[2]); if (kind !== 'CWS' && kind !== 'FWS') return b; const d = kind === 'CWS' ? await unpack(b.subarray(8), 'deflate') : b.subarray(8); let x = PopFix.layers(d); if (name === 'framework.swf') x = PopFix.scenes(x || d); return x ? PopFix.whole(b, x) : b;
+}
+async function answer(req, u) {
+  const name = nameOf(u.pathname); if (name === 'index.php') return Response.redirect('/base.php', 302); const f = await read(name); if (!f) return new Response('', { status: 404 }); let b = f.packed ? await unpack(f.data, 'deflate-raw') : new Uint8Array(f.data); const say = (t, body) => new Response(body, { headers: { 'content-type': t } });
+  if (!name.endsWith('.php')) { if (name.endsWith('.swf')) try { b = await movie(name, b); } catch {} return say(type(name), b); }
+  const post = req.method === 'POST' ? Object.fromEntries(new URLSearchParams(await req.text())) : null, p = program(name, new TextDecoder().decode(b), Object.fromEntries(u.searchParams), post); return say(p.type, p.text);
+}
+addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url); if (u.origin !== location.origin) return;
+  if (u.pathname === '/app/log') { e.respondWith((async () => { const t = await e.request.text(); if (/^speed/.test(t)) await fetch('https://ube-recomp.pwr97pnmkn.workers.dev/__recomp/report', { method: 'POST', mode: 'no-cors', body: JSON.stringify({ run: 'pop __BUILD__', kind: 'pop', text: t.slice(0, 600) }) }).catch(() => {}); return new Response(''); })()); return; }
+  if (u.pathname === '/' || u.pathname.startsWith('/app/')) { e.respondWith((async () => (await (await caches.open(SHELL)).match(u.pathname)) || fetch(e.request))()); return; }
+  if (u.pathname === '/sw.js' || u.pathname.startsWith('/cdn-cgi/')) return; e.respondWith(answer(e.request, u).catch((x) => new Response(String(x), { status: 500 })));
+});

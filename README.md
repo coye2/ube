@@ -6,5 +6,6 @@ Windows, in PowerShell: `irm https://raw.githubusercontent.com/coye2/ube/pop/set
 
 - `app/server.mjs`: a small web server for this PC only. Fetches and checks the islands, then answers for the game's old site out of that one zip. `saves/log.txt` has its notes.
 - `app/index.html`: the window. `app/game.js`: stands in for the old Flash plugin in the game's own page and draws at window size. F11 or Alt+Enter: full screen.
-- `app/fix.mjs`: two corrections made to the movies while they are handed out (scene changes; graphics memory). `app/saves.js`: keeps saves readable for old and newer Flash code.
+- `app/fix.js`: corrections made to the movies while they are handed out (scene changes; graphics memory and speed). `app/site.js`: the old site's few small programs. `app/saves.js`: keeps saves readable for old and newer Flash code.
 - `setup.ps1`: the installer.
+- `web/`: the phone version (a web app). The same parts in a service worker; the player picks the downloaded islands file once, and it stays on the phone. `node web/build.mjs` makes `web/dist`; the `recomp-deploy` workflow on the `recomp` branch publishes it.
