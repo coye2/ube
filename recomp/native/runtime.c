@@ -281,12 +281,14 @@ void ppc_tick(CPU *c, uint32_t pc) {
     double next = hw_next(); if (dec_at / 40500.0 < next) next = dec_at / 40500.0;
     const double wait = next - hw.now;
     if (wait > 0) {
+      const double from = rt_host();
       if (rt.virtual_ms > 0) vnow = next;
 #ifdef _WIN32
       else if (wait > 2) Sleep(1);
 #else
       else { struct timespec t = { 0, (long)((wait > 1 ? 1 : wait) * 1e6) }; nanosleep(&t, NULL); }
 #endif
+      rt.idle_ms += rt_host() - from;
     }
     c->tick = 1;
   }

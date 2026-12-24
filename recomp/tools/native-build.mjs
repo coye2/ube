@@ -15,13 +15,16 @@ const nat = fileURLToPath(new URL('../native/', import.meta.url)), obj = join(ou
 const hash = (...p) => { const h = createHash('sha1'); p.forEach((x) => h.update(x)); return h.digest('hex'); };
 const gameHeads = [readFileSync(join(gen, 'ppc_rt.h'))];             // all that the big generated files include
 const heads = [join(gen, 'ppc_rt.h'), join(gen, 'rels.h'), ...readdirSync(nat).filter((f) => f.endsWith('.h')).map((f) => join(nat, f))].filter((f) => existsSync(f)).map((f) => readFileSync(f));
-const base = ['-w', '-ffp-contract=off', '-fno-sanitize=undefined', '-I' + gen, '-I' + nat], ver = spawnSync(cc, [...cca, '--version'], { encoding: 'utf8' });
+// this PC's own processor: on Windows a tiny program is built and asked (the instructions of 2013 and later make the game's big-endian reads and writes one step)
+const arch = []; if (process.platform === 'win32' || opt('--arch', '')) { const c = join(out, 'cpu.c'), x = join(out, 'cpu.exe'); writeFileSync(c, 'int main(void){__builtin_cpu_init();return __builtin_cpu_supports("avx2")&&__builtin_cpu_supports("bmi")&&__builtin_cpu_supports("bmi2")&&__builtin_cpu_supports("fma")?33:0;}');
+  if (process.platform !== 'win32' || (spawnSync(cc, [...cca, '-w', c, '-o', x]).status === 0 && spawnSync(x).status === 33)) arch.push('-march=x86_64_v3'); }
+const base = ['-w', '-ffp-contract=off', '-fno-sanitize=undefined', ...arch, '-I' + gen, '-I' + nat], ver = spawnSync(cc, [...cca, '--version'], { encoding: 'utf8' });
 if (ver.status !== 0) { console.error(`compiler does not run: ${ccArg}\n${ver.error ?? ver.stderr}`); process.exit(1); }
-const src = [...readdirSync(gen).filter((f) => /^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)).map((f) => [join(gen, f), '-O1']),
+const src = [...readdirSync(gen).filter((f) => /^(dol_\w+|rel_.*|rels_table)\.c$/.test(f)).map((f) => [join(gen, f), '-O2']),
   ...readdirSync(nat).filter((f) => f.endsWith('.c')).map((f) => [join(nat, f), '-O2']), [join(nat, 'third_party', 'zstddeclib.c'), '-O2']];
 const work = [], objs = [];
 for (const [f, O] of src) {
-  const text = readFileSync(f), o = join(obj, basename(f, '.c') + '.o'), key = hash(ccArg, ver.stdout, O, ...base.slice(0, 3), ...(/^(dol_\d+|rel_.*)\.c$/.test(basename(f)) ? gameHeads : heads), text); objs.push(o);
+  const text = readFileSync(f), o = join(obj, basename(f, '.c') + '.o'), key = hash(ccArg, ver.stdout, O, 'O2', ...base.slice(0, 3), ...arch, ...(/^(dol_\d+|rel_.*)\.c$/.test(basename(f)) ? gameHeads : heads), text); objs.push(o);
   if (!(existsSync(o) && existsSync(o + '.key') && readFileSync(o + '.key', 'utf8') === key)) work.push({ f, O, o, key, size: text.length });
 }
 work.sort((a, b) => b.size - a.size);                       // big files first keeps all cores busy to the end

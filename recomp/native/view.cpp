@@ -19,7 +19,7 @@
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
-namespace aurora::gfx::readback { extern uint32_t g_colorLimitWidth, g_colorLimitHeight; }    /* view/aurora.patch */
+namespace aurora::gfx::readback { extern uint32_t g_colorLimitWidth, g_colorLimitHeight; extern int g_colorYuv; }    /* view/aurora.patch */
 unsigned long long picture_texture(uint32_t w, uint32_t h, const uint8_t *rgba);   /* view/picture.cpp */
 #include <algorithm>
 #include <chrono>
@@ -45,7 +45,7 @@ static bool net_load() {
   static int tried; if (tried) return net.host != nullptr; tried = 1;
 #ifdef _WIN32
   if (void *m = LoadLibraryA("online.dll")) { const auto get = [&](auto &f, const char *n) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(GetProcAddress(m, n)); return f != nullptr; };
-    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.join, "online_join") && get(net.picture, "online_picture") && get(net.sound, "online_sound") && get(net.send_pad, "online_send_pad") && get(net.name, "online_name") && get(net.tags, "online_tags") && get(net.host, "online_host"))) net = Net{}; else { get(net.size, "online_size"); get(net.how, "online_how"); } }
+    if (!(get(net.stop, "online_stop") && get(net.state, "online_state") && get(net.wants, "online_wants") && get(net.frame, "online_frame") && get(net.audio, "online_audio") && get(net.pad, "online_pad") && get(net.paused, "online_paused") && get(net.join, "online_join") && get(net.picture, "online_picture") && get(net.sound, "online_sound") && get(net.send_pad, "online_send_pad") && get(net.name, "online_name") && get(net.tags, "online_tags") && get(net.host, "online_host"))) net = Net{}; else { get(net.size, "online_size"); get(net.how, "online_how"); get(net.frame_yuv, "online_frame_yuv"); get(net.seen, "online_seen"); if (!net.frame_yuv) net.size = nullptr; } }
 #endif
   return net.host != nullptr;
 }
@@ -56,7 +56,7 @@ static void (*s_log)(int, const char *);
 static bool s_open, s_frame, s_closed;
 static uint32_t s_w, s_h;
 static AuroraReadbackStream s_stream, s_live[6]; static uint32_t s_live_n;     /* a stream keeps only its newest picture: the ones for a friend take turns with six */ static std::string s_shot; static uint64_t s_key;
-struct Pending { std::string path; uint32_t w, h; uint64_t key; AuroraReadbackStream from; Uint64 at; }; static std::vector<Pending> s_pending;
+struct Pending { std::string path; uint32_t w, h; uint64_t key; AuroraReadbackStream from; Uint64 at; int yuv = 0; }; static std::vector<Pending> s_pending;
 static void log_cb(AuroraLogLevel level, const char *module, const char *message, unsigned int) { if (s_log) { std::string t = std::string(module) + ": " + message; s_log((int)level, t.c_str()); } }
 
 /* ---- controllers and button pictures ---- */
@@ -186,6 +186,12 @@ static bool events() {
   if (dev != s_last_pad) { s_last_pad = dev; if (current_style() != s_icon_style) apply_icons(); }
   return !s_closed;
 }
+#ifdef _WIN32
+extern "C" { struct Power { unsigned char ac, flag, percent, saver; unsigned long life, full; }; __declspec(dllimport) int __stdcall GetSystemPowerStatus(Power *); }
+static int on_battery() { Power p{}; return GetSystemPowerStatus(&p) && p.ac == 0; }
+#else
+static int on_battery() { return 0; }
+#endif
 static bool begin() {
   for (int k = 0; !(s_frame = aurora_begin_frame()); k++) { if (!events() || k > 200000) return false; }
   return true;
@@ -195,11 +201,14 @@ static void size(uint32_t w, uint32_t h) {
   s_w = w; s_h = h;
   GXRenderModeObj m = GXNtsc480IntDf; m.fbWidth = (u16)w; m.efbHeight = (u16)h; m.xfbHeight = (u16)h; VIConfigure(&m);
 }
+static double s_cost[4]; static uint32_t s_costs;                            /* ms: showing, waiting for a new picture, fetching pictures for the friend, copying out; since the last line in the log */
+struct Cost { int k; Uint64 t = SDL_GetTicksNS(); explicit Cost(int i) : k(i) {} ~Cost() { s_cost[k] += (double)(SDL_GetTicksNS() - t) / 1e6; } };
 static void collect() {
+  const Cost cost(2);
   for (size_t k = 0; k < s_pending.size();) {
     Pending &p = s_pending[k]; static std::vector<uint8_t> px; px.resize((size_t)p.w * p.h * 4); AuroraReadbackDest d{p.key, px.data(), (u32)px.size(), GX_FALSE};
     if (!AuroraReadbackGet(p.from, &d, 1) || !d.found) { if (p.path.empty() && SDL_GetTicks() - p.at > 500) s_pending.erase(s_pending.begin() + k); else ++k; continue; }
-    if (p.path.empty()) { if (net.frame) net.frame(px.data(), p.w, p.h, (float)p.w / (float)p.h, 1); s_pending.erase(s_pending.begin() + k); continue; }
+    if (p.path.empty()) { if (p.yuv) net.frame_yuv(px.data(), p.w * 4, p.h * 2 / 3, p.yuv); else if (net.frame) net.frame(px.data(), p.w, p.h, (float)p.w / (float)p.h, 1); s_pending.erase(s_pending.begin() + k); continue; }
     FILE *f = std::fopen(p.path.c_str(), "wb");
     if (f && p.path.size() > 4 && p.path.compare(p.path.size() - 4, 4, ".bmp") == 0) {
       const uint32_t row = (p.w * 3 + 3) & ~3u, n = row * p.h; uint8_t h[54] = {'B', 'M'}; const auto le = [&](int o, uint32_t v) { for (int i = 0; i < 4; i++) h[o + i] = (uint8_t)(v >> (8 * i)); };
@@ -335,13 +344,15 @@ int view_frame(uint32_t w, uint32_t h) {
   if (s_frame && s_menu_ok && s_picture) ui_picture(s_picture, s_zoom);
   s_picture = 0;
   if (s_frame && s_menu_ok && !ui_open && (s_tags.on[0] || s_tags.on[1])) { const AuroraWindowSize z = aurora_get_window_size(); ui_names(s_tags, set.shape == 1 || !z.height ? 4.0f / 3 : std::clamp((float)z.width / (float)z.height, 4.0f / 3, 3.6f)); }
+  { static Uint64 next; const Uint64 t = SDL_GetTicks(); if (t >= next && s_costs) { next = t + 5000; char m[200]; const double n = s_costs; std::snprintf(m, sizeof m, "ms per picture: showing %.1f, next %.1f, fetching %.1f, copying %.1f; %.0f a second%s", s_cost[0] / n, s_cost[1] / n, s_cost[2] / n, s_cost[3] / n, aurora_get_fps(), on_battery() ? "; on battery" : ""); if (s_log) s_log(2, m); for (double &c : s_cost) c = 0; s_costs = 0; } }
+  { static int was = -1; static Uint64 next; const Uint64 t = SDL_GetTicks(); if (t >= next) { next = t + 3000; const int b = on_battery(); if (b && was != 1) ui_note("On battery the laptop slows down. Plug it in for 60 fps"); was = b; } }
   if (net.state) { static int was; OnlineState o; net.state(&o); if (o.state != was) { if (o.state == ONLINE_PLAYING) ui_note("Your friend is here: they press Start to join"); else if (was == ONLINE_PLAYING) ui_note(o.message[0] ? o.message : "Your friend left"); if (s_log) s_log(2, ("online: state " + std::to_string(o.state) + " code " + o.code + " " + o.message).c_str()); was = o.state; }
-    static Uint64 next; const Uint64 t = SDL_GetTicks(); if (o.state == ONLINE_PLAYING && t >= next) { next = t + 5000; char m[160]; std::snprintf(m, sizeof m, "online: ping %d ms, %d x %d, %d fps (game %.0f), %d kbit/s, %.1f ms to pack", o.ping_ms, o.width, o.height, o.fps, aurora_get_fps(), o.kbps, o.encode_ms); if (s_log) s_log(2, m); static bool told; if (!told && net.how && s_log) { told = true; char w[400]; net.how(w, sizeof w); s_log(2, (std::string("online: picture packed by ") + w).c_str()); } } }
+    static Uint64 next; const Uint64 t = SDL_GetTicks(); if (o.state == ONLINE_PLAYING && t >= next) { next = t + 5000; char m[160]; std::snprintf(m, sizeof m, "online: ping %d ms, %d x %d, %d fps (game %.0f), %d kbit/s, %.1f ms to pack", o.ping_ms, o.width, o.height, o.fps, aurora_get_fps(), o.kbps, o.encode_ms); if (s_log) s_log(2, m); if (net.seen && s_log) { char w[160]; net.seen(w, sizeof w); if (*w) s_log(2, (std::string("online: there ") + w).c_str()); } static bool told; if (!told && net.how && s_log) { told = true; char w[400]; net.how(w, sizeof w); s_log(2, (std::string("online: picture packed by ") + w).c_str()); } } }
   else if (static bool once = false; !once) { once = true; if (std::getenv("MAGMA_HOST")) net_start(); }
   if (s_frame && s_menu_ok) ui_overlay(s_skipping);
-  if (s_frame) aurora_end_frame();
-  s_frame = false; collect(); size(w, h);
-  if (!events() || !begin()) return 0;
+  if (s_frame) { const Cost c(0); aurora_end_frame(); }
+  s_frame = false; collect(); size(w, h); s_costs++;
+  { const Cost c(1); if (!events() || !begin()) return 0; }
   if (!ui_open) return 1;
   const Uint64 t0 = SDL_GetTicksNS(); bool ok = true;                                          /* the menu: the game stands still behind it */
   if (s_audio) SDL_PauseAudioStreamDevice(s_audio); if (s_pad) SDL_RumbleGamepad(s_pad, 0, 0, 0); SDL_ShowCursor();
@@ -354,9 +365,10 @@ int view_frame(uint32_t w, uint32_t h) {
 /* called by the translator just before the picture is copied out and cleared */
 VIEW_API void view_before_copy(void) {
   if (!s_frame) return;
+  const Cost cost(3);
   if (net.wants && net.wants()) {                                          /* the picture for the friend, before our own menus and signs go over it */
     int waiting = 0; for (const Pending &p : s_pending) waiting += p.path.empty(); uint32_t w = 0, h = 0;
-    if (waiting < 5) { uint32_t cw = 1280, ch = 720; if (net.size) net.size(&cw, &ch); aurora::gfx::readback::g_colorLimitWidth = cw; aurora::gfx::readback::g_colorLimitHeight = ch; AuroraGXSync(); const auto from = s_live[s_live_n++ % 6]; if (AuroraReadbackCaptureColor(from, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key, from, SDL_GetTicks()}); aurora::gfx::readback::g_colorLimitWidth = 0; }
+    if (waiting < 5) { uint32_t cw = 1280, ch = 720; const int kind = net.size ? net.size(&cw, &ch) : 0; aurora::gfx::readback::g_colorYuv = kind; aurora::gfx::readback::g_colorLimitWidth = cw; aurora::gfx::readback::g_colorLimitHeight = ch; AuroraGXSync(); const auto from = s_live[s_live_n++ % 6]; if (AuroraReadbackCaptureColor(from, ++s_key, &w, &h)) s_pending.push_back({"", w, h, s_key, from, SDL_GetTicks(), kind}); aurora::gfx::readback::g_colorLimitWidth = 0; aurora::gfx::readback::g_colorYuv = 0; }
   }
   if (s_shot.empty()) return;
   AuroraGXSync(); uint32_t w = 0, h = 0; if (AuroraReadbackCaptureColor(s_stream, ++s_key, &w, &h)) s_pending.push_back({s_shot, w, h, s_key, s_stream, 0});

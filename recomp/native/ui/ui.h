@@ -3,7 +3,7 @@
 #include <SDL3/SDL_gamepad.h>
 #include <string>
 #include "../online/online.h"
-struct Net { decltype(&online_host) host; decltype(&online_stop) stop; decltype(&online_state) state; decltype(&online_wants) wants; decltype(&online_frame) frame; decltype(&online_audio) audio; decltype(&online_pad) pad; decltype(&online_paused) paused; decltype(&online_join) join; decltype(&online_picture) picture; decltype(&online_sound) sound; decltype(&online_send_pad) send_pad; decltype(&online_name) name; decltype(&online_tags) tags; decltype(&online_size) size; decltype(&online_how) how; };   /* online.dll's functions, or nothing */
+struct Net { decltype(&online_host) host; decltype(&online_stop) stop; decltype(&online_state) state; decltype(&online_wants) wants; decltype(&online_frame) frame; decltype(&online_audio) audio; decltype(&online_pad) pad; decltype(&online_paused) paused; decltype(&online_join) join; decltype(&online_picture) picture; decltype(&online_sound) sound; decltype(&online_send_pad) send_pad; decltype(&online_name) name; decltype(&online_tags) tags; decltype(&online_size) size; decltype(&online_how) how; decltype(&online_frame_yuv) frame_yuv; decltype(&online_seen) seen; };   /* online.dll's functions, or nothing */
 extern Net net; bool net_start(), net_join(const char *code); std::string net_link(const char *code);
 #include <string>
 enum Act { A_A, A_B, A_X, A_Y, A_Z, A_L, A_R, A_START, A_DU, A_DD, A_DL, A_DR, A_SKIP, A_MENU, A_SU, A_SD, A_SL, A_SR, A_CU, A_CD, A_CL, A_CR, A_COUNT };

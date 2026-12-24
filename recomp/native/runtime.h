@@ -100,6 +100,7 @@ int card_irq(void);                                                     /* 1 = a
 typedef struct RT {
   int32_t tick_every;                 /* loop iterations between polls */
   double virtual_ms;                  /* > 0: time advances by this much per poll (deterministic runs), else host clock */
+  double idle_ms;                     /* time without a runnable thread since the last line in the log */
   double limit_ms;                    /* stop after this much guest time (0 = never) */
   void (*on_sc)(CPU *c);
   int (*on_poll)(void);               /* called on every poll; nonzero stops the run (window closed) */

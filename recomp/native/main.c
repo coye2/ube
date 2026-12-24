@@ -165,10 +165,10 @@ static int poll(void) {
     if (viewing) { fprintf(stderr, "%3d s: %u frames shown, slowest %.0f ms | ", next_line, shown, worst_ms); worst_ms = 0; }
     if (hw.snd) { fprintf(stderr, "sound %.0f peak %d clipped %u, %llu voices | ", snd.n ? sqrt(snd.sum / (double)snd.n) : 0, snd.peak, snd.clipped, (unsigned long long)(zelda_stats.voices + ax_stats.voices)); memset(&snd, 0, sizeof snd); zelda_stats.voices = ax_stats.voices = 0; }
     if (ppc_game_info) fprintf(stderr, "event %d scene %d x%d %.8s | ", event_mode(), scene(), speed_now, (const char *)ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK));
-    fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
+    fprintf(stderr, "%3d s: idle %2.0f%%, %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.idle_ms / 10, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
     if (played) { static unsigned at_shown; static double since; static int told; if (shown != at_shown || t - since > 60000) { at_shown = shown; since = t; } else if (t - since > 8000 && told < 3) { told++; since = t; snprintf(rt.reason, sizeof rt.reason, "not stopped, but no new picture for 8 seconds"); rt_report(stderr); } }
-    next_line = (int)(t / 1000) + 1;
+    rt.idle_ms = 0; next_line = (int)(t / 1000) + 1;
   }
   return 0;
 }
@@ -200,6 +200,11 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS *e) {
   fflush(stderr); finish(4); return EXCEPTION_EXECUTE_HANDLER;
 }
 static DWORD WINAPI watchdog(LPVOID p) { (void)p; Sleep(grace_s * 1000); snprintf(rt.reason, sizeof rt.reason, "HANG: guest code stopped polling (generated code spinning without a backward branch?)"); finish(3); return 0; }
+static void full_power(void) {                                             /* this program's own share: Windows neither slows it down nor lets its waits run long; no setting of the PC is changed */
+  UINT (WINAPI *ms)(UINT) = NULL; HMODULE mm = LoadLibraryA("winmm.dll"); if (mm) ms = (void *)GetProcAddress(mm, "timeBeginPeriod"); if (ms) ms(1);
+  SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS); struct { ULONG Version, ControlMask, StateMask; } t = { 1, 1 | 4, 0 };       /* neither "efficiency mode" nor ignored timers */
+  BOOL (WINAPI *set)(HANDLE, int, LPVOID, DWORD) = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation"); if (set) set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &t, sizeof t);
+}
 static void guards(void) { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX); SetUnhandledExceptionFilter(crashed); if (grace_s) CreateThread(NULL, 0, watchdog, NULL, 0, NULL); }
 #else
 static void on_signal(int s) { snprintf(rt.reason, sizeof rt.reason, s == SIGALRM ? "HANG: guest code stopped polling" : "CRASH signal %d", s); finish(s == SIGALRM ? 3 : 4); }
@@ -261,6 +266,9 @@ int main(int argc, char **argv) {
   if (!rt_boot(d, &entry, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 1; }
   if (rt.limit_ms > 0) grace_s = (unsigned)(rt.limit_ms / 1000) + 15;
   guards();
+#ifdef _WIN32
+  if (viewing == 1) full_power();
+#endif
   if (viewing) {
     { const GxaSink s = { view.commands, view.sync, view.before_copy, on_frame }; gxa_init(&hw.gx, &s); if (seen) gxa_seen(seen); if (who) fprintf(stderr, "pictures of heroes known: %d\n", gxa_people(who)); }
   }

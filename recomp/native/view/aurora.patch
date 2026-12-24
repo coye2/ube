@@ -1,16 +1,27 @@
 diff --git a/lib/gfx/readback/gpu.cpp b/lib/gfx/readback/gpu.cpp
-index 22a8f59..aabc067 100644
+index 22a8f59..0d950c9 100644
 --- a/lib/gfx/readback/gpu.cpp
 +++ b/lib/gfx/readback/gpu.cpp
-@@ -5,6 +5,7 @@
+@@ -5,7 +5,9 @@
  #include "../../webgpu/gpu_prof.hpp"
  
  #include <algorithm>
 +#include <array>
  #include <mutex>
++#include <string>
  #include <vector>
  
-@@ -77,6 +78,62 @@ void on_mapped(Job& job, wgpu::Buffer buffer, wgpu::MapAsyncStatus status, wgpu:
+ #include <magic_enum.hpp>
+@@ -14,7 +16,7 @@
+ namespace aurora::gfx::readback::gpu {
+ namespace {
+ constexpr Module Log{"aurora::gfx::readback"};
+-constexpr uint64_t PoolLimit = 16ull << 20;
++constexpr uint64_t PoolLimit = 80ull << 20;
+ 
+ std::mutex g_poolMutex;
+ std::vector<std::pair<uint64_t, wgpu::Buffer>> g_freeBuffers;
+@@ -77,6 +79,82 @@ void on_mapped(Job& job, wgpu::Buffer buffer, wgpu::MapAsyncStatus status, wgpu:
    release_buffer(std::move(buffer), job.bufferBytes);
  }
  
@@ -20,25 +31,45 @@ index 22a8f59..aabc067 100644
 +wgpu::Sampler g_smallSampler;
 +uint32_t g_smallWidth = 0, g_smallHeight = 0;
 +wgpu::TextureFormat g_smallFormat = wgpu::TextureFormat::Undefined;
++int g_smallYuv = 0;
 +
 +wgpu::Texture shrink(const wgpu::CommandEncoder& cmd, const Job& job) {
-+  if (!g_smallPipeline || g_smallFormat != job.colorFormat) {
-+    const wgpu::ShaderSourceWGSL wgsl{wgpu::ShaderSourceWGSL::Init{.nextInChain = nullptr, .code = R"(
++  if (!g_smallPipeline || g_smallFormat != job.colorFormat || g_smallYuv != job.colorYuv ||
++      (job.colorYuv && (g_smallWidth != job.colorWidth || g_smallHeight != job.colorHeight))) {
++    const std::string yuv = fmt::format(R"(
++const W = {}.0; const H = {}.0;
++const KY = vec3f({}); const KU = vec3f({}); const KV = vec3f({});
++fn rgb(p: vec2f) -> vec3f {{
++  let d = vec2f(textureDimensions(t)); let k = min(W / d.x, H / d.y); let size = d * k; let q = (p - (vec2f(W, H) - size) * 0.5) / size;
++  if (any(q < vec2f(0.0)) || any(q > vec2f(1.0))) {{ return vec3f(0.0); }}
++  return textureSampleLevel(t, s, q, 0.0).rgb;
++}}
++@fragment fn fy(v: V) -> @location(0) vec4f {{
++  let x = floor(v.p.x) * 4.0; let y = floor(v.p.y); var o: vec4f;
++  if (y < H) {{ for (var i = 0; i < 4; i++) {{ o[i] = 16.0 / 255.0 + dot(KY, rgb(vec2f(x + f32(i) + 0.5, y + 0.5))); }} return o; }}
++  let c = (y - H) * 2.0 + 1.0; let a = rgb(vec2f(x + 1.0, c)); let b = rgb(vec2f(x + 3.0, c));
++  return vec4f(dot(KU, a), dot(KV, a), dot(KU, b), dot(KV, b)) + 128.0 / 255.0;
++}}
++)", job.colorWidth * 4, job.colorHeight * 2 / 3, job.colorYuv == 2 ? "0.18259, 0.61423, 0.06201" : "0.25679, 0.50413, 0.09791",
++        job.colorYuv == 2 ? "-0.10064, -0.33857, 0.43922" : "-0.14822, -0.29099, 0.43922", job.colorYuv == 2 ? "0.43922, -0.39894, -0.04027" : "0.43922, -0.36779, -0.07143");
++    const std::string code = std::string(R"(
 +@group(0) @binding(0) var t: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
 +struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 +@vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return V(vec4f(q * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), q); }
 +@fragment fn fs(v: V) -> @location(0) vec4f { return vec4f(textureSampleLevel(t, s, v.uv, 0.0).rgb, 1.0); }
-+)"}};
++)") + (job.colorYuv ? yuv : "");
++    const wgpu::ShaderSourceWGSL wgsl{wgpu::ShaderSourceWGSL::Init{.nextInChain = nullptr, .code = code.c_str()}};
 +    const wgpu::ShaderModuleDescriptor moduleDesc{.nextInChain = &wgsl};
 +    const auto module = webgpu::g_device.CreateShaderModule(&moduleDesc);
 +    const wgpu::ColorTargetState target{.format = job.colorFormat};
-+    const wgpu::FragmentState fragment{.module = module, .entryPoint = "fs", .targetCount = 1, .targets = &target};
++    const wgpu::FragmentState fragment{.module = module, .entryPoint = job.colorYuv ? "fy" : "fs", .targetCount = 1, .targets = &target};
 +    const wgpu::RenderPipelineDescriptor desc{
 +        .label = "Readback Shrink", .vertex = {.module = module, .entryPoint = "vs"}, .primitive = {}, .fragment = &fragment};
 +    g_smallPipeline = webgpu::g_device.CreateRenderPipeline(&desc);
 +    const wgpu::SamplerDescriptor samplerDesc{.magFilter = wgpu::FilterMode::Linear, .minFilter = wgpu::FilterMode::Linear};
 +    g_smallSampler = webgpu::g_device.CreateSampler(&samplerDesc);
 +    g_smallFormat = job.colorFormat;
++    g_smallYuv = job.colorYuv;
 +    g_small = {};
 +  }
 +  if (!g_small || g_smallWidth != job.colorWidth || g_smallHeight != job.colorHeight) {
@@ -73,7 +104,7 @@ index 22a8f59..aabc067 100644
  void map_job(const std::shared_ptr<Job>& job) {
    auto buffer = std::move(job->buffer);
    buffer.MapAsync(wgpu::MapMode::Read, 0, job->bufferBytes, wgpu::CallbackMode::AllowSpontaneous,
-@@ -108,6 +165,9 @@ void shutdown() {
+@@ -108,6 +186,9 @@ void shutdown() {
    }
    g_scratch = {};
    g_scratchBytes = 0;
@@ -83,7 +114,7 @@ index 22a8f59..aabc067 100644
    std::lock_guard lock{g_poolMutex};
    g_freeBuffers.clear();
    g_freeBytes = 0;
-@@ -130,7 +190,7 @@ void encode_job(const wgpu::CommandEncoder& cmd, detail::FramePacket& frame, con
+@@ -130,7 +211,7 @@ void encode_job(const wgpu::CommandEncoder& cmd, detail::FramePacket& frame, con
    if (job->kind == JobKind::Color) {
      job->bufferBytes = staging_bucket(uint64_t{job->colorRowPitch} * job->colorHeight);
      job->buffer = acquire_buffer(job->bufferBytes);
@@ -93,38 +124,40 @@ index 22a8f59..aabc067 100644
          .layout =
              {
 diff --git a/lib/gfx/readback/readback.hpp b/lib/gfx/readback/readback.hpp
-index ed95257..1b4bc57 100644
+index ed95257..78bc522 100644
 --- a/lib/gfx/readback/readback.hpp
 +++ b/lib/gfx/readback/readback.hpp
-@@ -111,6 +111,7 @@ struct Job {
+@@ -111,6 +111,8 @@ struct Job {
    uint32_t colorHeight = 0;
    uint32_t colorRowPitch = 0;
    wgpu::TextureFormat colorFormat = wgpu::TextureFormat::Undefined;
 +  bool colorScaled = false;
++  int colorYuv = 0;
  
    // EFB gather inputs
    wgpu::TextureView depthView;
-@@ -141,6 +142,7 @@ StreamHandle create_stream();
+@@ -141,6 +143,8 @@ StreamHandle create_stream();
  void destroy_stream(StreamHandle stream);
  bool valid_stream(StreamHandle stream) noexcept;
  uint64_t next_sequence(StreamHandle stream) noexcept; // 0 if invalid
 +extern uint32_t g_colorLimitWidth, g_colorLimitHeight; // 0 = full size
++extern int g_colorYuv; // 1, 2: NV12 of exactly the limit's size (BT.601, BT.709), black bars where the shape differs; four bytes of it in each RGBA texel
  bool capture_color(StreamHandle stream, uint64_t key = 0, uint32_t* width = nullptr, uint32_t* height = nullptr);
  void copy_bgra_to_rgba(uint8_t* dst, const uint8_t* src, size_t pixels) noexcept;
  void copy_color_rows(uint8_t* dst, const uint8_t* src, size_t width, size_t height, size_t rowPitch,
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
-index c2e51f5..a7c0af7 100644
+index c2e51f5..cd4e70a 100644
 --- a/lib/gfx/recording.cpp
 +++ b/lib/gfx/recording.cpp
 @@ -1297,6 +1297,7 @@ bool resolve_pass(const ResolveDesc& desc, ResolvedTargets& out) {
    return true;
  }
  
-+namespace readback { uint32_t g_colorLimitWidth = 0, g_colorLimitHeight = 0; }   // Magma: streams a smaller picture than the window shows
++namespace readback { uint32_t g_colorLimitWidth = 0, g_colorLimitHeight = 0; int g_colorYuv = 0; }   // Magma: streams a smaller picture than the window shows
  bool readback::capture_color(StreamHandle stream, uint64_t key, uint32_t* widthOut, uint32_t* heightOut) {
    gx::fifo::drain();
    if (!g_recorder.active() || g_recorder.currentRenderPass == UINT32_MAX || !valid_stream(stream)) {
-@@ -1312,7 +1313,13 @@ bool readback::capture_color(StreamHandle stream, uint64_t key, uint32_t* widthO
+@@ -1312,7 +1313,18 @@ bool readback::capture_color(StreamHandle stream, uint64_t key, uint32_t* widthO
      return false;
    }
  
@@ -135,24 +168,31 @@ index c2e51f5..a7c0af7 100644
 +    outWidth = std::max(2u, uint32_t(outWidth * k + 0.5) & ~1u);
 +    outHeight = std::max(2u, uint32_t(outHeight * k + 0.5) & ~1u);
 +  }
++  const int yuv = readback::g_colorLimitWidth ? readback::g_colorYuv : 0;
++  if (yuv) {
++    outWidth = readback::g_colorLimitWidth / 4;
++    outHeight = readback::g_colorLimitHeight * 3 / 2;
++  }
 +  const auto bytes = uint64_t{outWidth} * outHeight * 4;
    if (bytes > UINT32_MAX) {
      return false;
    }
-@@ -1327,17 +1334,18 @@ bool readback::capture_color(StreamHandle stream, uint64_t key, uint32_t* widthO
+@@ -1327,17 +1339,19 @@ bool readback::capture_color(StreamHandle stream, uint64_t key, uint32_t* widthO
    }
  
    job->colorTexture = pass.copySourceTexture;
 -  job->colorWidth = color.size.width;
 -  job->colorHeight = color.size.height;
 -  job->colorRowPitch = AURORA_ALIGN(color.size.width * 4, 256);
+-  job->colorFormat = color.format;
+-  job->packet->imageWidth = color.size.width;
+-  job->packet->imageHeight = color.size.height;
 +  job->colorWidth = outWidth;
 +  job->colorHeight = outHeight;
 +  job->colorRowPitch = AURORA_ALIGN(outWidth * 4, 256);
-   job->colorFormat = color.format;
--  job->packet->imageWidth = color.size.width;
--  job->packet->imageHeight = color.size.height;
-+  job->colorScaled = outWidth != color.size.width || outHeight != color.size.height;
++  job->colorFormat = yuv ? wgpu::TextureFormat::RGBA8Unorm : color.format;
++  job->colorYuv = yuv;
++  job->colorScaled = yuv || outWidth != color.size.width || outHeight != color.size.height;
 +  job->packet->imageWidth = outWidth;
 +  job->packet->imageHeight = outHeight;
    if (widthOut) {

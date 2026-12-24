@@ -55,13 +55,20 @@ struct BadLine final : rtc::MediaHandler {                                 /* te
   int share; explicit BadLine(int s) : share(s) {}
   void outgoing(rtc::message_vector &m, const rtc::message_callback &) override { std::erase_if(m, [&](auto &x) { return x->type != rtc::Message::Control && std::rand() % 100 < share; }); }
 };
+struct NackCount final : rtc::MediaHandler {                                /* how many packets the friend asks for again: the share that gets lost */
+  std::function<void(uint32_t)> f; explicit NackCount(std::function<void(uint32_t)> g) : f(std::move(g)) {}
+  void incoming(rtc::message_vector &m, const rtc::message_callback &) override {
+    for (auto &x : m) { const uint8_t *p = (const uint8_t *)x->data(); size_t n = x->size(); if (n < 8 || p[1] < 200 || p[1] > 207) continue;
+      while (n >= 8) { const size_t l = 4 * ((size_t)(p[2] << 8 | p[3]) + 1); if (l > n) break; if (p[1] == 205 && (p[0] & 31) == 1) { uint32_t c = 0; for (size_t k = 12; k + 4 <= l; k += 4) { c++; for (uint32_t b = (uint32_t)(p[k + 2] << 8 | p[k + 3]); b; b &= b - 1) c++; } f(c); } p += l; n -= l; } }
+  }
+};
 struct Guest {
-  string id; std::shared_ptr<rtc::PeerConnection> pc; std::shared_ptr<rtc::Track> video, audio; std::shared_ptr<rtc::DataChannel> dc; std::shared_ptr<rtc::RtpPacketizationConfig> vc, ac; std::shared_ptr<VideoPacketizer> pk; int vp8 = -1, h264 = -1, profile = 0, red = -1, opus = 111; std::atomic<uint32_t> cap{0};      /* cap: the most its line should carry, kbit/s */
+  string id; std::shared_ptr<rtc::PeerConnection> pc; std::shared_ptr<rtc::Track> video, audio; std::shared_ptr<rtc::DataChannel> dc; std::shared_ptr<rtc::RtpPacketizationConfig> vc, ac; std::shared_ptr<VideoPacketizer> pk; int vp8 = -1, h264 = -1, profile = 0, red = -1, opus = 111; std::atomic<uint32_t> cap{0}, nacks{0}; std::atomic<int> slow{0}; int level = 0; char seen[120] = "";      /* cap: the most its line should carry, kbit/s */
   std::atomic<bool> up{false}, answered{false}; std::atomic<double> heard{0}; std::atomic<uint32_t> remb{0};
 };
 static std::shared_ptr<Guest> s_guest; static std::vector<std::shared_ptr<Guest>> s_old;                   /* old ones are taken down by the matching thread, not from their own callbacks */
 static std::atomic<int> s_hw{0};                                           /* the graphics card can pack H.264: 1 yes, -1 no, 0 not known yet */
-static std::atomic<uint32_t> s_cap_w{1280}, s_cap_h{720}, s_send_kbps{0};
+static std::atomic<uint32_t> s_cap_w{1280}, s_cap_h{720}, s_send_kbps{0}; static std::atomic<int> s_format{0};        /* what the pictures should come as: 0 RGBA, 1 or 2 NV12 of exactly that size (BT.601, BT.709) */
 static std::atomic<bool> s_key{true}, s_busy{false}, s_paused{false}; static std::atomic<uint32_t> s_kbits{0};
 static uint32_t s_pad[7]; static uint16_t s_pad_seq; static double s_pad_at;
 static std::shared_ptr<Guest> guest() { Lock l(s_m); return s_guest; }
@@ -77,6 +84,8 @@ static void on_input(Guest &g, const rtc::binary &b) {
     s_pad_seq = seq; s_pad_at = g.heard; s_pad[0] = (u(3) << 8 | u(4)) & 0x1f7f; for (int k = 0; k < 6; k++) s_pad[1 + k] = u(5 + k);
   } else if (u(0) == 3) { const string n = clean((const char *)b.data() + 1, b.size() - 1); Lock l(s_m); s_their_name = n; s_their_style = {0, 0, {0x60, 0xd6, 0xff}, {0x4a, 0x6b, 0xff}};   /* 3, the name alone, from older versions */
   } else if (u(0) == 5 && b.size() >= 9) { const string n = clean((const char *)b.data() + 9, b.size() - 9); Lock l(s_m); s_their_name = n; std::memcpy(&s_their_style, b.data() + 1, 8); }      /* 5, how it looks (8), the friend's name */
+  else if (u(0) == 8 && b.size() >= 12) {                                  /* 8, how the picture arrives: per second shown, dropped (1 each), ms to unpack x 10, ms waiting, packets lost, width (2 each), 1 = by hardware */
+    const uint32_t dec = u(3) << 8 | u(4); g.slow = dec > 150 && u(1) > 20 ? g.slow + 1 : u(2) > 6 && dec > 100 ? g.slow + 1 : 0; Lock l(s_m); std::snprintf(g.seen, sizeof g.seen, "%u a second, %u dropped, %.1f ms to unpack%s, %u ms waiting, %u lost, %u wide", u(1), u(2), dec / 10.0, u(11) ? " (hardware)" : "", u(5) << 8 | u(6), u(7) << 8 | u(8), u(9) << 8 | u(10)); }
   else if (u(0) == 7 && b.size() >= 3) g.cap = (u(1) << 8 | u(2)) * 100;                                                                  /* 7, the most it wants, in 100 kbit/s */
   else if (u(0) == 2 && b.size() >= 7) {                                 /* 2, time (4): sent back at once; then the ping it worked out last (2) */
     if (g.dc && g.dc->isOpen()) { rtc::binary r(b.begin(), b.begin() + 5); r.push_back(std::byte(s_paused ? 1 : 0)); try { g.dc->send(std::move(r)); } catch (...) {} }
@@ -98,10 +107,10 @@ static void set_track(const std::shared_ptr<Guest> &g, std::shared_ptr<rtc::Trac
   if (const int id = ext_id(d, "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01")) d.removeExtMap(id);
   const uint32_t ssrc = v ? 0x4d41474d : 0x4d41474e; d.addSSRC(ssrc, "magma", v ? "picture" : "sound", v ? "picture" : "sound"); t->setDescription(d);
   auto c = std::make_shared<rtc::RtpPacketizationConfig>(ssrc, "magma", (uint8_t)(!v && g->red >= 0 ? g->red : pt), v ? 90000 : 48000); std::shared_ptr<rtc::MediaHandler> pk;
-  if (v) { if (const int id = ext_id(d, "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay")) { c->playoutDelayId = (uint8_t)id; c->playoutDelayMin = c->playoutDelayMax = 0; } auto q = std::make_shared<VideoPacketizer>(c); q->h264 = g->h264 >= 0; g->pk = q; pk = q; }
+  if (v) { if (const int id = ext_id(d, "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay")) { c->playoutDelayId = (uint8_t)id; c->playoutDelayMin = 0; c->playoutDelayMax = 2;                 /* up to 20 ms to even out what arrives unevenly; more on a bad line only */ } auto q = std::make_shared<VideoPacketizer>(c); q->h264 = g->h264 >= 0; g->pk = q; pk = q; }
   else pk = std::make_shared<rtc::OpusRtpPacketizer>(c);
   pk->addToChain(std::make_shared<rtc::RtcpSrReporter>(c)); pk->addToChain(std::make_shared<rtc::RtcpNackResponder>(v ? 2048 : 128)); std::weak_ptr<Guest> w = g;
-  if (v) { pk->addToChain(std::make_shared<rtc::PliHandler>([] { s_key = true; })); pk->addToChain(std::make_shared<rtc::RembHandler>([w](unsigned r) { if (auto g = w.lock()) g->remb = r; })); }
+  if (v) { pk->addToChain(std::make_shared<rtc::PliHandler>([] { s_key = true; })); pk->addToChain(std::make_shared<NackCount>([w](uint32_t n) { if (auto g = w.lock()) g->nacks += n; })); pk->addToChain(std::make_shared<rtc::RembHandler>([w](unsigned r) { if (auto g = w.lock()) g->remb = r; })); }
   if (const char *x = std::getenv("ONLINE_DROP"); x) pk->addToChain(std::make_shared<BadLine>(std::atoi(x)));
   t->setMediaHandler(pk); if (v) { g->video = t; g->vc = c; } else { g->audio = t; g->ac = c; }
 }
@@ -166,7 +175,7 @@ static void signalling(string server, bool secure, string join) {
 }
 
 /* ---- picture: scaled into a fixed frame, VP8 ---- */
-struct Pic { std::vector<uint8_t> px; uint32_t w = 0, h = 0; float aspect = 0, zoom = 1; double at = 0; };
+struct Pic { std::vector<uint8_t> px; uint32_t w = 0, h = 0; float aspect = 0, zoom = 1; double at = 0; int yuv = 0; };
 static Pic s_next[2]; static int s_have;                                   /* up to two pictures wait: they can arrive in pairs */ static std::condition_variable s_cv;
 static void to_yuv(const Pic &p, vpx_image_t *im, bool hd) {               /* hd: the colours of HD video (BT.709), as H.264 says it has */
   const int W = (int)im->d_w, H = (int)im->d_h; const float A = (float)W / (float)H; float sw = p.aspect > 0 ? p.aspect : (float)p.w / (float)p.h; int dw = W, dh = H;   /* fit, then grow by the allowed zoom */
@@ -195,23 +204,30 @@ static string s_hw_why; struct FilePack {                                       
   void pack(bool key, std::vector<uint8_t> &o) { if (key || at >= au.size()) at = 0; o = au[at++]; }
 };
 static void encoding() {
-  Nvenc nv; FilePack fp; const char *ff = std::getenv("ONLINE_H264FILE"); { const bool ok = ff ? fp.open(ff) : !std::getenv("ONLINE_VP8") && nv.open(1920, 1080, 8000, 60, 100); { Lock l(s_m); s_hw_why = ok ? "graphics card" : nv.why; } nv.close(); s_hw = ok ? 1 : -1; } std::vector<uint8_t> bits; int fps = 60; uint32_t low = 0, high = 0; double last_at = 0, gap = 16.7; bool hw_open = false, big = true;
+  Nvenc nv; FilePack fp; const char *ff = std::getenv("ONLINE_H264FILE"); { const bool ok = ff ? fp.open(ff) : !std::getenv("ONLINE_VP8") && nv.open(1920, 1080, 8000, 60, 100); { Lock l(s_m); s_hw_why = ok ? "graphics card" : nv.why; } nv.close(); s_hw = ok ? 1 : -1; } std::vector<uint8_t> bits; int fps = 60; double last_at = 0, gap = 16.7; bool hw_open = false;
   static const int SIZE[][2] = {{1280, 720}, {960, 540}, {640, 360}}; int size = 0; vpx_codec_ctx_t enc{}; bool open = false; vpx_codec_enc_cfg_t cfg{}; vpx_image_t *im = nullptr; Pic p; int speed = 9; uint32_t since_speed = 0; uint32_t rate = 0, slow = 0, count = 0, bytes = 0; double t0 = now_ms(), avg = 0, since = t0; const double epoch = now_ms(); std::shared_ptr<Guest> last;
   SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); s_cap_w = s_hw > 0 ? 1920 : 1280; s_cap_h = s_hw > 0 ? 1080 : 720;
   while (s_run) {
     { std::unique_lock<std::mutex> l(s_m); s_cv.wait_for(l, std::chrono::milliseconds(200), [] { return s_have || !s_run; }); if (!s_have) continue; std::swap(p, s_next[0]); std::swap(s_next[0], s_next[1]); s_have--; } s_busy = false;                  /* the next picture may already come while this one is packed */
     auto g = guest(); if (!g || !g->up || !g->video || !g->video->isOpen()) continue;
-    const double a = now_ms(); if (g != last) { last = g; s_key = true; rate = 0; low = high = 0; if (hw_open) { nv.close(); hw_open = false; } if (open) { vpx_codec_destroy(&enc); open = false; } }
+    const double a = now_ms(); if (g != last) { last = g; s_key = true; rate = 0; if (hw_open) { nv.close(); hw_open = false; } if (open) { vpx_codec_destroy(&enc); open = false; } }
     if (g->h264 >= 0 && g->pk->h264) {                                       /* the graphics card */
-      const uint32_t r = g->remb, top = std::min<uint32_t>(g->cap ? g->cap.load() : 20000u, 20000u); uint32_t want = r ? std::clamp<uint32_t>(r / 1000 * 17 / 20, 800, top) : std::min<uint32_t>(8000, top);
-      if (last_at && p.at > last_at && p.at - last_at < 100) gap += (p.at - last_at - gap) * 0.03; last_at = p.at; const int f = gap > 27 ? 30 : gap < 22 ? 60 : fps;
-      if (want < 4500) { high = 0; if (big && ++low > 150) { big = false; rate = 0; if (hw_open) { nv.close(); hw_open = false; } } } else { low = 0; if (!big && want > 7000 && ++high > 300) { big = true; if (hw_open) { nv.close(); hw_open = false; } } }       /* a slow line: a smaller picture looks better */
-      s_cap_w = big ? 1920 : 1280; s_cap_h = big ? 1080 : 720; const bool hd = big && (p.h > 800 || p.h < 600); const uint32_t W = hd ? 1920 : 1280, H = hd ? 1080 : 720; if (hw_open && !ff && nv.w != W && p.h >= 600) { nv.close(); hw_open = false; }
+      /* The data rate goes by what the line does: packets that have to be sent again, and answers that take longer than usual. (The browsers' own guess, REMB, takes the
+       * uneven time a busy PC needs per picture for a bad line and went up and down by a factor of ten.) The size stays; only a line or a screen that cannot take it for long gets a smaller one. */
+      static const uint32_t SZ[][2] = {{1920, 1080}, {1600, 900}, {1280, 720}}; static double next = 0, base = 0, base_at = 0; static uint32_t packets = 0, thin = 0, fine = 0; static float want_f = 8000; static std::shared_ptr<Guest> of; static bool line_small = false;
+      const uint32_t top = std::min<uint32_t>(g->cap ? g->cap.load() : 15000u, 15000u); if (of != g) { of = g; want_f = 8000; base = 0; next = a + 1500; packets = thin = fine = 0; line_small = false; g->nacks = 0; }
+      if (a >= next) { int ping; { Lock l(s_m); ping = s_state.ping_ms; } next = a + 500; if (ping > 0 && (base <= 0 || ping < base || a - base_at > 30000)) { base = ping; base_at = a; } const float lost = packets > 20 ? (float)g->nacks.exchange(0) / (float)packets : 0; packets = 0; const double late = ping - base;
+        want_f *= lost > 0.12f || late > 120 ? 0.75f : lost > 0.05f || late > 60 ? 0.9f : lost < 0.02f && late < 30 ? 1.05f : 1.0f; want_f = std::clamp(want_f, 1500.0f, (float)top);
+        if (want_f < 2300) { fine = 0; if (++thin > 16 && !line_small) line_small = true; } else { thin = 0; if (line_small && want_f > 6000 && ++fine > 40) { line_small = false; fine = 0; } }
+        if (g->slow >= 5 && g->level < 2) { g->level++; g->slow = 0; } }
+      const int lv = line_small ? 2 : g->level; const uint32_t W = SZ[lv][0], H = SZ[lv][1], want = (uint32_t)want_f; s_cap_w = W; s_cap_h = H; s_format = 2;
+      if (last_at && p.at > last_at && p.at - last_at < 100) gap += (p.at - last_at - gap) * 0.03; last_at = p.at; const int f = gap > 27 ? 30 : gap < 22 ? 60 : fps; if (p.yuv && (p.yuv != 2 || p.w != W || p.h != H)) continue;
+      if (hw_open && !ff && nv.w != W) { nv.close(); hw_open = false; }
       bool ok = true;
       if (!hw_open) { ok = ff || nv.open(W, H, rate = want, (uint32_t)(fps = f), g->profile); hw_open = ok; s_key = true; if (ok && (!im || im->d_w != W || im->d_h != H)) { if (im) vpx_img_free(im); im = vpx_img_alloc(nullptr, VPX_IMG_FMT_I420, W, H, 32); } avg = 0; }
-      else if (!ff && (f != fps || want > rate * 21 / 20 || want < rate * 19 / 20)) { ok = nv.change(rate = want, (uint32_t)(fps = f)); }
-      if (ok) { to_yuv(p, im, true); const bool key = s_key.exchange(false); if (ff) fp.pack(key, bits); else ok = nv.pack(im, key, bits); }
-      if (!ok) { { Lock l(s_m); s_hw_why = string("graphics card gave up: ") + nv.why; } nv.close(); hw_open = false; if (g->vp8 < 0) { drop_guest("The picture could not be packed for your friend's browser."); continue; } g->pk->h264 = false; g->vc->payloadType = (uint8_t)g->vp8; s_cap_w = 1280; s_cap_h = 720; s_key = true; if (im) vpx_img_free(im); im = nullptr; rate = 0; continue; }
+      else if (!ff && (f != fps || want > rate * 11 / 10 || want < rate * 19 / 20)) { ok = nv.change(rate = want, (uint32_t)(fps = f)); }
+      if (ok) { if (!p.yuv) to_yuv(p, im, true); const bool key = s_key.exchange(false); if (ff) fp.pack(key, bits); else ok = nv.pack(im, p.yuv ? p.px.data() : nullptr, key, bits); packets += (uint32_t)bits.size() / 1180 + 1; }
+      if (!ok) { { Lock l(s_m); s_hw_why = string("graphics card gave up: ") + nv.why; } nv.close(); hw_open = false; if (g->vp8 < 0) { drop_guest("The picture could not be packed for your friend's browser."); continue; } g->pk->h264 = false; g->vc->payloadType = (uint8_t)g->vp8; s_key = true; if (im) vpx_img_free(im); im = nullptr; rate = 0; continue; }
       static int64_t lastp = -1; const int64_t t = std::max((int64_t)((p.at - epoch) * 90), lastp + 1); lastp = t; bytes += (uint32_t)bits.size(); try { g->video->sendFrame((const std::byte *)bits.data(), bits.size(), rtc::FrameInfo((uint32_t)t)); } catch (...) {}
       avg += (now_ms() - a - avg) * 0.05; count++; s_send_kbps = rate; if (a - since >= 1000) { Lock l(s_m); s_state.fps = (int)std::lround(count * 1000 / (a - since)); s_state.kbps = (int)(bytes * 8 / (a - since)); s_state.encode_ms = (float)avg; s_state.width = (int)im->d_w; s_state.height = (int)im->d_h; count = bytes = 0; since = a; }
       continue;
@@ -222,9 +238,11 @@ static void encoding() {
       cfg.rc_min_quantizer = 4; cfg.rc_max_quantizer = 56; cfg.rc_undershoot_pct = 100; cfg.rc_overshoot_pct = 15; cfg.rc_buf_initial_sz = 200; cfg.rc_buf_optimal_sz = 250; cfg.rc_buf_sz = 400; cfg.rc_dropframe_thresh = 0; cfg.kf_mode = VPX_KF_DISABLED;
       if (vpx_codec_enc_init(&enc, vpx_codec_vp8_cx(), &cfg, 0) != VPX_CODEC_OK) { set_state(ONLINE_FAILED, "The video encoder did not start."); s_busy = false; return; }
       vpx_codec_control(&enc, VP8E_SET_CPUUSED, -speed); vpx_codec_control(&enc, VP8E_SET_STATIC_THRESHOLD, 100); vpx_codec_control(&enc, VP8E_SET_TOKEN_PARTITIONS, 2); vpx_codec_control(&enc, VP8E_SET_NOISE_SENSITIVITY, 0); vpx_codec_control(&enc, VP8E_SET_MAX_INTRA_BITRATE_PCT, 600);
-      s_cap_w = 1280; s_cap_h = 720; if (im) vpx_img_free(im); im = vpx_img_alloc(nullptr, VPX_IMG_FMT_I420, cfg.g_w, cfg.g_h, 32); open = true; s_key = true; avg = 0; slow = 0;
+      if (im) vpx_img_free(im); im = vpx_img_alloc(nullptr, VPX_IMG_FMT_I420, cfg.g_w, cfg.g_h, 32); open = true; s_key = true; avg = 0; slow = 0;
     } else if (want > rate * 21 / 20 || want < rate * 19 / 20) { cfg.rc_target_bitrate = rate = want; vpx_codec_enc_config_set(&enc, &cfg); }
-    to_yuv(p, im, false); s_send_kbps = rate; const int64_t pts = (int64_t)((p.at - epoch) * 90); static int64_t lastp = -1; const int64_t t = std::max(pts, lastp + 1); lastp = t; const bool key = s_key.exchange(false);
+    s_cap_w = cfg.g_w; s_cap_h = cfg.g_h; s_format = 1; if (p.yuv && (p.yuv != 1 || p.w != cfg.g_w || p.h != cfg.g_h)) continue;
+    if (p.yuv) { const uint8_t *q = p.px.data(); for (uint32_t y = 0; y < p.h; y++) std::memcpy(im->planes[0] + (size_t)y * im->stride[0], q + (size_t)y * p.w, p.w); q += (size_t)p.w * p.h; for (uint32_t y = 0; y < p.h / 2; y++) { const uint8_t *__restrict c = q + (size_t)y * p.w; uint8_t *__restrict u = im->planes[1] + (size_t)y * im->stride[1], *__restrict v = im->planes[2] + (size_t)y * im->stride[2]; for (uint32_t x = 0; x < p.w / 2; x++) { u[x] = c[2 * x]; v[x] = c[2 * x + 1]; } } }
+    else to_yuv(p, im, false); s_send_kbps = rate; const int64_t pts = (int64_t)((p.at - epoch) * 90); static int64_t lastp = -1; const int64_t t = std::max(pts, lastp + 1); lastp = t; const bool key = s_key.exchange(false);
     if (vpx_codec_encode(&enc, im, t, 1500, key ? VPX_EFLAG_FORCE_KF : 0, VPX_DL_REALTIME) == VPX_CODEC_OK) {
       vpx_codec_iter_t it = nullptr; while (const vpx_codec_cx_pkt_t *k = vpx_codec_get_cx_data(&enc, &it)) if (k->kind == VPX_CODEC_CX_FRAME_PKT) { bytes += (uint32_t)k->data.frame.sz; try { g->video->sendFrame((const std::byte *)k->data.frame.buf, k->data.frame.sz, rtc::FrameInfo((uint32_t)t)); } catch (...) {} }
     }
@@ -372,11 +390,15 @@ void online_stop(void) {
 }
 void online_state(OnlineState *o) { Lock l(s_m); *o = s_state; }
 int online_wants(void) { if (!s_run || s_busy || s_joining) return 0; auto g = guest(); return g && g->up; }
-void online_frame(const uint8_t *px, uint32_t w, uint32_t h, float aspect, float zoom) {
-  if (!s_run || !w || !h) return; { auto g = guest(); if (!g || !g->up) return; }
-  static Pic n; n.px.resize((size_t)w * h * 4); std::memcpy(n.px.data(), px, n.px.size()); n.w = w; n.h = h; n.aspect = aspect; n.zoom = zoom; n.at = now_ms();
+static void take(const uint8_t *px, size_t bytes, uint32_t w, uint32_t h, float aspect, float zoom, int yuv) {
+  static Pic n; n.px.resize(bytes); std::memcpy(n.px.data(), px, bytes); n.w = w; n.h = h; n.aspect = aspect; n.zoom = zoom; n.yuv = yuv; n.at = now_ms();
   { Lock l(s_m); if (s_have == 2) { std::swap(s_next[0], s_next[1]); s_have = 1; } std::swap(s_next[s_have], n); s_busy = ++s_have == 2; } s_cv.notify_one();
 }
+void online_frame(const uint8_t *px, uint32_t w, uint32_t h, float aspect, float zoom) {
+  if (!s_run || !w || !h) return; { auto g = guest(); if (!g || !g->up) return; }
+  take(px, (size_t)w * h * 4, w, h, aspect, zoom, 0);
+}
+void online_frame_yuv(const uint8_t *nv12, uint32_t w, uint32_t h, int kind) { if (!s_run || !w || !h) return; { auto g = guest(); if (!g || !g->up) return; } take(nv12, (size_t)w * h * 3 / 2, w, h, (float)w / (float)h, 1, kind); }
 /* to 48 kHz: 32 points of a windowed sinc, 512 steps between two samples */
 struct Resample {
   static constexpr int T = 32, P = 512; std::vector<float> k, in; double pos = 0; uint32_t rate = 0;
@@ -417,17 +439,19 @@ int online_pad(uint32_t p[7]) {
   auto g = guest(); if (!s_run || !g || !g->up) return 0; Lock l(s_m); if (now_ms() - s_pad_at < 1500) std::memcpy(p, s_pad, sizeof s_pad); else { p[0] = p[5] = p[6] = 0; p[1] = p[2] = p[3] = p[4] = 128; } return 1;
 }
 void online_paused(int on) { s_paused = on != 0; }
-void online_size(uint32_t *w, uint32_t *h) { *w = s_cap_w; *h = s_cap_h; }
+int online_size(uint32_t *w, uint32_t *h) { *w = s_cap_w; *h = s_cap_h; return s_format; }
+void online_seen(char *t, int n) { auto g = guest(); Lock l(s_m); std::snprintf(t, (size_t)n, "%s", g ? g->seen : ""); }
 void online_how(char *text, int n) { Lock l(s_m); std::snprintf(text, (size_t)n, "%s%s%s", s_hw_why.c_str(), s_mf_why.empty() ? "" : ", Windows decoder: ", s_mf_why.c_str()); }
 /* Tries out this PC without a friend: moving pictures through the graphics card's encoder and Windows' decoder. */
 int online_check(char *text, int n) {
   string o; const auto line = [&](const char *f, auto... v) { char t[300]; std::snprintf(t, sizeof t, f, v...); o += t; }; int good = 0;
   std::thread([&] {
-    Nvenc nv; MfDec mf; const double t0 = now_ms(); const bool e = nv.open(1920, 1080, 20000, 60, 100); line("encoder %s in %.0f ms%s%s\n", e ? "ready" : "missing", now_ms() - t0, e ? "" : ": ", nv.why); const double t1 = now_ms(); const bool d = mf.works(); line("decoder %s in %.0f ms, %s\n", d ? "ready" : "missing", now_ms() - t1, mf.why); if (!e) return;
+    Nvenc nv; MfDec mf; const double t0 = now_ms(); const bool e = nv.open(1920, 1080, 15000, 60, 100); line("encoder %s in %.0f ms%s%s\n", e ? "ready" : "missing", now_ms() - t0, e ? "" : ": ", nv.why); const double t1 = now_ms(); const bool d = mf.works(); line("decoder %s in %.0f ms, %s\n", d ? "ready" : "missing", now_ms() - t1, mf.why); if (!e) return;
     if (d && !mf.open()) line("decoder: %s\n", mf.why); vpx_image_t *im = vpx_img_alloc(nullptr, VPX_IMG_FMT_I420, 1920, 1080, 32); Pic p; p.w = 1920; p.h = 1080; p.aspect = 16.0f / 9; p.px.resize(1920 * 1080 * 4); double tc = 0, te = 0, td = 0, err = 0; int seen = 0; size_t bytes = 0; std::vector<uint8_t> bits, back;
     for (int f = 0; f < 90; f++) {
       for (int y = 0; y < 1080; y++) for (int x = 0; x < 1920; x++) { uint8_t *q = &p.px[((size_t)y * 1920 + x) * 4]; const int X = x + f * 9, Y = y + f * 4; q[0] = (uint8_t)(128 + 100 * std::sin(X * 0.021) * std::cos(Y * 0.017)); q[1] = (uint8_t)(((X >> 5) + (Y >> 5)) & 1 ? 190 : 70); q[2] = (uint8_t)(X * 255 / 2800); q[3] = 255; }
-      const double a = now_ms(); to_yuv(p, im, true); const double b = now_ms(); if (!nv.pack(im, f == 0, bits)) { line("encoder stopped at %d: %s\n", f, nv.why); break; } const double c = now_ms(); bytes += bits.size(); bool got = false;
+      const double a = now_ms(); to_yuv(p, im, true); std::vector<uint8_t> nv12(1920 * 1080 * 3 / 2); for (int y = 0; y < 1080; y++) std::memcpy(&nv12[(size_t)y * 1920], im->planes[0] + (size_t)y * im->stride[0], 1920); for (int y = 0; y < 540; y++) for (int x = 0; x < 960; x++) { nv12[(size_t)(1080 + y) * 1920 + 2 * (size_t)x] = im->planes[1][(size_t)y * im->stride[1] + x]; nv12[(size_t)(1080 + y) * 1920 + 2 * (size_t)x + 1] = im->planes[2][(size_t)y * im->stride[2] + x]; }
+      const double b = now_ms(); if (!nv.pack(im, f % 2 ? nv12.data() : nullptr, f == 0, bits)) { line("encoder stopped at %d: %s\n", f, nv.why); break; } const double c = now_ms(); bytes += bits.size(); bool got = false;
       if (d) { mf.unpack(bits.data(), bits.size(), got, [&](const uint8_t *y, const uint8_t *uv, uint32_t st, uint32_t W, uint32_t H) { nv12_rgba(y, uv, st, W, H, back); if (W == 1920 && H == 1080) { double s = 0; for (size_t k = 0; k < p.px.size(); k += 101) { const double v = (double)p.px[k] - back[k]; s += v * v; } err += s / (double)(p.px.size() / 101); } }); if (got) seen++; }
       const double z = now_ms(); if (f >= 10) { tc += b - a; te += c - b; td += z - c; }
     }
