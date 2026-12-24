@@ -1,6 +1,10 @@
 # Pop Islands
 
-Plays Poptropica's old Flash islands in a window of their own, with [Ruffle](https://ruffle.rs). No game files are in here: the islands are read from your own [Flashpoint](https://flashpointarchive.org) folder, where nothing is changed. Not connected with Poptropica or its owners.
+Plays Poptropica's old Flash islands (2007 to 2013) in a window of their own, with [Ruffle](https://ruffle.rs). No game files are in here: the app fetches them once, about 210 MB, from [Flashpoint Archive](https://flashpointarchive.org) to your own PC. Not connected with Poptropica or its owners.
 
-- `app/server.mjs`: a small web server for this PC only; answers for the game's old addresses out of Flashpoint's zip files. `saves/log.txt` lists what is missing.
-- `app/index.html`: the menu and the player. `setup.ps1`: the installer for Windows. `test/`: a pretend Flashpoint folder with a tiny movie of its own.
+Windows, in PowerShell: `irm https://raw.githubusercontent.com/coye2/ube/pop/setup.ps1 | iex`
+
+- `app/server.mjs`: a small web server for this PC only. Fetches and checks the islands, then answers for the game's old site out of that one zip. `saves/log.txt` has its notes.
+- `app/index.html`: the window. `app/game.js`: stands in for the old Flash plugin in the game's own page and draws at window size. F11 or Alt+Enter: full screen.
+- `app/fix.mjs`: two corrections made to the movies while they are handed out (scene changes; graphics memory). `app/saves.js`: keeps saves readable for old and newer Flash code.
+- `setup.ps1`: the installer.
