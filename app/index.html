@@ -5,12 +5,15 @@
 h1{margin:0;font-size:44px}#bar{width:min(440px,80vw);height:18px;border-radius:9px;background:#0b6fb8;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#ffd84a;transition:width .3s}
 button{font:inherit;color:#0b3a5c;background:#ffd84a;border:0;border-radius:10px;padding:10px 24px;cursor:pointer}button:focus-visible{outline:4px solid #fff}[hidden]{display:none!important}
 </style>
-<div id="wait"><img id="logo" src="/app/logo.webp" alt="Poptropica Islands"><div id="text" role="status">Starting...</div><div id="bar" hidden><i></i></div><button id="again" hidden>Try again</button></div><iframe id="game" title="Poptropica" allow="fullscreen; gamepad; autoplay"></iframe>
+<div id="wait"><img id="logo" src="/app/logo.webp" alt="Poptropica Islands"><div id="text" role="status">Starting...</div><div id="bar" hidden><i></i></div><div id="go" hidden><button id="cont">Continue</button> <button id="new">Start screen</button></div><button id="again" hidden>Try again</button></div><iframe id="game" title="Poptropica" allow="fullscreen; gamepad; autoplay"></iframe>
 <script>
 const $=(i)=>document.getElementById(i),mb=(n)=>Math.round(n/1048576);
+/* a player saved on this device goes straight back to where they were, without the old title screen */
+const last=()=>{try{const s=JSON.parse(localStorage.lastScene);if(s.scene&&s.scene!=='Home'&&Object.keys(localStorage).some((n)=>/\/\/Char$/.test(n)&&atob(localStorage[n]).includes('flashpointReady')))return'/base.php?'+new URLSearchParams({room:s.scene,island:s.island,startup_path:'gameplay'})}catch{}return''};
+function play(to){const f=$('game');f.onload=()=>{f.style.display='block';$('wait').style.display='none';f.contentWindow.focus()};f.src=to}
 async function look(){
   let s;try{s=await(await fetch('/app/state')).json()}catch{$('text').textContent='The app has stopped. Close this window and open it again.';return}
-  if(s.step==='ready'){const f=$('game');f.onload=()=>{f.style.display='block';$('wait').style.display='none';f.contentWindow.focus()};f.src='/base.php';return}
+  if(s.step==='ready'){const to=last();$('bar').hidden=$('again').hidden=true;if(!to)return play('/base.php');$('text').textContent='Welcome back.';$('go').hidden=false;$('cont').onclick=()=>play(to);$('new').onclick=()=>play('/base.php');$('cont').focus();return}
   $('bar').hidden=s.step!=='download';$('again').hidden=s.step!=='problem';$('bar').firstElementChild.style.width=100*s.got/s.size+'%';
   $('text').textContent={start:'Starting...',download:`Getting the islands: ${mb(s.got)} of ${mb(s.size)} MB. This happens only once.`,check:'Checking the download...',problem:`The islands could not be downloaded (${s.problem}). Check the internet connection. The download goes on where it stopped.`}[s.step];
   if(s.step!=='problem')setTimeout(look,400);

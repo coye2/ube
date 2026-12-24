@@ -27,9 +27,12 @@ const PopSaves = (() => {
     const b = bytes(s); if (b[0] !== 0 || b[1] !== 0xbf || text.decode(b.subarray(6, 10)) !== 'TCSO') return s; const at = 18 + (b[16] << 8 | b[17]) + 4; if (b[at - 1] !== 3) return s;
     const body = write0(read3(b, at, b.length)), head = [...b.subarray(0, at)], n = head.length + body.length - 6; head[at - 1] = 0; for (let i = 0; i < 4; i++) head[2 + i] = n >>> (24 - 8 * i) & 255; return base(head.concat(body));
   }
-  return { convert, returning: false };
+  return { convert, returning: false, guard: false };
 })();
 if (typeof window !== 'undefined') {                                         /* Ruffle writes with localStorage[name] = ..., the pages with setItem: both come through here */
-  const real = window.localStorage, put = (k, s) => { if (PopSaves.returning && /\/\/Char$/.test(k) && !atob(PopSaves.convert(String(s))).includes('flashpointReady')) return; if (/\/\//.test(k)) try { s = PopSaves.convert(String(s)); } catch (e) { console.error('save ' + k + ' kept as it is: ' + e.message + ' ' + String(s).slice(0, 600)); } real.setItem(k, s); };
-  const face = new Proxy(real, { get: (t, k) => k === 'setItem' ? put : typeof t[k] === 'function' ? t[k].bind(t) : t[k], set: (t, k, s) => { put(k, s); return true; }, deleteProperty: (t, k) => { t.removeItem(k); return true; } }); Object.defineProperty(window, 'localStorage', { configurable: true, get: () => face });
+  const real = window.localStorage, put = (k, s) => { if (PopSaves.guard && /\/\/Char$/.test(k)) return; if (PopSaves.returning && /\/\/Char$/.test(k) && !atob(PopSaves.convert(String(s))).includes('flashpointReady')) return; if (/\/\//.test(k)) try { s = PopSaves.convert(String(s)); } catch (e) { console.error('save ' + k + ' kept as it is: ' + e.message + ' ' + String(s).slice(0, 600)); } real.setItem(k, s); };
+  const drop = (k) => { if (!(PopSaves.guard && /\/\/Char$/.test(k))) real.removeItem(k); };
+  const face = new Proxy(real, { get: (t, k) => k === 'setItem' ? put : k === 'removeItem' ? drop : typeof t[k] === 'function' ? t[k].bind(t) : t[k], set: (t, k, s) => { put(k, s); return true; }, deleteProperty: (t, k) => { drop(k); return true; } }); Object.defineProperty(window, 'localStorage', { configurable: true, get: () => face });
+  /* the title screen empties the save and makes up a character for show: not with a real one, until "new player" is chosen */
+  PopSaves.player = () => Object.keys(real).some((n) => /\/\/Char$/.test(n) && atob(real.getItem(n)).includes('flashpointReady')); PopSaves.guard = /^(Home)?$/.test(new URLSearchParams(location.search).get('room') || '') && PopSaves.player();
 }
