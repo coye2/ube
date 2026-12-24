@@ -2,7 +2,7 @@
    On menus, maps and popups the stick moves the game's own pointer and A clicks. Edge on Xbox gives a page the controller only in its "game controls" mode; without it the browser's own
    cursor works, and there the right stick (it arrives as scrolling) and the D-pad (arrow keys) walk too. The game says where the character is: popAt, called by widening in fix.js. */
 (() => {
-  const XBOX = /Xbox/i.test(navigator.userAgent), W = { x: 0, y: 0, left: 0, wide: 640, at: -1e9, busy: false }, cur = { x: 400, y: 240, at: -1e9 }; let held = false, was = [], walk = { x: 0, y: 0, until: 0 }, keys = new Set(), last = 0, busy = false;
+  const XBOX = (/Xbox/i.test(navigator.userAgent) || localStorage.getItem('popXbox') === '1'), W = { x: 0, y: 0, left: 0, wide: 640, at: -1e9, busy: false }, cur = { x: 400, y: 240, at: -1e9 }; let held = false, was = [], walk = { x: 0, y: 0, until: 0 }, keys = new Set(), last = 0, busy = false;
   window.popAt = (x, y, left, wide, popup, paused) => { if (typeof x !== 'number' || x !== x) return; W.x = x; W.y = y; W.left = left || 0; W.wide = wide || 640; W.busy = !!popup || !!paused; W.at = performance.now(); };
   const movie = () => document.getElementById('game'), canvas = () => movie()?.player?.shadowRoot?.querySelector('canvas');
   function send(kind, x, y) { const c = canvas(), m = movie(); if (!c) return; const r = c.getBoundingClientRect(), k = r.width / m.width; cur.x = Math.max(2, Math.min(m.width - 2, x)); cur.y = Math.max(2, Math.min(m.height - 2, y));
