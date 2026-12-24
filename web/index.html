@@ -29,7 +29,7 @@ const note=async(k,v)=>{const d=await db();await new Promise((ok,no)=>{const t=d
 function play(){$('home').hidden=true;$('play').style.display='block';$('turn').hidden=false;$('game').src='/base.php';setTimeout(rest,45000)}
 /* while you play, the rest comes in one long download, so that every island is on the phone and works without internet. Cut off? Then again the next time; what is there stays */
 async function rest(){
-  if(XBOX||await about())return;let d;try{
+  if(await about())return;let d;try{
     const names=new Map((await(await fetch('/app/files.txt')).text()).split('\n').map((l)=>{const[n,s,c]=l.split('\t');return[n.toLowerCase(),[+s,parseInt(c,16)]]}));d=await db();const old=await new Promise((ok)=>{const r=d.transaction('files').objectStore('files').getAllKeys();r.onsuccess=()=>ok(new Set(r.result))});
     const r=await fetch('https://archive.org/cors/poptropica-gamezips/AS2/83e1b5e7-4282-4bbd-868e-dcfa965e4abf.zip',{credentials:'omit'});if(!r.ok)throw 0;const total=+r.headers.get('content-length')||218834123,rd=r.body.getReader();let buf=new Uint8Array(0),got=0,batch=[],kept=0;
     const want=async(n)=>{if(buf.length>=n)return;const l=[buf];let m=buf.length;while(m<n){const{done,value}=await rd.read();if(done)throw 0;l.push(value);m+=value.length;got+=value.length}buf=new Uint8Array(m);let p=0;for(const x of l){buf.set(x,p);p+=x.length}$('left').hidden=false;$('left').textContent='Saving all islands '+Math.min(99,100*got/total|0)+' %'};

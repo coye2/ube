@@ -21,9 +21,12 @@ const have = async (name) => (await read(name)) || (coming.get(name) ?? (() => {
 async function movie(name, b) {
   const kind = String.fromCharCode(b[0], b[1], b[2]); if (kind !== 'CWS' && kind !== 'FWS') return b; const d = kind === 'CWS' ? await unpack(b.subarray(8), 'deflate') : b.subarray(8); let x = PopFix.layers(d); if (name === 'framework.swf') x = PopFix.scenes(x || d); return x ? PopFix.whole(b, x) : b;
 }
+/* movies already unpacked and corrected: every scene asks for the same large ones again. At most 48 MB */
+const warm = new Map(); let heat = 0; function keep(name, b) { if (b.length > 8e6) return; warm.set(name, b); heat += b.length; for (const [k, v] of warm) { if (heat < 48e6) break; warm.delete(k); heat -= v.length; } }
 async function answer(req, u) {
+  const hot = req.method === 'GET' && warm.get(nameOf(u.pathname)); if (hot) { warm.delete(nameOf(u.pathname)); warm.set(nameOf(u.pathname), hot); return new Response(hot, { headers: { 'content-type': 'application/x-shockwave-flash' } }); }
   const name = nameOf(u.pathname); if (name === 'index.php') return Response.redirect('/base.php', 302); const f = await have(name); if (!f) return new Response('', { status: 404 }); let b = f.packed ? await unpack(f.data, 'deflate-raw') : new Uint8Array(f.data); const say = (t, body) => new Response(body, { headers: { 'content-type': t } });
-  if (!name.endsWith('.php')) { if (name.endsWith('.swf')) try { b = await movie(name, b); } catch {} return say(type(name), b); }
+  if (!name.endsWith('.php')) { if (name.endsWith('.swf')) { try { b = await movie(name, b); } catch {} keep(name, b); } return say(type(name), b); }
   const post = req.method === 'POST' ? Object.fromEntries(new URLSearchParams(await req.text())) : null, p = program(name, new TextDecoder().decode(b), Object.fromEntries(u.searchParams), post); return say(p.type, p.text);
 }
 addEventListener('fetch', (e) => {
