@@ -61,6 +61,12 @@ static void steer(void) {
   view.rumble(hw.pad[0].motor);
 }
 static void steer_light(void) { skipped++; if (st.press_a) { if (shown % 12 < 3) hw.pad[0].b |= 0x100; else hw.pad[0].b &= ~0x100u; } }
+static int played;                                                        /* writes magma-log.txt */
+static void note_pads(double t) {                                         /* which buttons were pressed when, on both controllers */
+  static uint32_t was[2]; static int on, n; if (!played || n >= 600) return; const uint32_t b[2] = { hw.pad[0].b, hw.pad[1].on ? hw.pad[1].b : 0 };
+  if (hw.pad[1].on != on) { on = hw.pad[1].on; n++; fprintf(stderr, "at %.2f s: controller 2 %s\n", t / 1000, on ? "is there" : "is gone"); }
+  for (int k = 0; k < 2; k++) if (b[k] != was[k]) { was[k] = b[k]; n++; fprintf(stderr, "at %.2f s: controller %d buttons %04x\n", t / 1000, k + 1, b[k]); }
+}
 static unsigned quiet;                                                    /* retraces since the last picture came through the graphics chip */
 static void input(double t);
 static void on_frame(uint32_t w, uint32_t h) {
@@ -81,6 +87,7 @@ static void input(double t) {
   steer();
   uint32_t p[7]; view.pad(p); hw.pad[0].b = p[0]; hw.pad[0].sx = p[1]; hw.pad[0].sy = p[2]; hw.pad[0].cx = p[3]; hw.pad[0].cy = p[4]; hw.pad[0].l = p[5]; hw.pad[0].r = p[6];
   if (view.pad2) { hw.pad[1].on = view.pad2(p, hw.pad[1].motor); hw.pad[1].b = p[0]; hw.pad[1].sx = p[1]; hw.pad[1].sy = p[2]; hw.pad[1].cx = p[3]; hw.pad[1].cy = p[4]; hw.pad[1].l = p[5]; hw.pad[1].r = p[6]; }
+  note_pads(t);
   if (two > 0 && t >= two * 1000) {                                       /* tests: player 2 presses Start, then A, then both walk */
     const double w = t / 1000 - two; hw.pad[1].on = 1; hw.pad[1].b = (w > 3 && w < 3.3) ? 0x1000 : (w > 7 && w < 7.3) ? 0x100 : 0; if (w > 12) { const int k = (int)(w / 3) % 4; hw.pad[1].sx = k == 0 ? 220 : k == 2 ? 36 : 128; hw.pad[1].sy = k == 1 ? 220 : k == 3 ? 36 : 128; hw.pad[0].sx = 256 - hw.pad[1].sx; }
     return;
@@ -126,7 +133,7 @@ static void on_retrace(void) {
           for (uint32_t x = 0; x < w; x += 2, s += 4) { const int u = s[1] - 128, v = s[3] - 128, r = (409 * v + 128) >> 8, g = (100 * u + 208 * v + 128) >> 8, bl = (516 * u + 128) >> 8;
             for (int i = 0; i < 2; i++, d += 4) { const int l = (298 * (s[2 * i] - 16) + 128) >> 8; d[0] = C8(l + r); d[1] = C8(l - g); d[2] = C8(l + bl); d[3] = 255; } } }
         const int bb = video_bar(ppc_mem + a, w, h, step); if (bb >= 0 && (bar < 0 || bb < bar)) bar = bb;
-        video_frames++;
+        video_frames++; if (played) { static uint32_t from; static unsigned n; if (a != from && n < 200) { n++; fprintf(stderr, "at %.2f s: video from %08x (%08x), %u x %u, step %u, bytes %02x%02x%02x%02x next line %02x%02x%02x%02x\n", clk() / 1000, a, b, w, h, step, ppc_mem[a + step * 100], ppc_mem[a + step * 100 + 1], ppc_mem[a + step * 100 + 2], ppc_mem[a + step * 100 + 3], ppc_mem[a + step * 101], ppc_mem[a + step * 101 + 1], ppc_mem[a + step * 101 + 2], ppc_mem[a + step * 101 + 3]); from = a; } }
       }
       const double t = clk(); for (int i = 0; i < nshots; i++) if (shots[i].file && t >= shots[i].at * 1000) { save_bmp(shots[i].file, rgba, w, h); shots[i].file = NULL; break; }
       if (shown && t - last_frame > worst_ms) worst_ms = t - last_frame;
@@ -156,6 +163,7 @@ static int poll(void) {
     if (ppc_game_info) fprintf(stderr, "event %d scene %d x%d %.8s | ", event_mode(), scene(), speed_now, (const char *)ppc_mem + ((ppc_game_info + 0x12a0 + 0x3e94) & RAM_MASK));
     fprintf(stderr, "%3d s: %u switches, %u interrupts, %u disc reads, GX %llu bytes %u draws %u frames, %llu interpreted\n", next_line, rt.switches, rt.exceptions, hw.di_reads,
       (unsigned long long)hw.gx.stats.bytes, hw.gx.stats.draws, hw.gx.stats.xfb_copies, (unsigned long long)rt.interp_calls);
+    if (played) { static unsigned at_shown; static double since; static int told; if (shown != at_shown || t - since > 60000) { at_shown = shown; since = t; } else if (t - since > 8000 && told < 3) { told++; since = t; snprintf(rt.reason, sizeof rt.reason, "not stopped, but no new picture for 8 seconds"); rt_report(stderr); } }
     next_line = (int)(t / 1000) + 1;
   }
   return 0;
@@ -228,6 +236,10 @@ int main(int argc, char **argv) {
     else path = argv[k];
   }
   if (!win_h) win_h = viewing == 2 ? 960 : 720;
+  if (menu && folder && viewing == 1) {                                   /* a game started by hand: what happened goes in a file beside the settings, the one before is kept; nothing is sent anywhere */
+    char now[600], old[600]; snprintf(now, sizeof now, "%s/magma-log.txt", folder); snprintf(old, sizeof old, "%s/magma-log-before.txt", folder); remove(old); rename(now, old);
+    if (freopen(now, "w", stderr)) { setvbuf(stderr, NULL, _IONBF, 0); played = 1; }
+  }
   if (viewing) {
     if (!view_load()) { fprintf(stderr, "no picture: running without it\n"); viewing = 0; }
     else { view.settings(settings, folder); path = view.disc(path); hw_language = view.language(); if (!*path) path = NULL; }
