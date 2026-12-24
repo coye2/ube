@@ -1,0 +1,3 @@
+import { createRequire } from 'node:module'; const pw=createRequire('/opt/npm-tools/x.js')('playwright-core');
+const b=await pw.chromium.launch({executablePath:process.env.CH,args:['--no-sandbox','--use-gl=swiftshader','--enable-webgl','--ignore-gpu-blocklist']}); const p=await b.newPage({viewport:{width:1280,height:800}}); p.on('pageerror',e=>console.log('ERR',e.message));
+await p.goto('http://127.0.0.1:47625/'); await p.waitForSelector('.b'); await p.screenshot({path:'home.png'}); console.log(await p.locator('.b').allTextContents()); await p.click('.b >> nth=0'); await p.waitForTimeout(6000); await p.screenshot({path:'play.png'}); await b.close();

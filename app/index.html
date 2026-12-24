@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Pop Islands</title><meta name="viewport" content="width=device-width">
+<style>
+:root{--sea:#1496c8;--deep:#0b5f8a;--sand:#f7e3a1;--ink:#0c2f42}*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;font:600 17px/1.4 "Segoe UI Rounded","Segoe UI",system-ui,sans-serif;color:var(--ink)}
+body{background:linear-gradient(#8fd9f2 0 42%,var(--sea) 42%,var(--deep))}#home{height:100%;overflow:auto;display:grid;place-content:center;padding:32px;gap:18px;justify-items:stretch}
+h1{margin:0;font-size:46px;color:#fff;text-shadow:0 3px 0 var(--deep)}.b{display:block;width:min(560px,86vw);text-align:left;border:0;border-radius:14px;background:var(--sand);padding:18px 22px;font:inherit;color:inherit;box-shadow:0 5px 0 #c9a94f;cursor:pointer}.b:hover,.b:focus-visible{outline:4px solid #fff}.b:active{transform:translateY(4px);box-shadow:0 1px 0 #c9a94f}
+.b[disabled]{opacity:.55;cursor:default}.box{width:min(560px,86vw);background:#fff;border-radius:14px;padding:20px 24px;font-weight:500}.box ol{padding-left:22px;margin:10px 0}
+#game{position:fixed;inset:0;background:#000}#game ruffle-player{width:100%;height:100%;display:block}#game[hidden]{display:none}
+</style><div id="home"><h1>Pop Islands</h1><div id="list" style="display:grid;gap:16px"></div></div><div id="game" hidden></div>
+<script>window.RufflePlayer={config:{publicPath:'/app/ruffle/',autoplay:'on',unmuteOverlay:'hidden',splashScreen:false,letterbox:'on',scale:'showAll',quality:'best',contextMenu:'off',allowNetworking:'all',allowScriptAccess:true,openUrlMode:'deny',warnOnUnsupportedContent:false,maxExecutionDuration:30,logLevel:'warn',showSwfDownload:false,
+ urlRewriteRules:[[/^https?:\/\/(?!127\.0\.0\.1)([^/:]+)(?::\d+)?(\/.*)?$/i,location.origin+'/web/$1$2']]}};</script><script src="/app/ruffle/ruffle.js"></script>
+<script>
+const $=(i)=>document.getElementById(i),send=(t)=>fetch('/api/log',{method:'POST',body:t}).catch(()=>{});let player=null;
+for(const k of ['warn','error']){const o=console[k].bind(console);let n=0;console[k]=(...a)=>{o(...a);if(n++<300)send(k+': '+a.map(String).join(' '))}}
+const local=(u)=>u.replace(/^https?:\/\//i,location.origin+'/web/');
+async function play(g){
+  await fetch('/api/start?id='+encodeURIComponent(g.id));let run=(g.run||'').trim().replace(/^"|"$/g,''),url=run.match(/https?:\/\/[^\s"]+/)?.[0]||run,vars={},base;
+  if(!/\.swf(\?|$)/i.test(url)){const t=await(await fetch(local(url))).text(),d=new DOMParser().parseFromString(t,'text/html'),p=(n)=>d.querySelector(`param[name="${n}" i]`)?.getAttribute('value'),e=d.querySelector('embed');   /* a page around the game: take the movie and what it is told */
+    const m=p('movie')||e?.getAttribute('src')||t.match(/["']([^"']+\.swf[^"']*)["']/i)?.[1];const f=p('flashvars')||e?.getAttribute('flashvars');if(f)vars=Object.fromEntries(new URLSearchParams(f));if(m){base=new URL('.',url).href;url=new URL(m,url).href}else{send('no movie in the page: '+t.slice(0,1500));return}}
+  const q=url.indexOf('?');if(q>0)vars={...Object.fromEntries(new URLSearchParams(url.slice(q+1))),...vars};base=base||new URL('.',url).href;send('play '+url+' '+JSON.stringify(vars));
+  player=window.RufflePlayer.newest().createPlayer();$('game').replaceChildren(player);$('game').hidden=false;$('home').style.display='none';await player.ruffle().load({url:local(url),base:local(base),parameters:vars});player.focus();
+}
+async function draw(){
+  const s=await(await fetch('/api/state')).json(),l=$('list');l.replaceChildren();const box=(h)=>{const d=document.createElement('div');d.className='box';d.innerHTML=h;l.append(d)},b=(t,f,off)=>{const x=document.createElement('button');x.className='b';x.textContent=t;x.disabled=!!off;x.onclick=f;l.append(x)};
+  if(s.problem==='flashpoint')box('The islands are read from Flashpoint, which is not on this PC yet.<ol><li>Install Flashpoint Infinity from flashpointarchive.org.</li><li>In it, search for Poptropica, download it and press Play once.</li><li>Come back here.</li></ol>');
+  else if(s.problem==='game')box('Flashpoint is here, but Poptropica is not downloaded in it yet. Search for Poptropica in Flashpoint, download it and press Play once.');
+  for(const g of s.games)b(g.title+(g.here?'':' (not downloaded)'),()=>play(g),!g.here);if(s.problem)b('Look again',draw);
+}
+addEventListener('keydown',(e)=>{if(e.key==='F11'||(e.altKey&&e.key==='Enter')){e.preventDefault();document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}});draw();
+</script></html>
