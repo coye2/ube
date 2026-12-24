@@ -1,4 +1,4 @@
-// Pop Islands' own small web server, only for this PC (127.0.0.1). The first time it fetches the old islands from Flashpoint Archive (one zip), checks them,
+// Poptropica Islands' own small web server, only for this PC (127.0.0.1). The first time it fetches the old islands from Flashpoint Archive (one zip), checks them,
 // and then answers for www.poptropica.com out of that zip; nothing is unpacked or changed. Usage: node server.mjs [--data DIR] [--pack FILE] [--port N] [--no-window]
 import http from 'node:http'; import https from 'node:https'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import os from 'node:os'; import crypto from 'node:crypto'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url'; import './fix.js'; import './site.js';
 const here = path.dirname(fileURLToPath(import.meta.url)), opt = (n, d) => { const k = process.argv.indexOf(n); return k > 0 ? process.argv[k + 1] : d; }, PORT = +opt('--port', 47625);

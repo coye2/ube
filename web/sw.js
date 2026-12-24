@@ -1,15 +1,28 @@
-/* Pop Islands on a phone: what the PC version's small server does, here in a service worker. The islands lie in IndexedDB, packed as they came; nothing of them is on the web server. */
+/* Poptropica Islands on a phone: what the PC version's small server does, here in a service worker. The game's files come one by one from the Internet Archive's copy when a scene first
+   asks for them, are checked against files.txt (name, size, checksum) and then stay in IndexedDB. Nothing of the game is on this app's own web server. */
 importScripts('/app/fix.js', '/app/site.js'); const { program, type, nameOf } = PopSite, SHELL = 'pop-__BUILD__', FILES = __FILES__;
 addEventListener('install', (e) => { skipWaiting(); e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); });
 addEventListener('activate', (e) => e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== SHELL) await caches.delete(k); await clients.claim(); })()));
 let base = null; const db = () => base ??= new Promise((ok, no) => { const r = indexedDB.open('pop', 1); r.onupgradeneeded = () => { r.result.createObjectStore('files'); r.result.createObjectStore('about'); }; r.onsuccess = () => { r.result.onclose = r.result.onversionchange = () => { r.result.close(); base = null; }; ok(r.result); }; r.onerror = () => { base = null; no(r.error); }; });
 const read = async (n) => { const d = await db(); return new Promise((ok, no) => { const r = d.transaction('files').objectStore('files').get(n); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
 const unpack = async (b, how) => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
+const SOURCE = 'https://archive.org/download/poptropica-gamezips/AS2/83e1b5e7-4282-4bbd-868e-dcfa965e4abf.zip/content%2Fwww.poptropica.com%2F'; let near = '', index = null; const coming = new Map();
+const list = () => index ??= (async () => { const r = (await (await caches.open(SHELL)).match('/app/files.txt')) || await fetch('/app/files.txt'), m = new Map(); for (const l of (await r.text()).split('\n')) { const [n, size, sum] = l.split('\t'); m.set(n.toLowerCase(), { n, size: +size, sum: parseInt(sum, 16) }); } return m; })().catch((e) => { index = null; throw e; });
+const T = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? n >>> 1 ^ 0xedb88320 : n >>> 1; return n >>> 0; }), sumOf = (b) => { let c = ~0; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ c >>> 8; return ~c >>> 0; };
+async function bring(name) {
+  const f = (await list()).get(name); if (!f) return null;
+  for (let k = 0; ; k++) try {
+    const r = await fetch((k < 2 && near || SOURCE) + encodeURIComponent(f.n), { credentials: 'omit' }); if (!r.ok) throw Error('answer ' + r.status); const b = new Uint8Array(await r.arrayBuffer()); if (b.length !== f.size || sumOf(b) !== f.sum) throw Error('not the right file');
+    if (!near) { const at = r.url.lastIndexOf('content%2Fwww.poptropica.com%2F'); if (at > 0) near = r.url.slice(0, at + 31); }       /* the machine that has it: the next ones without a detour */
+    const d = await db(); await new Promise((ok) => { const t = d.transaction('files', 'readwrite'); t.objectStore('files').put({ packed: false, data: b.buffer }, name); t.oncomplete = t.onerror = t.onabort = ok; }); return { packed: false, data: b.buffer };
+  } catch (e) { near = ''; if (k >= 4) throw e; await new Promise((ok) => setTimeout(ok, 500 * 2 ** k)); }
+}
+const have = async (name) => (await read(name)) || (coming.get(name) ?? (() => { const p = bring(name).finally(() => coming.delete(name)); coming.set(name, p); return p; })());
 async function movie(name, b) {
   const kind = String.fromCharCode(b[0], b[1], b[2]); if (kind !== 'CWS' && kind !== 'FWS') return b; const d = kind === 'CWS' ? await unpack(b.subarray(8), 'deflate') : b.subarray(8); let x = PopFix.layers(d); if (name === 'framework.swf') x = PopFix.scenes(x || d); return x ? PopFix.whole(b, x) : b;
 }
 async function answer(req, u) {
-  const name = nameOf(u.pathname); if (name === 'index.php') return Response.redirect('/base.php', 302); const f = await read(name); if (!f) return new Response('', { status: 404 }); let b = f.packed ? await unpack(f.data, 'deflate-raw') : new Uint8Array(f.data); const say = (t, body) => new Response(body, { headers: { 'content-type': t } });
+  const name = nameOf(u.pathname); if (name === 'index.php') return Response.redirect('/base.php', 302); const f = await have(name); if (!f) return new Response('', { status: 404 }); let b = f.packed ? await unpack(f.data, 'deflate-raw') : new Uint8Array(f.data); const say = (t, body) => new Response(body, { headers: { 'content-type': t } });
   if (!name.endsWith('.php')) { if (name.endsWith('.swf')) try { b = await movie(name, b); } catch {} return say(type(name), b); }
   const post = req.method === 'POST' ? Object.fromEntries(new URLSearchParams(await req.text())) : null, p = program(name, new TextDecoder().decode(b), Object.fromEntries(u.searchParams), post); return say(p.type, p.text);
 }

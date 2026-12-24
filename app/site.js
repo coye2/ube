@@ -9,6 +9,6 @@ globalThis.PopSite = (() => {
     if (name === 'list_redeemable_items.php') { const cards = [...text.matchAll(/'id' => '(\d+)'[^\n]*\n\s*'price' => '(\d+)'/g)].map((m) => ({ id: m[1], price: m[2] })), o = {}; for (const c of String((post || q).cats || '').split('|')) o[encodeURIComponent(c)] = c === '2001' ? cards : []; return { type: TEXT, text: 'items_info=' + JSON.stringify(o) }; }
     return { type: TEXT, text };
   }
-  const TYPE = { swf: 'application/x-shockwave-flash', html: HTML, js: 'text/javascript', wasm: 'application/wasm', xml: 'text/xml', txt: TEXT, php: TEXT, mp3: 'audio/mpeg', png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', flv: 'video/x-flv', json: 'application/json', css: 'text/css', ico: 'image/x-icon', ttf: 'font/ttf', webmanifest: 'application/manifest+json' };
+  const TYPE = { swf: 'application/x-shockwave-flash', html: HTML, js: 'text/javascript', wasm: 'application/wasm', xml: 'text/xml', txt: TEXT, php: TEXT, mp3: 'audio/mpeg', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', flv: 'video/x-flv', json: 'application/json', css: 'text/css', ico: 'image/x-icon', ttf: 'font/ttf', webmanifest: 'application/manifest+json' };
   return { program, type: (n) => TYPE[/\.(\w+)$/.exec(n)?.[1].toLowerCase()] || 'application/octet-stream', nameOf: (p) => decodeURIComponent(p).replace(/\/{2,}/g, '/').slice(1).toLowerCase(), ROOT: 'www.poptropica.com/' };
 })();
