@@ -7,12 +7,14 @@ window.RufflePlayer = { config: { publicPath: '/app/ruffle/', polyfills: false, 
    the movie keeps its own measurements, the browser scales it by k, and Ruffle is told of k times as many pixels, so it stays sharp. */
 let k = 1; const real = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio'), ratio = () => real.get.call(window); Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => PHONE ? Math.min(ratio() * k, 1.7) : ratio() * k });
 const movies = () => [...document.querySelectorAll('pop-movie')].filter((m) => !m.hidden);
-let zoom = false; try { zoom = localStorage.getItem('popZoom') === '1'; } catch {}
-window.popZoom = (on) => { zoom = on; localStorage.setItem('popZoom', on ? '1' : '0'); layout(); }; const inScene = (l) => l.length === 1 && l[0].width === 1010;   /* zoom: only the scene itself (640 x 480 of the frame), larger */
+/* wide: the game itself shows more of the island, as wide as the screen (see widening in fix.js). Off: the old blue frame, with its travel, friends and home buttons */
+let wide = true; try { wide = localStorage.getItem('popWide') !== '0'; } catch {}
+window.popWideFor = () => { const r = PHONE ? Math.max(innerWidth, innerHeight) / Math.min(innerWidth, innerHeight) : innerWidth / innerHeight; return wide && r > 1.38 ? Math.min(1120, Math.round(480 * r)) : 0; };
+window.popWide = (on = !wide) => { localStorage.setItem('popWide', on ? '1' : '0'); location.reload(); };
 function layout() {
-  const l = movies(); if (!l.length) return; const w = Math.max(...l.map((m) => m.width)), h = l.reduce((a, m) => a + m.height, 0), near = zoom && inScene(l); k = (near ? Math.min(innerWidth / 640, innerHeight / 480) : Math.min(innerWidth / w, innerHeight / h)) || 1; let y = near ? innerHeight / 2 - 342 * k : (innerHeight - h * k) / 2;
-  for (const m of l) { m.style.cssText = `position:absolute;display:block;overflow:hidden;transform-origin:0 0;width:${m.width}px;height:${m.height}px;left:${near ? innerWidth / 2 - 505 * k : (innerWidth - m.width * k) / 2}px;top:${y}px;transform:scale(${k});clip-path:${near ? 'inset(100px 183px 61px 183px round 8px)' : 'none'}`; y += m.height * k; }
-  parent !== window && parent.scene?.(inScene(l), zoom);
+  const l = movies(); if (!l.length) return; const w = Math.max(...l.map((m) => m.width)), h = l.reduce((a, m) => a + m.height, 0); k = Math.min(innerWidth / w, innerHeight / h) || 1; let y = (innerHeight - h * k) / 2;
+  for (const m of l) { m.style.cssText = `position:absolute;display:block;overflow:hidden;transform-origin:0 0;width:${m.width}px;height:${m.height}px;left:${(innerWidth - m.width * k) / 2}px;top:${y}px;transform:scale(${k})`; y += m.height * k; }
+  if (parent !== window) parent.scene?.(l.length === 1 && l[0].src === '/framework.swf', wide);
 }
 /* where a finger or the mouse is on a scaled picture: browsers differ, so it is worked out here */
 for (const [name, side, at] of [['offsetX', 'left', 'clientX'], ['offsetY', 'top', 'clientY']]) { const old = Object.getOwnPropertyDescriptor(MouseEvent.prototype, name).get; Object.defineProperty(MouseEvent.prototype, name, { configurable: true, get() { const t = this.target; return t instanceof HTMLCanvasElement ? (this[at] - t.getBoundingClientRect()[side]) / k : old.call(this); } }); }
@@ -22,6 +24,7 @@ class Movie extends HTMLElement {
   get src() { return this.getAttribute('src') || ''; } set src(v) { this.setAttribute('src', v); this.start(); }
   connectedCallback() { layout(); if (this.src && !this.player) this.start(); } disconnectedCallback() { this.player?.remove(); this.player = null; layout(); }
   async start() {
+    if (this.src === '/framework.swf' && this.width === 1010 ) { const w = popWideFor(); if (w) { const f = new URLSearchParams(this.getAttribute('flashvars')); f.set('state', 'return_user_advertisement_1'); f.set('popWide', w); this.setAttribute('flashvars', f); this.setAttribute('height', 480); this.setAttribute('width', w); } }
     if (!this.isConnected) return; this.player?.remove(); if (!window.RufflePlayer.newest) await new Promise((r) => addEventListener('load', r, { once: true })); const p = this.player = window.RufflePlayer.newest().createPlayer(); p.style.cssText = 'display:block;width:100%;height:100%'; this.append(p); layout();
     await p.ruffle().load({ url: new URL(this.src, location.href).href, base: location.origin + '/', parameters: Object.fromEntries(new URLSearchParams(this.getAttribute('flashvars') || '')), scale: 'noScale', salign: 'TL', backgroundColor: '#139FFD', wmode: 'opaque', allowScriptAccess: true, menu: false, letterbox: 'off' }); if (this.id === 'game') p.focus();
   }
@@ -30,7 +33,7 @@ class Movie extends HTMLElement {
 customElements.define('pop-movie', Movie); new MutationObserver(layout).observe(document, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 /* "a new user deletes all save data": only worth asking when there is an earlier player */
 { const old = Object.keys(localStorage).some((n) => /\/\/Char$/.test(n) && atob(localStorage[n]).includes('flashpointReady')), ask = window.confirm; window.confirm = (t) => !old && /^Creating a new user/.test(t) ? true : ask.call(window, t); }
-addEventListener('keydown', (e) => { if (e.key === 'F11' || (e.altKey && e.key === 'Enter')) e.stopPropagation(); if (parent !== window) parent.keys?.(e); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'F10') { e.preventDefault(); e.stopPropagation(); popWide(); } if (e.key === 'F11' || (e.altKey && e.key === 'Enter')) e.stopPropagation(); if (parent !== window) parent.keys?.(e); }, true);
 /* how fast it runs, for the notes: once per scene, 20 seconds in. Numbers only: loading time, pictures a second, working time per picture, graphics chip */
 { const born = performance.now(), T = []; let ready = 0, raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { const a = performance.now(); f(t); if (ready) T.push(performance.now() - a); });
   const say = console.log.bind(console); console.log = (...a) => { say(...a); if (!ready && /gameplay frame 26/.test(String(a[0]))) { ready = performance.now(); setTimeout(() => { let gpu = ''; try { const g = document.createElement('canvas').getContext('webgl'), x = g.getExtension('WEBGL_debug_renderer_info'); gpu = g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); g.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}

@@ -14,7 +14,27 @@ globalThis.PopFix = (() => {
     const plain = all(get('t'), get('u'), push(2), get('this'), push('popGetURL'), CALLM, POP), body = all(get('m'), NOT, jump(0x9d, send.length), send, plain), fn = all(op(0x9b, all([0], u16(3), enc.encode('u\0t\0m\0'), u16(body.length))), body), proto = all(get('MovieClip'), push('prototype'), GETM);
     return all(proto, push('popGetURL'), proto, push('getURL'), GETM, SETM, proto, push('getURL'), fn, SETM, push(1, 'popGetURL,getURL'), proto, push(3, 'ASSetPropFlags'), CALLF, POP, [0]);
   }
-  function scenes(d) { let at = start(d); const h = at16(d, at); if (h >> 6 === 69) at += 2 + (h & 63); const c = sending(); return all(d.subarray(0, at), u16(12 << 6 | 63), u32(c.length), c, d.subarray(at)); }
+  /* Wide screens: the game has a mode without the blue frame (once for its ad scenes, 776 wide), and its camera follows one number, gameplayWidth. The page asks for that mode and says how wide the
+     screen is (popWide). This puts the number in before the game starts, and then, every picture: a room narrower than the screen stays whole and centred, the buttons sit at the right edge, popups in the middle.
+     Written in a tiny language: v = a value (number, 'path.to.it' or [operator, a, b]), put = path = value, when = if, mine = local variable. */
+  function widening() {
+    const op = (c, a) => a ? all([c], u16(a.length), a) : Uint8Array.of(c), lit = (x) => op(0x96, typeof x === 'number' ? all([7], u32(x)) : all([0], enc.encode(x), [0])), OP = { '+': 0x47, '-': 0x0b, '/': 0x0d, '<': 0x48, '==': 0x49, num: 0x4a, not: 0x12 };
+    const v = (x) => Array.isArray(x) ? all(...x.slice(1).map(v), op(OP[x[0]])) : typeof x === 'number' ? lit(x) : x.split('.').reduce((c, n, i) => i ? all(c, lit(/^\d+$/.test(n) ? +n : n), op(0x4e)) : all(lit(n), op(0x1c)), new Uint8Array(0));
+    const put = (path, x) => { const at = path.lastIndexOf('.'); return all(v(path.slice(0, at)), lit(path.slice(at + 1)), v(x), op(0x4f)); }, mine = (n, x) => all(lit(n), v(x), op(0x3c)), when = (c, ...l) => { const b = all(...l); return all(v(c), op(0x12), op(0x9d, u16(b.length)), b); };
+    const M = 'com.poptropica.models.', every = all(mine('g', M + 'PopModelConst.gameplayMC'), when('g.navBar',
+      mine('W', ['num', '_root.popWide']), mine('r', ['-', 'g.camera.scene.rightLimit', 'g.camera.scene.leftLimit']), mine('c', 'W'), when(['<', 'r', 'W'], mine('c', 'r')), when(['<', 'c', 640], mine('c', 640)), when(['not', 'r'], when(['==', 'g._currentframe', 26], mine('c', 640))),
+      put(M + 'PopModelConst.gameplayWidth', 'c'), put('g._x', ['/', ['-', 'W', 'c'], 2]), mine('d', ['-', 'c', 640]), mine('h', ['/', 'd', 2]), when(['not', 'g.popD'], put('g.popD', 0)),
+      when(['not', ['==', 'g.popD', 'd']], ...['btnMap', 'btnWardrobe', 'btnInventory', 'wardrobeDim', 'wardrobeSelect', 'roomName', 'savingGame'].map((n) => put(`g.navBar.${n}._x`, ['+', `g.navBar.${n}._x`, ['-', 'd', 'g.popD']])),
+        ...['menu', 'gameMenu', 'note', 'info'].map((n) => put(`g.${n}._x`, ['+', `g.${n}._x`, ['-', 'd', 'g.popD']])), put('g.takeClick._width', 'c'), put('g.takeClick._x', ['/', 'c', 2]), put('g.navBar.grappleHit._width', 'c'), put('g.navBar.grappleHit._x', ['/', 'c', 2]), put('g.popD', 'd')),
+      ...['popupClip', 'popupClip2', 'popupBack', 'popupClose', 'mcUnpauseLayer'].map((n) => when(`g.${n}`, put(`g.${n}._x`, 'h'))), put('g.popupBack.bg._x', ['-', 0, 'h']), put('g.popupBack.bg._width', 'c')));
+    const each = all(op(0x9b, all([0], u16(0), u16(every.length))), every);
+    return all(when('_root.popWide', put(M + 'PopAppStates.state_gameplay_dimensions.2.width', ['num', '_root.popWide']), lit(-7), lit('popWidth'), lit(2), v('_root'), lit('createEmptyMovieClip'), op(0x52), op(0x17), v('_root.popWidth'), lit('onEnterFrame'), each, op(0x4f)), [0]);
+  }
+  const action = (c) => all(u16(12 << 6 | 63), u32(c.length), c);
+  function scenes(d) {
+    let at = start(d); const h = at16(d, at); if (h >> 6 === 69) at += 2 + (h & 63); let last = -1; for (let p = at; p < d.length;) { const t = tag(d, p); if (t.c === 12) last = p; p = t.e; }
+    return last < 0 ? all(d.subarray(0, at), action(sending()), d.subarray(at)) : all(d.subarray(0, at), action(sending()), d.subarray(at, last), action(widening()), d.subarray(last));
+  }
   /* 2. Old Flash marked nearly every see-through shape as a "layer" and drew shadows with "multiply". Ruffle draws each of them into a picture as large as the whole
      scene, hundreds at once: gigabytes, and slow. For a single shape a layer looks the same as none, and a one-colour multiply is a see-through dark shape. Real groups stay. */
   function bits(d, p) { let at = p * 8; return { u(n) { let v = 0; for (; n--; at++) v = v * 2 + (d[at >> 3] >> (7 - (at & 7)) & 1); return v; }, s(n) { const v = this.u(n); return n && v >= 2 ** (n - 1) ? v - 2 ** n : v; }, end: () => Math.ceil(at / 8) }; }
