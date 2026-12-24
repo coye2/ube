@@ -1,3 +1,0 @@
-only
-btec (Bonus05/players|Bonus03/avatars|A02L01_ruinforest/(avatars|fairies))\.trj$
-files (avatars|players|fairies|gloves)\.trj$

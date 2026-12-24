@@ -2,6 +2,7 @@
  * (1) Files. A level's folder holds only its own heroes' models, and its FileList.txt names what to load. The disc's file table is extended in memory: every level
  *     gets the missing heroes' files (read from the levels that have them) and a longer FileList.txt. The disc image itself is never touched.
  *     Each animation library (.tkl) carries a name, and models name the library they belong to; the added ones get names of their own.
+ *     (The game itself fetches <group>.trj, not the single files; the name in the packed models is in clear, see GROUP.)
  * (2) Objects. The level creates its objects by class name (7f0c521c); magma_create answers for heroes with the chosen ones and adds more.
  * What is known about the game's code: HANDOFF.md, "four players and character select". */
 #include "runtime.h"
@@ -13,36 +14,39 @@ int heroes_on, heroes_pick[4] = { -1, -1, -1, -1 };
 static const char *const CLASS[6] = { "ADanny", "ABob", "ATimmy", "ASam", "ASandy", "APatrick" };   /* the numbers of gxa.c and icons/people.txt */
 #define VBASE 0x60000000u
 #define SLOT 0x100000u
-/* a group = one animation library, its textures and its models; `has`: the level needs nothing when it holds this file */
+/* a group = one animation library (.tkl), its textures (.ttl), its models (.trb), and the packed file the game really loads (.trj: textures and models in one).
+ * `as` has as many letters as `lib`: the name is changed in place, inside the packed data too. `has`: the level needs nothing when it holds this file. */
 static const struct { int hero; const char *has, *dir, *lib, *as, *models[4]; } GROUP[] = {
-  { 5, "patrick.trb", "Bonus05", "players", "hropat", { "patrick.trb" } },
-  { 2, "timmy.trb", "Bonus03", "avatars", "hrotim", { "timmy.trb" } },
-  { 2, "cosmo.trb", "Bonus03", "fairies", "hrofai", { "cosmo.trb", "prop_cmallet.trb", "wanda.trb" } },
-  { 4, "sandy.trb", "A02L02_vegtown", "avatars", "hrosan", { "sandy.trb", "sandy_diving.trb" } },
-  { 4, "sandy_glove_l.trb", "A02L02_vegtown", "sandygloves", "hrosgl", { "sandy_glove_l.trb", "sandy_glove_r.trb" } },
-  { 3, "samantha.trb", "Bonus01", "avatars", "hrosam", { "samantha.trb" } } };
+  { 5, "patrick.trb", "Bonus05", "players", "heropat", { "patrick.trb" } },
+  { 2, "timmy.trb", "Bonus03", "avatars", "herotim", { "timmy.trb" } },
+  { 2, "cosmo.trb", "A02L01_ruinforest", "fairies", "herofai", { "cosmo.trb", "prop_cmallet.trb", "wanda.trb" } },
+  { 4, "sandy.trb", "A02L02_vegtown", "avatars", "herosan", { "sandy.trb", "sandy_diving.trb" } },
+  { 4, "sandy_glove_l.trb", "A02L02_vegtown", "sandygloves", "herosgloves", { "sandy_glove_l.trb", "sandy_glove_r.trb" } },
+  { 3, "samantha.trb", "A02L01_ruinforest", "avatars", "herosam", { "samantha.trb" } } };
 enum { NGROUP = sizeof GROUP / sizeof *GROUP };
 
 typedef struct { const char *name; int dir; uint32_t off, size, next; } Node;
 static Node *nodes; static uint32_t nnodes; static char *names;
-static struct { uint32_t off, size; const char *as; uint8_t *text, *data; } vf[256]; static uint32_t nvf; static Disc *from;
+static struct { uint32_t off, size; const char *as, *was; uint8_t *text, *data; } vf[256]; static uint32_t nvf; static Disc *from;
 static uint32_t be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static void put(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
 static int same(const char *a, const char *b) { while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) { a++; b++; } return !*a && !*b; }
 static uint32_t child(uint32_t dir, const char *name) { for (uint32_t k = dir + 1; k < nodes[dir].next; k = nodes[k].dir ? nodes[k].next : k + 1) if (same(nodes[k].name, name)) return k; return 0; }
-static uint32_t virt(uint32_t off, uint32_t size, const char *as, uint8_t *text) {        /* one file served from here: a disc file with its library renamed, or a text */
+static uint32_t virt(uint32_t off, uint32_t size, const char *was, const char *as, uint8_t *text) {        /* one file served from here: a disc file with its library renamed, or a text */
   if (!text) for (uint32_t k = 0; k < nvf; k++) if (vf[k].off == off && !vf[k].text) return VBASE + k * SLOT;
   if (nvf == 256 || size > SLOT) return 0;
-  vf[nvf].off = off; vf[nvf].size = size; vf[nvf].as = as; vf[nvf].text = text; return VBASE + nvf++ * SLOT;
+  vf[nvf].off = off; vf[nvf].size = size; vf[nvf].as = as; vf[nvf].was = was; vf[nvf].text = text; return VBASE + nvf++ * SLOT;
 }
 int heroes_read(uint64_t off, uint32_t len, uint8_t *dst) {
   if (off < VBASE || off >= VBASE + (uint64_t)nvf * SLOT) return 0; const uint32_t k = (uint32_t)(off - VBASE) / SLOT, at = (uint32_t)(off - VBASE) % SLOT;
   if (!vf[k].data) {
     if (vf[k].text) vf[k].data = vf[k].text;
     else {
-      const uint32_t n = vf[k].size; uint8_t *b = calloc(1, n + 64); if (!b) return 0; disc_read(from, vf[k].off, n, b); char lib[12] = ""; strncpy(lib, vf[k].as, 11);
-      if (n > 24 && !memcmp(b, "LKPT", 4)) memcpy(b + 12, lib, 12);                                             /* the library itself */
-      else if (n > 0x60 && !memcmp(b + 0x2c, "TCES", 4)) for (uint32_t p = 0x34; p + 28 < n && p < 0x80; p += 4) if (!memcmp(b + p, "LDMT", 4)) { memcpy(b + p + 16, lib, 12); break; }   /* a model */
+      const uint32_t n = vf[k].size; uint8_t *b = calloc(1, n + 64); if (!b) return 0; disc_read(from, vf[k].off, n, b); const char *w = vf[k].was, *a = vf[k].as; const uint32_t l = (uint32_t)strlen(a); int hits = 0;
+      if (!memcmp(b, "LKPT", 4)) { memcpy(b + 12, a, l); hits++; }                                                /* the library itself */
+      else for (uint32_t p = 0; p + 80 < n; p += 4 * !memcmp(b + p, "LDMT", 4) + 1) if (!memcmp(b + p, "LDMT", 4))   /* models: the name follows close behind, packed (as a run of plain letters) or not */
+        for (uint32_t q = p + 4; q < p + 24; q++) { uint32_t m = 0; while (m < l && tolower(b[q + m]) == w[m]) m++; if (m == l) { memcpy(b + q, a, l); hits++; break; } }
+      fprintf(stderr, "heroes: %s.%s loaded, name changed %d times\n", a, !memcmp(b, "LKPT", 4) ? "tkl" : "pack", hits);
       vf[k].data = b;
     }
   }
@@ -58,15 +62,16 @@ static void extend(uint32_t dir, uint32_t list, uint32_t *loff, uint32_t *lsize,
     int wanted = 0; for (int k = 0; k < 4; k++) wanted |= heroes_pick[k] == GROUP[g].hero; if (!wanted) continue;
     const uint32_t data = child(0, "Data"), src = data ? child(data, GROUP[g].dir) : 0; if (!src || child(dir, GROUP[g].has)) continue;
     char lib[2][40]; snprintf(lib[0], 40, "%s.tkl", GROUP[g].lib); snprintf(lib[1], 40, "%s.ttl", GROUP[g].lib); const uint32_t tk = child(src, lib[0]), tt = child(src, lib[1]); if (!tk || !tt) continue;
-    static const char *const ext[2] = { ".tkl", ".ttl" };
-    for (int e = 0; e < 2; e++) { char as[40]; snprintf(as, 40, "%s%s", GROUP[g].as, ext[e]); const Node *s = &nodes[e ? tt : tk]; if (write) emit(0, as, e ? s->off : virt(s->off, s->size, GROUP[g].as, NULL), s->size); else { strcat(add, as); strcat(add, "\r\n"); } }
-    for (int m = 0; m < 4 && GROUP[g].models[m]; m++) { const uint32_t f = child(src, GROUP[g].models[m]); if (!f || child(dir, GROUP[g].models[m])) continue; if (write) emit(0, GROUP[g].models[m], virt(nodes[f].off, nodes[f].size, GROUP[g].as, NULL), nodes[f].size); else { strcat(add, GROUP[g].models[m]); strcat(add, "\r\n"); } }
+    static const char *const ext[2] = { ".tkl", ".ttl" }; char pk[40], pas[40]; snprintf(pk, 40, "%s.trj", GROUP[g].lib); snprintf(pas, 40, "%s.trj", GROUP[g].as); const uint32_t tj = child(src, pk); if (!tj) continue;
+    if (write) emit(0, pas, virt(nodes[tj].off, nodes[tj].size, GROUP[g].lib, GROUP[g].as, NULL), nodes[tj].size);
+    for (int e = 0; e < 2; e++) { char as[40]; snprintf(as, 40, "%s%s", GROUP[g].as, ext[e]); const Node *s = &nodes[e ? tt : tk]; if (write) emit(0, as, e ? s->off : virt(s->off, s->size, GROUP[g].lib, GROUP[g].as, NULL), s->size); else { strcat(add, as); strcat(add, "\r\n"); } }
+    for (int m = 0; m < 4 && GROUP[g].models[m]; m++) { const uint32_t f = child(src, GROUP[g].models[m]); if (!f || child(dir, GROUP[g].models[m])) continue; if (write) emit(0, GROUP[g].models[m], virt(nodes[f].off, nodes[f].size, GROUP[g].lib, GROUP[g].as, NULL), nodes[f].size); else { strcat(add, GROUP[g].models[m]); strcat(add, "\r\n"); } }
   }
   if (write || !add[0]) return;
   const uint32_t n = nodes[list].size, l = (uint32_t)strlen(add); uint8_t *t = calloc(1, n + l + 4); if (!t) return; disc_read(from, nodes[list].off, n, t);
   uint32_t e = n; while (e && (t[e - 1] == 0 || t[e - 1] == '\n' || t[e - 1] == '\r' || t[e - 1] == ' ')) e--; const int crlf = memchr(t, '\r', n) != NULL; if (crlf) t[e++] = '\r'; t[e++] = '\n';
   for (const char *p = add; *p; p++) if (*p != '\r' || crlf) t[e++] = (uint8_t)*p;
-  const uint32_t v = virt(0, e, NULL, t); if (v) { *loff = v; *lsize = e; }
+  const uint32_t v = virt(0, e, NULL, NULL, t); if (v) { *loff = v; *lsize = e; }
 }
 static void walk(uint32_t i, uint32_t parent) {
   const uint32_t me = emit(1, nodes[i].name, parent, 0), data = child(0, "Data"); const int level = i && data && i > data && i < nodes[data].next && nodes[i].name[0] == 'A' && nodes[i].name[1] == '0' && child(i, "FileList.txt");
