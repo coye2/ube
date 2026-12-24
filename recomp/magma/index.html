@@ -54,7 +54,7 @@ let pc,dc,ws,timer,joined=false,rtt=0,seq=0,frozen=false,lastPong=0,test={};
 const say=(t)=>{$('say').textContent=t};
 const code=new URLSearchParams(location.search).get('c')||'';$('code').value=code.toUpperCase().slice(0,6);
 $('code').oninput=()=>{$('code').value=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'')};
-const XBOX=/Xbox/i.test(navigator.userAgent);
+const XBOX=/Xbox/i.test(navigator.userAgent);if(XBOX){addEventListener('gamepadconnected',()=>{});const ask=()=>{try{navigator.getGamepads()}catch{}};ask();setInterval(ask,250)}
 if(XBOX)document.addEventListener('DOMContentLoaded',()=>{$('keys').textContent='On Xbox: if the controller only moves a cursor, hold the Menu button (three lines) and choose Use game controls. Start is Menu, View or a click of the right stick. A click of the left stick switches full screen.'});
 $('card').onsubmit=(e)=>{e.preventDefault();$('code').blur();if($('code').value.length===6)wide();join($('code').value)};
 function leave(t){clearInterval(timer);clearTimeout(join.late);joined=false;for(const x of[dc,pc,ws])try{x&&x.close()}catch{}pc=dc=ws=null;$('play').hidden=true;$('door').hidden=false;$('door').style.display='';$('go').disabled=false;$('tip').hidden=true;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});say(t||'')}
