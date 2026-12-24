@@ -80,7 +80,7 @@ async function offer(iceServers,sound,picture,sock){
   dc.onmessage=({data})=>{const b=new DataView(data);if(b.getUint8(0)===6)return tags(b);if(b.getUint8(0)===2){lastPong=performance.now();const ms=(lastPong|0)-b.getInt32(1);rtt=rtt?rtt*.8+ms*.2:ms;frozen=b.getUint8(5)===1}};
   pc.onconnectionstatechange=()=>{if(me===pc&&pc.connectionState==='failed')leave(joined?'The connection was lost.':'Your two networks would not connect directly. Try another Wi-Fi, or mobile data.')};
   join.late=setTimeout(()=>{if(me===pc&&!joined)leave('Connecting took too long. Try again.')},25000);
-  {const o=await pc.createOffer();o.sdp=o.sdp.replace(/(a=fmtp:\d+ minptime=10;useinbandfec=1)/g,'$1;stereo=1;sprop-stereo=1;maxaveragebitrate=256000');await pc.setLocalDescription(o)}await new Promise((ok)=>{if(pc.iceGatheringState==='complete')ok();pc.onicegatheringstatechange=()=>{if(me.iceGatheringState==='complete')ok()};setTimeout(ok,2000)});
+  {const o=await pc.createOffer();o.sdp=o.sdp.replace(/(a=fmtp:\d+ minptime=10;useinbandfec=1)/g,'$1;stereo=1;sprop-stereo=1;maxaveragebitrate=510000');await pc.setLocalDescription(o)}await new Promise((ok)=>{if(pc.iceGatheringState==='complete')ok();pc.onicegatheringstatechange=()=>{if(me.iceGatheringState==='complete')ok()};setTimeout(ok,2000)});
   if(sock===ws&&ws.readyState===1)ws.send('offer\n'+pc.localDescription.sdp);
 }
 function tags(b){
@@ -113,7 +113,7 @@ function start(){
   try{navigator.wakeLock?.request('screen').catch(()=>{})}catch{}let n=0,old=null;
   timer=setInterval(async()=>{
     if(dc?.readyState!=='open')return;const p=read(),b=new Uint8Array(11);seq=(seq+1)&0xffff;b.set([1,seq>>8,seq&255,p.b>>8,p.b&255,...p.s]);dc.send(b);
-    if(n%90===0){const t=new TextEncoder().encode($('name').value.trim().slice(0,16)),m=new Uint8Array(9+t.length);m[0]=5;m.set(mine(),1);m.set(t,9);dc.send(m)}
+    if(n%90===0){const t=new TextEncoder().encode($('name').value.trim().slice(0,16)),m=new Uint8Array(9+t.length);m[0]=5;m.set(mine(),1);m.set(t,9);dc.send(m);const c=navigator.connection?.type==='cellular'?60:matchMedia('(pointer:coarse)').matches&&!XBOX?120:200;dc.send(new Uint8Array([7,c>>8,c&255]))}
     if(n++%30===0){const t=new DataView(new ArrayBuffer(7));t.setUint8(0,2);t.setInt32(1,performance.now()|0);t.setUint16(5,Math.min(9999,Math.round(rtt)));dc.send(t.buffer);
       if(performance.now()-lastPong>6000)return leave('The connection was lost.');
       $('note').hidden=!frozen;$('note').textContent=frozen?'Your friend opened the menu':'';

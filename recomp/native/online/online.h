@@ -31,6 +31,9 @@ ONLINE_API int online_join(const char *server, int secure, const char *code);
 ONLINE_API int online_picture(const uint8_t **rgba, uint32_t *w, uint32_t *h);   /* 1 = a new picture, valid until the next call */
 ONLINE_API uint32_t online_sound(int16_t *lr, uint32_t max);              /* sound that has arrived since: frames at 48 kHz */
 ONLINE_API void online_send_pad(const uint32_t pad[7]);
+ONLINE_API void online_size(uint32_t *w, uint32_t *h);                    /* the largest picture worth handing over */
+ONLINE_API void online_how(char *text, int n);                             /* what packs and unpacks the picture on this PC */
+ONLINE_API int online_check(char *text, int n);                            /* tries both out, 1 = fine */
 #ifdef __cplusplus
 }
 #endif
