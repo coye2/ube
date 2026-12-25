@@ -10,6 +10,9 @@
     let b; if (typeof x === 'number') { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, x); b = '\0' + text.decode(d.buffer).replace(/[\s\S]/g, (c, i) => String.fromCharCode(d.getUint8(i))); } else b = '\x02' + String.fromCharCode(x.length >> 8, x.length & 255) + x;
     const f = find(s, name); s = f ? s.slice(0, f[0]) + b + s.slice(f[0] + f[1]) : s + String.fromCharCode(0, name.length) + name + b + '\0'; const n = s.length - 6; return s.slice(0, 2) + String.fromCharCode(n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255) + s.slice(6);
   }
+  /* clothes that were taken out come off a saved character before the game reads it */
+  const GONE = ['overshirt', 'pants', 'facial', 'marks'], STAY = ["flamehoodie", "racerjacket", "lettermanjacket", "techjacket", "hoodie", "washeddenim", "stripedpants", "patchdenim", "olivecargos", "cuffedjeans"];
+  try { const k = key(); if (k) { let s = atob(localStorage.getItem(k)), n = 0, old = {}; try { old = JSON.parse(localStorage.getItem('popOld') || '{}'); } catch {} for (const g of GONE) { const v = read(s, g + 'Frame'); if (/^pi_/.test(v) && !STAY.includes(v.slice(3))) { s = write(s, g + 'Frame', g === 'overshirt' ? 'pi_flamehoodie' : g === 'pants' ? 'pi_washeddenim' : old[g + 'Frame'] ?? 1); n++; } } if (n) localStorage.setItem(k, btoa(s)); } } catch {}
   const css = document.createElement('style'); css.textContent = `
 #homeb,#wearb{position:fixed;left:6px;top:calc(50% - 54px);transform:translateY(-50%);width:42px;height:42px;border:0;border-radius:23px;background:#0b6fb8;opacity:.72;display:grid;place-items:center;z-index:5;padding:0}#homeb{top:calc(50% - 108px)}:is(#wearb,#homeb) svg{width:25px;height:25px;fill:#fff}
 #wear{position:fixed;inset:0;z-index:6;background:linear-gradient(#37b0f7,#caeefa);color:#0b3a5c;font:600 16px/1.3 ui-rounded,-apple-system,"Segoe UI",system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr auto;user-select:none;touch-action:pan-y}
