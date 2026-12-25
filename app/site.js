@@ -11,6 +11,6 @@ globalThis.PopSite = (() => {
   }
   const TYPE = { swf: 'application/x-shockwave-flash', html: HTML, js: 'text/javascript', wasm: 'application/wasm', xml: 'text/xml', txt: TEXT, php: TEXT, mp3: 'audio/mpeg', png: 'image/png', webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', flv: 'video/x-flv', json: 'application/json', css: 'text/css', ico: 'image/x-icon', ttf: 'font/ttf', webmanifest: 'application/manifest+json' };
   /* new clothes and hair (parts/) and our own island (island/): the game asks for them like for its old ones */
-  const own = (n) => { const m = /^avatarparts\/(\w+)\/(avatar_\1_pi_\w+\.swf)$/.exec(n); if (m) return `parts/${m[1]}/${m[2]}`; const s = /^scenes\/island(lastshow)\/(scene\w+\.swf)$/.exec(n); return s && `island/${s[1]}/${s[2].replace('scenemainstreet', 'sceneMainStreet')}`; };
+  const own = (n) => { const m = /^avatarparts\/(\w+)\/(avatar_\1_pi_\w+\.swf)$/.exec(n); if (m) return `parts/${m[1]}/${m[2]}`; const s = /^scenes\/island(lastshow)\/(scene\w+\.swf)$/.exec(n); return s && `island/${s[1]}/${s[2]}`; };
   return { program, own, type: (n) => TYPE[/\.(\w+)$/.exec(n)?.[1].toLowerCase()] || 'application/octet-stream', nameOf: (p) => decodeURIComponent(p).replace(/\/{2,}/g, '/').slice(1).toLowerCase(), ROOT: 'www.poptropica.com/' };
 })();
