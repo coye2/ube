@@ -80,7 +80,7 @@ globalThis.PopFix = (() => {
     const R = (n) => op(0x96, [4, n]), S = (n) => all(op(0x87, [n]), op(0x17)), G = (n) => all(str(n), op(0x1c)), M = (n) => all(str(n), op(0x4e)), SUB = op(0x0b), MUL = op(0x0c), DIV = op(0x0d), ADD = op(0x47), NOT = op(0x12), EQ = op(0x49), LESS = op(0x48), POP = op(0x17), jump = (c, by) => op(c, u16(by)), IF = 0x9d;
     const unless = (c, b) => all(c, jump(IF, b.length), b), call = (o, n, ...a) => all(...a.reverse(), int(a.length), o, str(n), op(0x52)), math = (n, x) => call(G('Math'), n, x), set = (n, x) => all(R(2), str(n), x, op(0x4f));
     const line = (w, c) => all(call(R(3), 'lineStyle', w, c, G('lineAlpha')), POP, call(R(3), 'moveTo', int(0), int(0)), POP, call(R(3), 'curveTo', R(10), R(11), R(4), R(5)), POP);
-    const SHOE = [4, -1, -12, 0]; const body = (arm) => {
+    const SHOE = [2, -1, -30, 0]; const body = (arm) => {
       const keys = [['delX', 4], ['delY', 5], ['popC', 7], ['popS', 6], ['popA', 8]], stop = all(op(0x96, [3]), op(0x3e)); let same = stop; for (const [n, r] of [...keys].reverse()) same = all(R(2), M(n), R(r), EQ, NOT, jump(IF, same.length), same);
       const turn = all(num(arm ? -Math.PI / 2 : Math.PI / 2), R(12), R(9), SUB, MUL, R(12), DIV, S(13), math('cos', R(13)), S(14), math('sin', R(13)), S(15), R(10), R(14), MUL, R(11), R(15), MUL, SUB, S(16), R(10), R(15), MUL, R(11), R(14), MUL, ADD, S(11), R(16), S(10));
       const plain = line(G('lineWidth'), R(7)), W = (n) => all(R(17), M(n)), curve = (w, c, al, x0, y0, cx, cy, x1, y1) => all(call(R(3), 'lineStyle', int(w), c, al), POP, call(R(3), 'moveTo', x0, y0), POP, call(R(3), 'curveTo', cx, cy, x1, y1), POP);
