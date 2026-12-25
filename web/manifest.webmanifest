@@ -1,2 +1,2 @@
-{ "name": "Poptropica Islands", "short_name": "Poptropica Islands", "start_url": "/", "scope": "/", "display": "fullscreen", "display_override": ["fullscreen", "standalone"], "orientation": "landscape", "background_color": "#139ffd", "theme_color": "#139ffd",
+{ "name": "Poptropica", "short_name": "Poptropica", "start_url": "/", "scope": "/", "display": "fullscreen", "display_override": ["fullscreen", "standalone"], "orientation": "landscape", "background_color": "#139ffd", "theme_color": "#139ffd",
   "icons": [{ "src": "/app/airship-180.png", "sizes": "180x180", "type": "image/png" }, { "src": "/app/airship-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }] }
