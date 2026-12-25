@@ -48,7 +48,7 @@ jobs:
           build=$(git rev-parse --short HEAD)
           jq -n --arg run "build $build" --arg text "deploy ${{ job.status }} · build $build · run ${{ github.run_id }}" '{run: $run, kind: "deploy", text: $text}' \
             | curl -fsS -X POST -H 'content-type: application/json' --data @- "$APP_URL/__recomp/report" || true
-      # Pop Islands' phone version (branch pop, folder web; push this file to publish it, now 26) is its own Worker, pop-islands: only the app, no game files.
+      # Pop Islands' phone version (branch pop, folder web; push this file to publish it, now 27) is its own Worker, pop-islands: only the app, no game files.
       - uses: actions/checkout@v4
         with:
           ref: pop
