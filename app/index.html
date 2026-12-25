@@ -21,4 +21,7 @@ async function look(){
 }
 $('again').onclick=async()=>{await fetch('/app/state?again');look()};window.fullScreen=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
 window.keys=(e)=>{if(e.key==='F11'||(e.altKey&&e.key==='Enter')){e.preventDefault();fullScreen()}};addEventListener('keydown',keys);look();
-</script></html>
+</script><script>/* a controller on the start page: left and right between the buttons, A (on a Switch pad the right one) presses */
+{let was=[],next=0;const f=(t)=>{requestAnimationFrame(f);const g=[...(navigator.getGamepads?.()||[])].find((p)=>p&&p.connected&&p.buttons.length>9),l=[...document.querySelectorAll('button')].filter((b)=>b.offsetParent&&b.offsetWidth&&!b.classList.contains('side'));if(!g||!l.length||getComputedStyle(document.getElementById('game')).display!=='none'&&document.getElementById('game').offsetWidth&&document.activeElement===document.getElementById('game')){was=g?g.buttons.map((b)=>b.pressed):[];return}
+const on=(i)=>g.buttons[i]?.pressed,d=(g.axes[0]>.5||g.axes[1]>.5||on(15)||on(13)?1:0)-(g.axes[0]<-.5||g.axes[1]<-.5||on(14)||on(12)?1:0),q=l.indexOf(document.activeElement);if(d&&t>next){next=t+240;l[Math.max(0,Math.min(l.length-1,q<0?0:q+d))].focus()}if(!d)next=0;const y=/057e|nintendo|switch|pro controller|joy-?con/i.test(g.id)?1:0;if(on(y)&&!was[y])(q<0?l[0]:l[q]).click();was=g.buttons.map((b)=>b.pressed)};requestAnimationFrame(f)}</script>
+</html>
