@@ -149,5 +149,17 @@ globalThis.PopFix = (() => {
     for (let p = start(d); p < d.length;) { const t = tag(d, p); if (t.c === 39 && at16(d, t.s) === 189 && t.s - p === 6) { let q = t.s + 4; while (tag(d, q).c !== 1) { const e = tag(d, q).e; for (let i = q; i <= e - 6; i++) if (d[i] === 112 && d[i + 1] === 97 && d[i + 2] === 103 && d[i + 3] === 101 && d[i + 4] > 48 && d[i + 4] < 54 && !d[i + 5]) d[i + 4]++; q = e; } return all(d.subarray(0, p), defs, d.subarray(p, p + 2), u32(t.e - t.s + put.length), d.subarray(t.s, q), put, d.subarray(q)); } p = t.e; }
     return null;
   }
-  return { scenes, layers, limbs, stop, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
+  /* 5. "How old are you?" had ten balls, for ages 6 to 15. Now there are twenty, on a wider ring, up to 60+ */
+  const AGES = '60+,50+,40+,30+,25+,18+,17,16,15,14,13,12,11,10,9,8,7,6,5,4';
+  function ages(d) {
+    const op = (c, a) => a ? all([c], u16(a.length), a) : Uint8Array.of(c), str = (x) => op(0x96, all([0], enc.encode(x), [0])), int = (x) => op(0x96, all([7], u32(x))), hex = (h) => Uint8Array.from(h.split(' '), (x) => parseInt(x, 16)), find = (x, b) => { for (let i = x.indexOf(b[0]); i >= 0; i = x.indexOf(b[0], i + 1)) if (b.every((v, k) => x[i + k] === v)) return i; return -1; };
+    const f = find(d, enc.encode('TriggerSelectedBall\0\x01\0\x04)\0\x03WhichBall\0')), save = hex('96 0b 00 08 2d 08 2d 07 0f 00 00 00 04 03 0b'), many = hex('96 07 00 08 02 07 0a 00 00 00 3c'), wide = hex('96 07 00 08 06 07 78 00 00 00 3c'), show = hex('96 09 00 08 3c 07 0f 00 00 00 08 3a 1c 0b');
+    const a = find(d, save), b = find(d, many), c = find(d, wide), e = find(d, show), font = find(d, hex('60 3d a1 0f ec 1a b0 8d 31 f4 00 a8 02')); if (font < 0 || f < 0 || a < f || b < a || c < b || e < c) return null;
+    let o = d.slice(); o.set(hex('67 ed a6 0f ec 1a b0 8d 31 0e 00 6c 02'), font);   /* a wider box for the number, in the lettering of the question itself: that has a plus sign */
+    o.set(u32(AGES.split(',').length), b + 6); o.set(u32(165), c + 6); o.set(hex('96 02 00 08 3c 96 04 00 04 03 08 3a 1c 4e'), e);   /* what a ball shows: list[i], the list lies in register 3 */
+    const list = all(str('popAges'), str(','), int(1), str(AGES), str('split'), op(0x52), op(0x87, [3]), op(0x3c)); o = stretch(o, b, 0, list, b); if (!o) return null;
+    const pick = all(hex('96 04 00 08 2d 08 2d'), str('popAges'), op(0x1c), op(0x96, [4, 3]), op(0x4e), int(1), str('parseInt'), op(0x3d)), n = stretch(o, a, save.length, pick, a); if (!n) return null;
+    const at = f + 'TriggerSelectedBall'.length + 1 + 5 + 1 + 'WhichBall'.length + 1; n.set(u16(at16(d, at) + pick.length - save.length), at); return n;
+  }
+  return { scenes, layers, limbs, stop, ages, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
 })();
