@@ -2,7 +2,7 @@
 globalThis.PopIslands = [
   ["LastShow", "The Last Show", "lastshow", "#4b2f8f", "#f3c9d8", "#24154f", ["#1a0f3a", "#5b2a74", "#b34d8c", "#f59a93", "#fff0d9"], "#ffcf4a", 1, "A circus that closed and never let its people go.", 1, "MainStreet"],
   ["Deadfall", "Deadfall", "deadfall", "#f26a3f", "#ffb347", "#4a1433", ["#260b26", "#7b2036", "#d6512f", "#ffb060", "#fff0c4"], "#ffdf6b", 0, "Win the tournament. Find out where the losers go.", 1, "Harbor"],
-  ["Spillway", "Spillway", "", "#f2a65a", "#ffd78a", "#5c8088", ["#2b1d24", "#6b4a3c", "#b9814f", "#e6b877", "#fff1d2"], "#6fd0c4", 0, "The water is gone. The skaters could not be happier.", 1, "Harbor"],
+  ["Spillway", "Spillway", "spillway", "#6fbfb8", "#ffe0a0", "#a8784e", ["#2b1d24", "#7a4a36", "#cc8650", "#f0bd7a", "#fff3d6"], "#ff9a4d", 0, "The water is gone. The skaters could not be happier.", 1, "Harbor"],
   ["Early", "Early Poptropica", "", "#35b6f4", "#ffe071", "#0f6cae", ["#0c3b3e", "#1c7a50", "#55b94b", "#bfe262", "#fbffce"], "#ffd23f", 0, "Three pilgrims have lost their flag, their bucket and their pig.", 0, "City2"],
   ["Shark", "Shark Tooth", "", "#ff8f6b", "#ffe3a3", "#0b6f86", ["#0b2f45", "#0f7a83", "#2fb8a6", "#9be3b8", "#fdf9d2"], "#ffe14f", 0, "There is a very large shark, and people keep swimming.", 0, "Mainstreet"],
   ["Time", "Time Tangled", "", "#f4c14f", "#fff1b8", "#1f7f86", ["#2a1d3f", "#6d3d6f", "#c65f63", "#f6a765", "#fff3cf"], "#ff7a52", 0, "Someone has scattered history. Put it back.", 0, "Present"],
