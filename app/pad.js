@@ -70,7 +70,7 @@
         if (hit(8) && !S.ui && !W.busy) window.popWear?.(); if (hit(no())) { if (W.busy) popB(); else if (S.ui) S.use = 0, click(W.x, W.y + 18); } if (hit(9) && W.busy) click(W.left + W.wide / 2, 240);
       } else {
         S.x = lx; S.y = Math.abs(ly) > .55 ? ly : 0; S.a = b(0); if (aimed && (hit(7) || hit(2))) click(cur.x, cur.y); else if (hit(2) || (S.kind === 'nin' && hit(1))) S.use = 1;
-        if (hit(4)) click(right + 516, 22); if (hit(5)) click(right + 562, 22); if (hit(3)) click(right + 612, 24); if (hit(8)) window.popWear?.(); if (hit(9)) window.popMenu?.();
+        if (hit(4)) click(right + 516, 22); if (hit(5)) click(right + 562, 22); if (hit(3)) window.popMap ? window.popMap() : click(right + 612, 24); if (hit(8)) window.popWear?.(); if (hit(9)) window.popMenu?.();
       }
     }
     if (S.hint && t > S.hint) { S.hint = 0; draw(); }

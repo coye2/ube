@@ -1,4 +1,4 @@
-/* Every island: its id, its name, its drawing (none yet: paper hills), sky, sun, sea, the land from dark to light, the button, light writing or not, a line about it, one of our own or not, and the room to land in */
+/* Every island: its id, its name, its drawing (empty: read from the game files by pack.js), sky, sun, sea, the land from dark to light, the button, light writing or not, a line about it, one of our own or not, and the room to land in */
 globalThis.PopIslands = [
   ["LastShow", "The Last Show", "lastshow", "#4b2f8f", "#f3c9d8", "#24154f", ["#1a0f3a", "#5b2a74", "#b34d8c", "#f59a93", "#fff0d9"], "#ffcf4a", 1, "A circus that closed and never let its people go.", 1, "MainStreet"],
   ["Deadfall", "Deadfall", "deadfall", "#f26a3f", "#ffb347", "#4a1433", ["#260b26", "#7b2036", "#d6512f", "#ffb060", "#fff0c4"], "#ffdf6b", 0, "Win the tournament. Find out where the losers go.", 1, "Harbor"],
