@@ -30,6 +30,7 @@ globalThis.PopFix = (() => {
       put(M + 'PopModelConst.gameplayWidth', 'c'), put('g._x', ['/', ['-', 'W', 'c'], 2]), mine('d', ['-', 'c', 640]), mine('h', ['/', 'd', 2]), when(['not', 'g.popD'], put('g.popD', 0)),
       when(['not', ['==', 'g.popD', 'd']], ...['btnMap', 'btnWardrobe', 'btnInventory', 'wardrobeDim', 'wardrobeSelect', 'roomName', 'savingGame'].map((n) => put(`g.navBar.${n}._x`, ['+', `g.navBar.${n}._x`, ['-', 'd', 'g.popD']])),
         ...['menu', 'gameMenu', 'note', 'info'].map((n) => put(`g.${n}._x`, ['+', `g.${n}._x`, ['-', 'd', 'g.popD']])), put('g.takeClick._width', 'c'), put('g.takeClick._x', ['/', 'c', 2]), put('g.navBar.grappleHit._width', 'c'), put('g.navBar.grappleHit._x', ['/', 'c', 2]), put('g.popD', 'd')),
+      ...['btnMap', 'btnWardrobe', 'btnInventory'].map((n) => put(`g.navBar.${n}._alpha`, 0)), when('g.btnPause', put('g.btnPause._alpha', 0)), when('g.navBar.btnPause', put('g.navBar.btnPause._alpha', 0)),   /* the page draws these (ui/hud.js) */
       ...['popupClip', 'popupClip2', 'popupBack', 'popupClose', 'mcUnpauseLayer'].map((n) => when(`g.${n}`, put(`g.${n}._x`, 'h'))), put('g.popupBack.bg._x', ['-', 0, 'h']), put('g.popupBack.bg._width', 'c'),
       when('_root.popPad', ...['g.camera.scene.pausedGame', 'g.popupBack._visible', 'c', 'g._x', ['+', 'g.camera._y', 'g.camera.scene.char._y'], ['+', ['+', 'g._x', 'g.camera._x'], 'g.camera.scene.char._x']].map(v), lit('popAt'), lit(7), v('flash.external.ExternalInterface'), lit('call'), op(0x52), op(0x17), v('_global.popTick'), op(0x9d, u16(PADB.length)), PADB, v('g'), lit(1), lit('popTick'), op(0x3d), op(0x17))));
     /* on a phone (popEach) only every few steps: each of these lookups costs time there. popPad: where the character is, for controllers */
@@ -161,5 +162,11 @@ globalThis.PopFix = (() => {
     const pick = all(hex('96 04 00 08 2d 08 2d'), str('popAges'), op(0x1c), op(0x96, [4, 3]), op(0x4e), int(1), str('parseInt'), op(0x3d)), n = stretch(o, a, save.length, pick, a); if (!n) return null;
     const at = f + 'TriggerSelectedBall'.length + 1 + 5 + 1 + 'WhichBall'.length + 1; n.set(u16(at16(d, at) + pick.length - save.length), at); return n;
   }
-  return { scenes, layers, limbs, stop, ages, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
+  /* 6. The travel map tells the page that it opens: the page flies to its own home screen instead (popFly in ui/hud.js) */
+  function fly(d) {
+    const op = (c, a) => a ? all([c], u16(a.length), a) : Uint8Array.of(c), str = (x) => op(0x96, all([0], enc.encode(x), [0])), int = (x) => op(0x96, all([7], u32(x)));
+    const a = all(str('popFly'), int(1), str('flash'), op(0x1c), str('external'), op(0x4e), str('ExternalInterface'), op(0x4e), str('call'), op(0x52), op(0x17), [0]);
+    for (let p = start(d); p < d.length;) { const t = tag(d, p); if (t.c === 1) return all(d.subarray(0, p), u16(12 << 6 | 63), u32(a.length), a, d.subarray(p)); p = t.e; } return null;
+  }
+  return { scenes, layers, limbs, stop, ages, fly, whole: (file, inside) => { const h = file.slice(0, 8); h[0] = 0x46; h.set(u32(inside.length + 8), 4); return all(h, inside); } };
 })();

@@ -12,19 +12,21 @@ const movies = () => [...document.querySelectorAll('pop-movie')].filter((m) => !
 /* wide: the game itself shows more of the island, as wide as the screen (see widening in fix.js). Off: the old blue frame, with its travel, friends and home buttons */
 let wide = true; try { wide = localStorage.getItem('popWide') !== '0'; } catch {}
 window.popWideFor = () => { const r = PHONE ? Math.max(innerWidth, innerHeight) / Math.min(innerWidth, innerHeight) : innerWidth / innerHeight; return wide && r > 1.38 ? Math.min(1120, Math.round(480 * r)) : 0; };
-window.popWide = (on = !wide) => { localStorage.setItem('popWide', on ? '1' : '0'); location.reload(); };
+window.popIsWide = () => popWideFor() > 0; window.popWide = (on = !wide) => { localStorage.setItem('popWide', on ? '1' : '0'); location.reload(); };
 function layout() {
   const l = movies(); if (!l.length) return; const w = Math.max(...l.map((m) => m.width)), h = l.reduce((a, m) => a + m.height, 0); k = Math.min(innerWidth / w, innerHeight / h) || 1; let y = (innerHeight - h * k) / 2;
   for (const m of l) { m.style.cssText = `position:absolute;display:block;overflow:hidden;transform-origin:0 0;width:${m.width}px;height:${m.height}px;left:${(innerWidth - m.width * k) / 2}px;top:${y}px;transform:scale(${k})`; y += m.height * k; }
-  if (parent !== window) parent.scene?.(l.length === 1 && l[0].src === '/framework.swf', wide);
+  if (parent !== window) parent.scene?.(false, wide);
 }
 /* where a finger or the mouse is on a scaled picture: browsers differ, so it is worked out here */
 for (const [name, side, at] of [['offsetX', 'left', 'clientX'], ['offsetY', 'top', 'clientY']]) { const old = Object.getOwnPropertyDescriptor(MouseEvent.prototype, name).get; Object.defineProperty(MouseEvent.prototype, name, { configurable: true, get() { const t = this.target; return t instanceof HTMLCanvasElement ? (this[at] - t.getBoundingClientRect()[side]) / k : old.call(this); } }); }
 addEventListener('resize', layout);
 /* from scene to scene inside the same page: Flash's player stays loaded, only the movie starts anew. Every 15th time a fresh page after all, to give memory back */
-let soft = 0; window.popSoft = (island, room, path) => {
+/* the last room on every island, for the home screen */
+const been = (i, r) => { if (!i || !r || r === 'Home' || /^AdGround|^AdSky|^AdUnder/.test(r)) return; try { const p = JSON.parse(localStorage.getItem('popPlaces') || '{}'); p[i] = r; localStorage.setItem('popPlaces', JSON.stringify(p)); } catch {} }; { const q = new URLSearchParams(location.search); if (q.get('startup_path') === 'gameplay') been(q.get('island'), q.get('room')); }
+let soft = 0; window.popSoft = (island, room, path) => { been(island, room);
   const g = document.getElementById('game'); if (room === 'Home' || !g || g.src !== '/framework.swf' || movies().length !== 1 || typeof flashpointLoad !== 'function' || document.querySelectorAll('pop-movie').length !== 1 || !window.popInScene || ++soft > 15) return false;
-  window.popRestart?.(); fetch('/app/log', { method: 'POST', body: 'scene ' + island + ' ' + room }).catch(() => {}); history.replaceState(null, '', '/base.php?' + new URLSearchParams({ room, island, startup_path: path })); g.player?.remove(); g.player = null; setTimeout(() => flashpointLoad(island, room, path), 80); return true;
+  window.popSky?.(); window.popRestart?.(); fetch('/app/log', { method: 'POST', body: 'scene ' + island + ' ' + room }).catch(() => {}); history.replaceState(null, '', '/base.php?' + new URLSearchParams({ room, island, startup_path: path })); g.player?.remove(); g.player = null; setTimeout(() => flashpointLoad(island, room, path), 80); return true;
 };
 class Movie extends HTMLElement {
   get width() { return +this.getAttribute('width') || 800; } set width(v) { this.setAttribute('width', v); layout(); } get height() { return +this.getAttribute('height') || 480; } set height(v) { this.setAttribute('height', v); layout(); }
@@ -44,7 +46,7 @@ customElements.define('pop-movie', Movie); new MutationObserver(layout).observe(
 addEventListener('keydown', (e) => { if (e.key === 'F10') { e.preventDefault(); e.stopPropagation(); popWide(); } if (e.key === 'F11' || (e.altKey && e.key === 'Enter')) e.stopPropagation(); if (parent !== window) parent.keys?.(e); }, true);
 /* how fast it runs, for the notes: once per scene, 20 seconds in. Numbers only: loading time, pictures a second, working time per picture, graphics chip */
 { let born = performance.now(); const T = []; window.popRestart = () => { born = performance.now(); ready = 0; T.length = 0; }; let ready = 0, raf = window.requestAnimationFrame; window.requestAnimationFrame = (f) => raf.call(window, (t) => { const a = performance.now(); f(t); if (ready) T.push(performance.now() - a); });
-  const say = console.log.bind(console); console.log = (...a) => { say(...a); if (!ready && /gameplay frame 26/.test(String(a[0]))) { ready = performance.now(); const mine = ready; setTimeout(() => { if (mine !== ready) return; let gpu = ''; try { const g = document.createElement('canvas').getContext('webgl'), x = g.getExtension('WEBGL_debug_renderer_info'); gpu = g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); g.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+  const say = console.log.bind(console); console.log = (...a) => { say(...a); if (!ready && /gameplay frame 26/.test(String(a[0]))) { ready = performance.now(); setTimeout(() => window.popLand?.(), 250); const mine = ready; setTimeout(() => { if (mine !== ready) return; let gpu = ''; try { const g = document.createElement('canvas').getContext('webgl'), x = g.getExtension('WEBGL_debug_renderer_info'); gpu = g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); g.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
     { const p = T.length * 1000 / (performance.now() - ready), m = [...T].sort((x, y) => x - y)[T.length >> 1]; if (!document.hidden && p < 42 && devicePixelRatio > 1) try { localStorage.setItem('popSharp', JSON.stringify([Math.max(1, +(devicePixelRatio * .75).toFixed(2)), Date.now()])); } catch {} }
     const n = T.length, secs = (performance.now() - ready) / 1000; T.sort((x, y) => x - y); fetch('/app/log', { method: 'POST', body: `speed: loaded in ${Math.round(ready - born)} ms, ${(n / secs).toFixed(0)} pictures/s, work ${T[n >> 1]?.toFixed(1)} ms (slow ones ${T[n * .95 | 0]?.toFixed(1)}), busy ${Math.round(T.reduce((x, y) => x + y, 0) / secs / 10)} %, window ${innerWidth}x${innerHeight} at ${devicePixelRatio.toFixed(2)}, ${gpu}` }).catch(() => {}); }, 20000); } }; }
 /* full screen belongs to the outer page, so it stays through scene changes. On an Xbox, B ends it; the next click brings it back */

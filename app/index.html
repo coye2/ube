@@ -1,27 +1,17 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>Poptropica Islands</title><link rel="icon" href="/app/icon.ico">
-<style>
-#logo{width:min(80vw,820px,calc((100vh - 170px)*1.6031));-webkit-mask:radial-gradient(closest-side,#000 82%,transparent);mask:radial-gradient(closest-side,#000 82%,transparent)}html,body{margin:0;height:100%;overflow:hidden;background:linear-gradient(#37b0f7,#84d2f6 50%,#caeefa) #139ffd;font:600 18px/1.45 "Segoe UI",system-ui,sans-serif;color:#0b3a5c}
-#game{position:fixed;inset:0;width:100%;height:100%;border:0;display:none}#wait{height:100%;display:grid;place-content:center;justify-items:center;gap:16px;text-align:center}
-h1{margin:0;font-size:44px}#bar{width:min(440px,80vw);height:18px;border-radius:9px;background:#0b6fb8;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#ffd84a;transition:width .3s}
-button{font:inherit;color:#0b3a5c;background:#ffd84a;border:0;border-radius:10px;padding:10px 24px;cursor:pointer}button:focus-visible{outline:4px solid #fff}[hidden]{display:none!important}
-</style>
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Poptropica Islands</title><link rel="icon" href="/app/icon.ico"><link rel="stylesheet" href="/app/ui/home.css"><script src="/app/ui/islands.js"></script><script src="/app/ui/home.js"></script><script src="/app/saves.js"></script><script src="/app/wear.js"></script><script src="/app/ui/doll.js"></script><script src="/app/ui/closet.js"></script><script src="/app/ui/boot.js"></script><script src="/app/music.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#35b6f4}[hidden]{display:none!important}#home{position:fixed;inset:0;z-index:1;overflow:hidden;background:var(--sky,#35b6f4)}#game{position:fixed;inset:0;width:100%;height:100%;border:0}</style>
 <style>#coye{position:fixed;inset:0;z-index:99;background:#000 url(/app/coyelabs.webp) center/auto min(100vh,170vw) no-repeat;animation:coye 2.8s ease both}@keyframes coye{0%{opacity:1;background-size:auto 0}1%{opacity:1;background-size:auto min(100vh,170vw);box-shadow:inset 0 0 0 100vmax #000}24%,78%{opacity:1;box-shadow:inset 0 0 0 100vmax #0000}100%{opacity:0;visibility:hidden}}</style><div id="coye" role="img" aria-label="CoyeLabs"></div><script>{const c=document.getElementById('coye'),off=()=>c.remove();let seen;try{seen=sessionStorage.coye;sessionStorage.coye=1}catch{}if(seen)off();else{c.onclick=off;c.onanimationend=off;setTimeout(off,3400)}}</script>
-<div id="wait"><img id="logo" src="/app/logo.webp" alt="Poptropica Islands"><div id="text" role="status">Starting...</div><div id="bar" hidden><i></i></div><div id="go" hidden><button id="cont">Continue</button> <button id="show">The Last Show</button> <button id="new">Start screen</button></div><button id="again" hidden>Try again</button></div><iframe id="game" title="Poptropica" allow="fullscreen; gamepad; autoplay"></iframe>
+<main id="home" class="popload popui"><div class="in"><div id="box"><p id="text" role="status">Starting...</p><div id="bar" hidden><i></i></div><div class="row"><button class="b" id="again" hidden>Try again</button></div></div><small>Fan-made. Not connected with Poptropica or its owners.</small></div></main><iframe id="game" title="Poptropica" allow="fullscreen; gamepad; autoplay"></iframe>
 <script>
-const $=(i)=>document.getElementById(i),mb=(n)=>Math.round(n/1048576);
-/* a player saved on this device goes straight back to where they were, without the old title screen */
-const last=()=>{try{const s=JSON.parse(localStorage.lastScene);if(s.scene&&s.scene!=='Home'&&Object.keys(localStorage).some((n)=>/\/\/Char$/.test(n)&&atob(localStorage[n]).includes('flashpointReady')))return'/base.php?'+new URLSearchParams({room:s.scene,island:s.island,startup_path:'gameplay'})}catch{}return''};
-function play(to){const f=$('game');f.onload=()=>{f.style.display='block';$('wait').style.display='none';f.contentWindow.focus()};f.src=to}
+const $=(i)=>document.getElementById(i),mb=(n)=>Math.round(n/1048576);window.fullScreen=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+function play(to){$('home').hidden=false;$('text').textContent='Landing...';const f=$('game');f.onload=()=>{$('home').hidden=true;f.contentWindow.focus()};f.src=to}
 async function look(){
   let s;try{s=await(await fetch('/app/state')).json()}catch{$('text').textContent='The app has stopped. Close this window and open it again.';return}
-  if(s.step==='ready'){const to=last();$('bar').hidden=$('again').hidden=true;if(!to)return play('/base.php');$('text').textContent='Welcome back.';$('go').hidden=false;$('cont').onclick=()=>play(to);$('show').onclick=()=>play('/base.php?room=MainStreet&island=LastShow&startup_path=gameplay');$('new').onclick=()=>play('/base.php');$('cont').focus();return}
+  if(s.step==='ready')return PopOpen({play,full:fullScreen});
   $('bar').hidden=s.step!=='download';$('again').hidden=s.step!=='problem';$('bar').firstElementChild.style.width=100*s.got/s.size+'%';
-  $('text').textContent={start:'Starting...',download:`Getting the islands: ${mb(s.got)} of ${mb(s.size)} MB. This happens only once.`,check:'Checking the download...',problem:`The islands could not be downloaded (${s.problem}). Check the internet connection. The download goes on where it stopped.`}[s.step];
+  $('text').textContent={start:'Starting...',download:`Bringing the islands: ${mb(s.got)} of ${mb(s.size)} MB. This happens only once.`,check:'Checking the download...',problem:`The islands could not be downloaded (${s.problem}). Check the internet connection. The download goes on where it stopped.`}[s.step];
   if(s.step!=='problem')setTimeout(look,400);
 }
-$('again').onclick=async()=>{await fetch('/app/state?again');look()};window.fullScreen=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+$('again').onclick=async()=>{await fetch('/app/state?again');look()};
 window.keys=(e)=>{if(e.key==='F11'||(e.altKey&&e.key==='Enter')){e.preventDefault();fullScreen()}};addEventListener('keydown',keys);look();
-</script><script>/* a controller on the start page: left and right between the buttons, A (on a Switch pad the right one) presses */
-{let was=[],next=0;const f=(t)=>{requestAnimationFrame(f);const g=[...(navigator.getGamepads?.()||[])].find((p)=>p&&p.connected&&p.buttons.length>9),l=[...document.querySelectorAll('button')].filter((b)=>b.offsetParent&&b.offsetWidth&&!b.classList.contains('side'));if(!g||!l.length||getComputedStyle(document.getElementById('game')).display!=='none'&&document.getElementById('game').offsetWidth&&document.activeElement===document.getElementById('game')){was=g?g.buttons.map((b)=>b.pressed):[];return}
-const on=(i)=>g.buttons[i]?.pressed,d=(g.axes[0]>.5||g.axes[1]>.5||on(15)||on(13)?1:0)-(g.axes[0]<-.5||g.axes[1]<-.5||on(14)||on(12)?1:0),q=l.indexOf(document.activeElement);if(d&&t>next){next=t+240;l[Math.max(0,Math.min(l.length-1,q<0?0:q+d))].focus()}if(!d)next=0;const y=/057e|nintendo|switch|pro controller|joy-?con/i.test(g.id)?1:0;if(on(y)&&!was[y])(q<0?l[0]:l[q]).click();was=g.buttons.map((b)=>b.pressed)};requestAnimationFrame(f)}</script>
-</html>
+</script></html>
