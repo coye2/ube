@@ -18,7 +18,7 @@
   window.popXbox = (frame) => {
     const doc = document.documentElement, V = { id: 'Xbox cursor', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
     const X = { raw: false, playing: false }, G = () => { try { return frame()?.contentWindow; } catch { return null; } }, locked = () => document.pointerLockElement === doc;
-    let bad = false, away = 0, rawAt = -1e9, moved = 0, clicks = 0, last = 0, gap = 20, top = .5, stick = { x: 0, y: 0, until: 0 }, pan = { x: 0, y: 0, until: 0, was: '' }, down = -1; const until = new Map(), trail = [];
+    let held = 0, bad = false, away = 0, rawAt = -1e9, moved = 0, clicks = 0, last = 0, gap = 20, top = .5, stick = { x: 0, y: 0, until: 0 }, pan = { x: 0, y: 0, until: 0, was: '' }, down = -1; const until = new Map(), trail = [];
     const set = (i, v) => { V.buttons[i].pressed = V.buttons[i].touched = v; V.buttons[i].value = v ? 1 : 0; }, tap = (i, ms = 130) => { set(i, true); until.set(i, now() + ms); };
     const place = () => { const g = G(); try { return !g ? 'menu' : g.popFighting?.() ? 'fight' : g.popSkating?.() ? 'skate' : g.document.querySelector('.closet,.sheet') || !g.popPlain?.() ? 'menu' : 'walk'; } catch { return 'menu'; } };
     X.on = () => locked() || now() < away; X.cursor = () => X.playing && !X.raw && X.on();
@@ -28,12 +28,12 @@
     const grab = () => { if (X.raw || bad || !X.playing || locked() || !doc.requestPointerLock) return; try { Promise.resolve(doc.requestPointerLock()).catch((e) => { if (/NotSupported/.test(e?.name)) bad = true; }); } catch { bad = true; } };
     X.click = () => { if (X.playing && now() - rawAt > 900) { if (X.raw && !locked()) X.raw = false; grab(); } };
     X.menu = () => { if (locked()) free(); };                       /* the browser's menu needs its cursor back */
-    X.start = () => { X.playing = true; grab(); setTimeout(() => { if (!X.raw) tips(); }, 900); }; X.stop = () => { X.playing = false; free(); card(''); };
+    const awake = () => { if (X.playing && !document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); }; document.addEventListener('visibilitychange', awake); X.start = () => { X.playing = true; awake(); grab(); setTimeout(() => { if (!X.raw) tips(); }, 900); }; X.stop = () => { X.playing = false; free(); card(''); };
     X.back = () => { if (!X.cursor()) return false; tap(place() === 'walk' ? 9 : 1); return true; };
     X.buzz = (k, ms) => { if (X.raw) for (const g of real?.() || []) g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k * .7 })?.catch?.(() => {}); };
     const ARROW = { ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 }, QUICK = { ArrowUp: 3, ArrowDown: 4, ArrowLeft: 8, ArrowRight: 9 }, CODE = { 195: 0, 196: 1, 197: 2, 198: 3, 199: 5, 200: 4, 201: 6, 202: 7, 203: 12, 204: 13, 205: 14, 206: 15, 207: 9, 208: 8, 209: 10, 210: 11 };
     X.key = (k, c, on, again) => {
-      if (X.raw || !X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk') { if (on && !again) tap(QUICK[k]); return true; } i = ARROW[k]; }
+      if (X.raw || !X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(QUICK[k]); } return true; } i = ARROW[k]; }
       if (i === undefined) return false; if (CODE[c] !== undefined) away = now() + 4000; until.delete(i); set(i, on); return true;
     };
     /* the left stick: how fast the hidden cursor goes, and which way. It stops when no movement has come for a few pictures */
@@ -47,7 +47,7 @@
     document.addEventListener('pointerlockchange', () => { if (locked()) { moved = clicks = 0; tips(); } else free(); }); document.addEventListener('pointerlockerror', () => { clicks++; if (clicks > 4) bad = true; });
     /* a few words at the bottom, in the game's lettering */
     let el = null, hide = 0; const card = (h, ms = 0) => { clearTimeout(hide); if (!h) { if (el) el.hidden = true; return; } if (!el) { el = document.createElement('div'); el.id = 'popXcard'; const s = document.createElement('style'); s.textContent = '#popXcard{position:fixed;left:50%;top:max(14px,2.5vh);transform:translateX(-50%);z-index:60;pointer-events:none;background:#fff6e6;color:#1a0f2e;font:800 max(16px,2.4vh)/1.35 Grandstander,ui-rounded,system-ui,sans-serif;border-radius:.4em 1.1em .5em 1em;padding:.6em 1.2em .5em;max-width:88vw;text-align:center;animation:popXc .25s ease-out}#popXcard[hidden]{display:none}#popXcard i{font-style:normal;display:inline-grid;place-items:center;min-width:1.55em;height:1.55em;padding:0 .35em;box-sizing:border-box;border-radius:1em;background:#1a0f2e;color:#fff6e6;font-size:.86em;margin:0 .15em}#popXcard small{display:block;font-size:.84em;font-weight:650}@keyframes popXc{from{transform:translate(-50%,-140%)}}'; document.head.append(s); document.body.append(el); } el.innerHTML = h; el.hidden = false; if (ms) hide = setTimeout(() => { el.hidden = true; }, ms); };
-    const say = card, MENU = '<small>For every button: hold <i>&#9776;</i> and choose Use game controls.</small>', tips = () => { if (X.raw || !X.playing) return; card(locked() ? 'Left stick walks <i>A</i> jump or use <i>B</i> menu' + MENU : 'Press <i>A</i> once to start' + MENU, 9000); };
+    const say = card, MENU = '<small>For every button: hold <i>&#9776;</i> and choose Use game controls.</small>', tips = () => { if (X.raw || !X.playing) return; card(locked() ? 'Left stick walks <i>A</i> jump or use <i>B</i> menu<br>D-pad: map, items, wardrobe. Hold it to talk' + MENU : 'Press <i>A</i> once to start' + MENU, 9000); };
     /* View takes the controller away from the page in Edge, until the guide has been opened and closed */
     let lost = 0; setInterval(() => { if (X.playing && window.popAtHome) X.stop(); if (!X.playing || document.hidden) return; X.seen([...(real?.() || [])].filter(Boolean)); if (document.hasFocus()) { if (lost) card(''); lost = 0; } else if (++lost === 3) { try { window.focus(); G()?.focus(); } catch {} } else if (lost === 6) card('Press the Xbox button twice to get the controller back.'); }, 300);
     window.popX = X; install(X); return X;
