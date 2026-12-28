@@ -1,0 +1,7 @@
+// makes list.js: the words the chat does not let through, as short hashes, so that the list itself is not readable here
+import fs from 'node:fs';import { createRequire } from 'node:module';
+const { array } = createRequire(import.meta.url)(process.argv[2]), FINE = /^(god|gay|gays|gaylord|lesbian|lesbians|homo|bisexual|queer|hell|damn|dam|pawn|balls?|butt|willy|willies|turd|poop|snatch|cox|dink|fanny|knob|mobo|mofo|muff|flange|goatse|masterbat.*|fart.*|organ|heck|bloody|bugger|bum|crap|lust.*|pee|pig.*|poo|tit|tits|teets|scroat|scrote|spunk|fudgepacker)$/;
+const hash = (s) => { let h = 2166136261; for (const c of 'pop' + s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(36); };
+const w = [...new Set(array.map((x) => x.toLowerCase().replace(/[^a-z]/g, '')).filter((x) => x.length > 2 && !FINE.test(x)))], hard = w.filter((x) => /^(n[i1]+g+|fag|kike|spic$|chink|coon$|dyke|rape|paki|wetback|tranny)/.test(x) || /^(faggot|nazi|rapist|pedo|paedo)/.test(x));
+hard.push('kys', 'pedo', 'pedophile', 'nazi', 'hitler', 'rapist'); const more = ['porn', 'hentai', 'nudes', 'onlyfans', 'horny', 'milf', 'whore', 'slut', 'thot'];
+fs.writeFileSync(new URL('./list.js', import.meta.url), `export const SOFT = new Set('${[...new Set([...w, ...more].filter((x) => !hard.includes(x)).map(hash))].join(' ')}'.split(' ')), HARD = new Set('${[...new Set(hard.map(hash))].join(' ')}'.split(' '));\n`); console.log(w.length, hard.length);

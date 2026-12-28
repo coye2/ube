@@ -13,15 +13,13 @@
     return { R, V, D: Object.fromEntries(R.filter((r) => r.nm).map((r) => [r.nm, r])) };
   }
   const part = (kind, n) => { const k = kind + '/' + n; if (!cache.has(k)) cache.set(k, read(kind, n).catch(() => null)); return cache.get(k); }, NO = { R: [], V: {}, D: {} };
-  const tinted = (r, col) => { if (r.tc === col) return r.ti; const c = document.createElement('canvas'); c.width = r.im.width; c.height = r.im.height; const g = c.getContext('2d'); g.drawImage(r.im, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); r.tc = col; return r.ti = c; };
+  const tinted = (r, col) => { if ((r.ts ||= new Map()).has(col)) return r.ts.get(col); const c = document.createElement('canvas'); c.width = r.im.width; c.height = r.im.height; const g = c.getContext('2d'); g.drawImage(r.im, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); if (r.ts.size > 12) r.ts.clear(); r.ts.set(col, c); return c; };
   /* look: hair marks overshirt pants pack facial item as names of ours ('' none, null = an old one of the game), skin, hairColor, mouth */
   globalThis.PopDoll = (canvas) => {
     let look = {}, P = {}, alive = true, turn = 0, pop = 0, born = performance.now(), n = 0; const g = canvas.getContext('2d'), KIND = ['hair', 'marks', 'overshirt', 'pants', 'pack', 'facial', 'item'];
     async function set(l) { const me = ++n, q = {}; await Promise.all(KIND.map(async (k) => { q[k] = l[k] ? await part(k, l[k]) || NO : NO; })); if (me !== n) return; if (Object.keys(look).length) pop = performance.now(); look = l; P = q; }
-    function draw(t) {
-      if (!alive || !canvas.isConnected) return; requestAnimationFrame(draw); const r = canvas.getBoundingClientRect(), dp = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * dp), h = Math.round(r.height * dp); if (!w || !h || !P.hair) return; if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      const T = (t - born) / 1000, br = Math.sin(T * 2.1), K = Math.min(w / 250, h / 345), since = (t - pop) / 1000, sq = since < .45 ? Math.exp(-since * 9) * Math.sin(since * 26) * .06 : 0; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); g.setTransform(-K * (1 - sq), 0, 0, K * (1 + sq), w / 2 + 4 * K, h - 112 * K * (1 + sq)); g.lineCap = g.lineJoin = 'round'; g.imageSmoothingQuality = 'high';
-      const skin = css(look.skin), edge = css(dark(look.skin)), HD = [A.head[0], A.head[1] + br * .9], hc = css(look.hairColor), S = P.overshirt, B = P.pants, F = P.facial, h1 = [A.hand1[0] + 4 + br * .8, A.hand1[1] - 1 + br * 1.1], h2 = [A.hand2[0] - 4 - br * .8, A.hand2[1] + br * 1.1];
+    const paint = (g, T, br, at0 = {}) => {
+      const skin = css(look.skin), edge = css(dark(look.skin)), HD = [A.head[0], A.head[1] + br * .9], hc = css(look.hairColor), S = P.overshirt, B = P.pants, F = P.facial, h1 = at0.h1 || [A.hand1[0] + 4 + br * .8, A.hand1[1] - 1 + br * 1.1], h2 = at0.h2 || [A.hand2[0] - 4 - br * .8, A.hand2[1] + br * 1.1], F1 = at0.f1 || [38, 98], F2 = at0.f2 || [-11.45, 95];
       const pic = (q, x, y) => g.drawImage(q.nm === 'hairShape' || q.nm === 'f1' ? tinted(q, hc) : q.nm === 'skinShape' ? tinted(q, skin) : q.im, x + q.x0, y + q.y0, q.x1 - q.x0, q.y1 - q.y0), put = (p, at) => { for (const q of p.R) if (q.im && !/^(s1|s2|l1|l2|g1|g2|ca|f1|f2)/.test(q.nm)) pic(q, at[0], at[1]); };
       const curve = (a, c, b, wd, col, cap = 'round') => { g.lineCap = cap; g.beginPath(); g.moveTo(...a); g.quadraticCurveTo(...c, ...b); g.lineWidth = wd; g.strokeStyle = col; g.stroke(); g.lineCap = 'round'; }, dot = (x, y, rr, col) => { g.beginPath(); g.arc(x, y, rr, 0, 7); g.fillStyle = col; g.fill(); }, lay = (q, o, rot = 0, ys = 1) => { if (!q?.im) return; g.save(); g.translate(...o); g.rotate(rot); g.scale(1, ys); g.drawImage(q.im, q.x0, q.y0, q.x1 - q.x0, q.y1 - q.y0); g.restore(); };
       const halves = (p, k, j, hh, cx, cy) => { if (!((k + 'a') in p.V)) return; const X = hh[0] - j[0], Y = hh[1] - j[1], mx = cx / 2 + X / 4, my = cy / 2 + Y / 4, cl = (v, a, b) => Math.min(Math.max(v, a), b); lay(p.D[k + 'u'], j, Math.atan2(my, mx) - Math.PI / 2, cl(Math.hypot(mx, my) / p.V[k + 'a'], .6, 1.5)); if (p.D[k + 'd']) lay(p.D[k + 'd'], [j[0] + mx, j[1] + my], Math.atan2(Y - my, X - mx) - Math.PI / 2, cl(Math.hypot(X - mx, Y - my) / p.V[k + 'b'], .5, 1.6)); };
@@ -32,10 +30,10 @@
         const p = 'l1a' in S.V ? S : 'l1a' in B.V ? B : null; if (p) { curve(j, c, hh, 4, '#282828'); halves(p, 'l' + k, j, hh, bx, by); } else { curve(j, c, hh, 4, look.overshirt === null || look.pants === null || !look.pants ? '#282828' : css(B.V.pantsColor ?? 0x282828)); } }
       const foot = (x, y) => { g.beginPath(); g.ellipse(x - 5, y + 3.500, 13.500, 4.600, 0, 0, 7); g.fillStyle = skin; g.fill(); };
       put(P.pack, A.pack); if (!F.V.hideHair) { put(P.hair, [A.hair[0], A.hair[1] + br * .9]); if (look.hair === null) { g.beginPath(); g.ellipse(HD[0] + 2, HD[1] - 2, 72, 58, 0, Math.PI, Math.PI * 2); g.fillStyle = hc; g.fill(); } }
-      limb(A.arm2, h2, 1, '2'); if (S.D.cape) lay(S.D.cape, A.body); dot(...h2, 9, skin); glove('2', A.arm2, h2); foot(-12, 95); limb(A.leg2, [-11.45, 95], 0, '2');
+      limb(A.arm2, h2, 1, '2'); if (S.D.cape) lay(S.D.cape, A.body); dot(...h2, 9, skin); glove('2', A.arm2, h2); foot(F2[0] - .55, F2[1]); limb(A.leg2, F2, 0, '2');
       /* the body, ours */
       const b = [A.body[0], A.body[1]], body = () => { const x = b[0] + .9, y = b[1]; g.beginPath(); g.moveTo(x - 4, y - 46); g.bezierCurveTo(x - 26, y - 45, x - 37, y - 16, x - 37, y + 4); g.bezierCurveTo(x - 37, y + 34, x - 22, y + 45.500, x + 1, y + 46); g.bezierCurveTo(x + 26, y + 45, x + 37, y + 34, x + 37, y + 10); g.bezierCurveTo(x + 36, y - 16, x + 22, y - 45, x - 4, y - 46); g.closePath(); }; body(); g.fillStyle = look.overshirt === null ? '#fff6e2' : skin; g.fill(); g.save(); body(); g.clip(); g.fillStyle = '#282828'; if (look.pants !== undefined) g.fillRect(b[0] - 60, b[1] + 8, 120, 60); g.restore();
-      put(B, A.body); put(S, A.body); foot(38, 98); limb(A.leg1, [38, 98], 0, '1');
+      put(B, A.body); put(S, A.body); foot(F1[0], F1[1]); limb(A.leg1, F1, 0, '1');
       /* the head, ours */
       const X = HD, cx = X[0] - 1.750, cy = X[1] + 18.600; g.beginPath(); g.ellipse(cx, cy, 75, 45, 0, 0, 7); g.fillStyle = skin; g.fill(); g.lineWidth = 2; g.strokeStyle = edge; g.stroke();
       if (look.hair === null && !F.V.hideHair) { g.save(); g.clip(); g.beginPath(); g.moveTo(cx - 80, cy - 16); g.quadraticCurveTo(cx, cy - 64, cx + 80, cy - 12); g.lineTo(cx + 80, cy - 90); g.lineTo(cx - 80, cy - 90); g.fillStyle = hc; g.fill(); g.restore(); }
@@ -43,7 +41,12 @@
       const mouthOwn = P.marks.R.length; put(P.marks, X); const bl = (T + .7) % 4.300 < .13, lx = Math.sin(T * .55) * 3.200, ly = Math.cos(T * .41) * 1.500; for (const [ex, rr] of [[-38, 20], [24, 27]]) { g.beginPath(); g.ellipse(X[0] + ex, X[1] - 18.600, rr, rr * .92, 0, 0, 7); g.fillStyle = bl ? skin : '#fff'; g.fill(); g.lineWidth = 1.600; g.strokeStyle = edge; g.stroke(); if (bl) curve([X[0] + ex - rr, X[1] - 18], [X[0] + ex, X[1] - 12], [X[0] + ex + rr, X[1] - 18], 1.600, edge); else dot(X[0] + ex - 4 + lx, X[1] - 18 + ly, 6.500, '#111'); }
       if (!F.V.hideHair) for (const q of P.hair.R) if (q.nm === 'f1' || q.nm === 'f2') pic(q, X[0] + 11, X[1] - 10);
       put(F, X); put(P.item, h1); limb(A.arm1, h1, 1, '1'); dot(...h1, 10, skin); glove('1', A.arm1, h1); if (!mouthOwn) curve([X[0] - 12, X[1] + 40], [X[0] + 14, X[1] + 47], [X[0] + 32, X[1] + 30], 2.200, edge);
-    } requestAnimationFrame(draw); return { set, stop: () => { alive = false; } };
+    };
+    function draw(t) {
+      if (!alive || !canvas.isConnected) return; requestAnimationFrame(draw); const r = canvas.getBoundingClientRect(), dp = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * dp), h = Math.round(r.height * dp); if (!w || !h || !P.hair) return; if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const T = (t - born) / 1000, br = Math.sin(T * 2.1), K = Math.min(w / 250, h / 345), since = (t - pop) / 1000, sq = since < .45 ? Math.exp(-since * 9) * Math.sin(since * 26) * .06 : 0; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); g.setTransform(-K * (1 - sq), 0, 0, K * (1 + sq), w / 2 + 4 * K, h - 112 * K * (1 + sq)); g.lineCap = g.lineJoin = 'round'; g.imageSmoothingQuality = 'high';
+      paint(g, T, br);
+    } if (canvas.getContext('2d') && !canvas.figure) requestAnimationFrame(draw); return { set, paint: (c, T, pose) => { if (P.hair) paint(c, T, Math.sin(T * 2.1), pose); return !!P.hair; }, stop: () => { alive = false; } };
   };
-  globalThis.PopPart = part;
+  globalThis.PopPart = part; globalThis.PopFigure = (look) => { const c = document.createElement('canvas'); c.figure = 1; const d = PopDoll(c); d.set(look); return d; };
 })();

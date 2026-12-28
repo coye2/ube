@@ -38,3 +38,5 @@ globalThis.PopIslands = [
   ["NightWatch", "Night Watch", "", "#273a6e", "#ffd77a", "#141f42", ["#0f1530", "#35477f", "#6c7cb0", "#f0b96a", "#fff3cf"], "#ffd77a", 1, "Your first night as a mall guard. Lock up.", 0, "NightWatchMain"],
   ["Backlot", "Back Lot", "", "#f0b75c", "#fff3c9", "#7a4a6e", ["#2e1a33", "#7c4461", "#c9705f", "#f4b56c", "#fff5d5"], "#7fdcd0", 0, "A movie to finish, and the crew has quit.", 0, "BacklotMain"]
 ];
+/* the hubs share one set of colours; they are not on the way between the islands */
+globalThis.PopHubIsle = ['Hub', 'Hubs', '', '#f08a5a', '#ffd98a', '#4a2c63', ['#241536', '#5b2f63', '#c0563f', '#f2a65a', '#fff3dc'], '#ffcf4a', 0, 'Everybody is here.', 0, 'UptownCourt'];
