@@ -18,11 +18,11 @@
   window.popXbox = (frame) => {
     const doc = document.documentElement, V = { id: 'Xbox cursor', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
     const X = { raw: false, playing: false }, G = () => { try { return frame()?.contentWindow; } catch { return null; } }, locked = () => document.pointerLockElement === doc;
-    let held = 0, bad = false, away = 0, rawAt = -1e9, moved = 0, clicks = 0, last = 0, gap = 20, top = .5, stick = { x: 0, y: 0, until: 0 }, pan = { x: 0, y: 0, until: 0, was: '' }, down = -1; const until = new Map(), trail = [];
-    const set = (i, v) => { V.buttons[i].pressed = V.buttons[i].touched = v; V.buttons[i].value = v ? 1 : 0; }, tap = (i, ms = 130) => { set(i, true); until.set(i, now() + ms); };
+    let held = 0, heldAt = 0, bad = false, away = 0, rawAt = -1e9, moved = 0, clicks = 0, last = 0, gap = 20, top = .5, stick = { x: 0, y: 0, until: 0 }, pan = { x: 0, y: 0, until: 0, was: '' }, down = -1; const until = new Map(), trail = [];
+    const set = (i, v) => { V.buttons[i].pressed = V.buttons[i].touched = v; V.buttons[i].value = v ? 1 : 0; }, seen = new Map(), tap = (i, ms = 130) => { set(i, true); until.set(i, now() + ms); /* on a slow picture a press must not be over before the game has looked */ seen.set(i, 0); const f = () => { const n = seen.get(i) + 1; seen.set(i, n); if (n < 3) requestAnimationFrame(f); }; requestAnimationFrame(f); };
     const place = () => { const g = G(); try { return !g ? 'menu' : g.popFighting?.() ? 'fight' : g.popSkating?.() ? 'skate' : g.document.querySelector('.closet,.sheet') || !g.popPlain?.() ? 'menu' : 'walk'; } catch { return 'menu'; } };
     X.on = () => locked() || now() < away; X.cursor = () => X.playing && !X.raw && X.on();
-    X.pad = () => { const t = now(); for (const [i, u] of until) if (t > u) { until.delete(i); set(i, false); } const s = t < stick.until, p = t < pan.until; if (!p) pan.was = ''; V.axes = [s ? stick.x : 0, s ? stick.y : 0, p ? pan.x : 0, p ? pan.y : 0]; V.timestamp = t; return V; };
+    X.pad = () => { const t = now(); for (const [i, u] of until) if (t > u && ((seen.get(i) ?? 3) >= 3 || t > u + 900)) { until.delete(i); seen.delete(i); set(i, false); } const s = t < stick.until, p = t < pan.until; if (!p) pan.was = ''; V.axes = [s ? stick.x : 0, s ? stick.y : 0, p ? pan.x : 0, p ? pan.y : 0]; V.timestamp = t; return V; };
     X.seen = (l) => { const p = l.find((g) => g.connected && (g.buttons.some((b) => b.pressed) || g.axes.slice(0, 4).some((a) => Math.abs(a) > .5))); if (!p) return; rawAt = now(); if (!X.raw) { X.raw = true; free(); card(''); if (X.playing) { X.buzz(.5, 160); say('The whole controller works now.', 2600); } } };
     const free = () => { if (locked()) document.exitPointerLock(); for (let i = 0; i < 17; i++) set(i, false); down = -1; stick.until = pan.until = 0; };
     const grab = () => { if (X.raw || bad || !X.playing || locked() || !doc.requestPointerLock) return; try { Promise.resolve(doc.requestPointerLock()).catch((e) => { if (/NotSupported/.test(e?.name)) bad = true; }); } catch { bad = true; } };
@@ -33,7 +33,7 @@
     X.buzz = (k, ms) => { if (X.raw) for (const g of real?.() || []) g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k * .7 })?.catch?.(() => {}); };
     const ARROW = { ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 }, QUICK = { ArrowUp: 3, ArrowDown: 4, ArrowLeft: 8, ArrowRight: 9 }, CODE = { 195: 0, 196: 1, 197: 2, 198: 3, 199: 5, 200: 4, 201: 6, 202: 7, 203: 12, 204: 13, 205: 14, 206: 15, 207: 9, 208: 8, 209: 10, 210: 11 };
     X.key = (k, c, on, again) => {
-      if (X.raw || !X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(QUICK[k]); } return true; } i = ARROW[k]; }
+      if (X.raw || !X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
       if (i === undefined) return false; if (CODE[c] !== undefined) away = now() + 4000; until.delete(i); set(i, on); return true;
     };
     /* the left stick: how fast the hidden cursor goes, and which way. It stops when no movement has come for a few pictures */
