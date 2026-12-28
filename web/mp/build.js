@@ -1,1 +1,1 @@
-export const NOW = {"b":"0a234cbe","v":"3.1","t":"Better on Xbox, calmer home screen"};
+export const NOW = {"b":"11231cc5","v":"3.2","t":"No more walls on Spillway"};
