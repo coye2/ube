@@ -1,0 +1,55 @@
+# Ube: engineering handoff
+
+Running list of what was tried, the numbers, and what is next. Numbers come from the automatic reports
+(D1 database `ube-reports`, table `reports`) unless marked "headless" (Chrome or WebKit on Linux with homebrew
+test programs: only good for correctness, never for phone speed or memory).
+
+Goal order: freezes, speed, stutter, memory/crashes, other browsers. Reference device: iPhone 14, Safari 26.6.
+
+## Status (2027-01-02)
+
+| Area | State | Evidence |
+|---|---|---|
+| SpongeBob freeze after the logos | Fixed (ube36) | iPhone report 09:17 UTC: 390 draws/frame, 3,840 frames |
+| SpongeBob speed | 29-42% | same report; jitoff 2 (no block linking), 1.47M C++ dispatches/s, 732k interpreter calls/s |
+| Mario Kart: Double Dash speed | about 45-50% (Dec 2026) | older reports, CPU bound |
+| Wind Waker | not measured this round | |
+| Pipeline stutter | pipeline memory shipped (ube37 page) | headless: 2nd boot made every pipeline ahead of time |
+| Crash recovery | autosave + resume shipped | headless: autosave written, simulated kill, resume loaded |
+
+## Done this round
+
+1. **FIFO breakpoint freeze** (SpongeBob): the translator batches up to 256 bytes of gather-pipe writes before
+   handing them to Dolphin. SpongeBob reads the FIFO write pointer (GXGetFifoPtrs) to place its frame-pacing
+   breakpoint; the stale pointer put the breakpoint in front of the frame's own draw token (rp == bp, token reg
+   20, waiting for 21). Fix: hand over batched writes before every hardware register access (`UbeGpSync` in
+   src/WasmJit.cpp). Likely helps every game that paces frames with FIFO breakpoints.
+2. **Pipeline memory**: gpu.js `pipelineDesc`/`warmPipelines`; main.js `pipeCache` keeps each game's pipeline
+   states in IndexedDB `ube-pipes` and creates them with `createRenderPipelineAsync` at boot. Reports: `gpu.pipeMiss`,
+   `gpu.pipeWarm`, `pipes`.
+3. **Block linking on iPhone**: on by default again, with automatic fallback: an unclean exit of a session that had
+   it on sets `localStorage['ube-ios-chain'] = 'crashed'` and sends a `chain-crash` report.
+   Headless WebKit (Safari engine, desktop) ran a homebrew game with linking on, no crash.
+4. **Advanced menu** (web/advanced.js): every switch in one place, global or per game; writes Dolphin INI lines and
+   the core's jitoff bits.
+5. **Autosave**: hidden slot `auto` on page hide and every 5 min; resume offer after an unclean exit. Reports: `auto`.
+6. **Interpreter fallback report**: busiest instructions still going through Dolphin's interpreter, every 30 s
+   (`interp:` log line).
+7. Reports now carry `engine` (core build), `mem` (wasm heap, JS heap, device memory), `pipes`, `auto`.
+8. `tools/install-core.sh`: one command to install a new core build.
+
+## Next
+
+- Read SpongeBob's `interp:` lines and translate the busiest fallbacks in WasmJit.
+- Check block linking on the iPhone (`jit` sample fields 3-4 are chain hits/attempts per second; `chain-crash` reports).
+- Mario Kart and Wind Waker measurements on the new build; profile with the CPU phase sampler.
+- Audio: look for ring underruns in the `sound` field during slow sections; target no crackles at full speed.
+- Memory: find the real iOS ceiling (today phones get a fixed 384 MiB); watch `mem` and unclean exits.
+- Android Chrome: WebGPU needs Android 12+; the one Android report (Android 10) fell back to the software picture.
+
+## Test harness (headless, this workspace)
+
+- Homebrew programs from gamecube-webgpu (`testrom/gxtest.dol`, `gxbench.dol`, `games/*/`) copied to `public/_t/`
+  (not committed), served with COOP/COEP by a small node server; Playwright Chrome (`--enable-unsafe-webgpu
+  --use-angle=swiftshader`) or WebKit (`?safe` for the software picture: no WebGPU in Linux WebKit).
+- Use it for crashes, script errors and feature checks. Phone speed and memory only count from real reports.
