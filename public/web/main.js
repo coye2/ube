@@ -820,12 +820,14 @@ const ubeHist = [], ubeSamples = [];
 let ubeJit0 = null, ubeDisc0 = null;   // jit sample: dispatches/s, interpreter calls/s, chain stat 0/s, chain stat 1/s, blocks, modules, fallbacks
 const ubeProf = { worker: null, heap: null, cpu: null, gpu: null };
 function ubeProfile(i) {
-  if (!params.has('lab') && !params.has('prof')) return;   // only while testing: it keeps a thread awake
+  // Ube: on for every run now, but it only samples 4 s out of every 20 (?prof: always), so it does not keep a thread busy
+  const always = params.has('lab') || params.has('prof');
   if (!i?.ready || ubeProf.heap === i.heap) return;
   ubeProf.worker?.terminate(); ubeProf.heap = i.heap;
   const src = `onmessage = (e) => { const u = new Uint32Array(e.data.buf), c = (e.data.off + ${S.PH_CPU}) >> 2, g = (e.data.off + ${S.PH_GPU}) >> 2;
     const z = new Int32Array(new SharedArrayBuffer(4)); let hc = new Array(10).fill(0), hg = new Array(6).fill(0), n = 0, t = performance.now();
-    for (;;) { Atomics.wait(z, 0, 0, 0.5); hc[Math.min(9, u[c])]++; hg[Math.min(5, u[g])]++; n++;
+    for (;;) { if (!${always ? 'true' : 'false'} && ((performance.now() / 1000) | 0) % 20 >= 4) { Atomics.wait(z, 0, 0, 250); if (n) { postMessage({ hc: hc.map((x) => Math.round(100 * x / n)), hg: hg.map((x) => Math.round(100 * x / n)) }); hc.fill(0); hg.fill(0); n = 0; } t = performance.now(); continue; }
+      Atomics.wait(z, 0, 0, 0.5); hc[Math.min(9, u[c])]++; hg[Math.min(5, u[g])]++; n++;
       const now = performance.now(); if (now - t >= 1000) { postMessage({ hc: hc.map((x) => Math.round(100 * x / n)), hg: hg.map((x) => Math.round(100 * x / n)) }); hc.fill(0); hg.fill(0); n = 0; t = now; } } };`;
   ubeProf.worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
   ubeProf.worker.onmessage = (e) => { ubeProf.cpu = e.data.hc.join(','); ubeProf.gpu = e.data.hg.join(','); };

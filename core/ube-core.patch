@@ -1,5 +1,5 @@
 diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
-index 9847dde..3690525 100644
+index 9847dde..3f558f5 100644
 --- a/src/WasmJit.cpp
 +++ b/src/WasmJit.cpp
 @@ -23,6 +23,9 @@
@@ -341,7 +341,18 @@ index 9847dde..3690525 100644
      case 983:  // stfiwx: low word of ps0 as an integer
        EA_X(inst); FB(rs, 0); op(0xA7); set(M1); Write(3, M1); CheckExc(o); return true;
      case 146:  // mtmsr: fast when only MSR.EE changes and no interrupt is waiting to be taken
-@@ -1757,6 +1917,12 @@ public:
+@@ -1372,6 +1532,10 @@ public:
+     case 599: LoadF(o, true, true, false); return true;
+     case 663: StoreF(o, true, false, false); return true;
+     case 727: StoreF(o, true, true, false); return true;
++    case 567: LoadF(o, true, false, true); return true;    // lfsux (Ube)
++    case 631: LoadF(o, true, true, true); return true;     // lfdux
++    case 695: StoreF(o, true, false, true); return true;   // stfsux
++    case 759: StoreF(o, true, true, true); return true;    // stfdux
+     default:
+       return false;
+     }
+@@ -1757,6 +1921,12 @@ public:
      s_lazy_regs = !(gcw::g_shared.jit_off & 16);
      s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
      s_direct_abi = !(gcw::g_shared.jit_off & 64);
@@ -354,7 +365,7 @@ index 9847dde..3690525 100644
    }
  
    bool Init() override
-@@ -1771,6 +1937,7 @@ public:
+@@ -1771,6 +1941,7 @@ public:
      analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
      if (!m_block_cache.Init())
        return false;
@@ -362,7 +373,7 @@ index 9847dde..3690525 100644
      code_block.m_stats = &js.st;
      code_block.m_gpa = &js.gpa;
      code_block.m_fpa = &js.fpa;
-@@ -1855,6 +2022,13 @@ public:
+@@ -1855,6 +2026,13 @@ public:
      b->normalEntry = b->near_begin = b->near_end = reinterpret_cast<u8*>(blk);
      b->far_begin = b->far_end = nullptr;
      m_block_cache.FinalizeBlock(*b, jo.enableBlocklink, code_block, m_code_buffer);
@@ -376,7 +387,7 @@ index 9847dde..3690525 100644
    }
  
    void EraseSingleBlock(const JitBlock& block) override { m_block_cache.EraseSingleBlock(block); }
-@@ -2141,6 +2315,11 @@ private:
+@@ -2141,6 +2319,11 @@ private:
      blk->perfmon = (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) != 0;
      blk->state = has_hle ? 3 : 0;
      std::memcpy(blk->ops, ops.data(), sizeof(Op) * ops.size());
@@ -388,7 +399,7 @@ index 9847dde..3690525 100644
      return blk;
    }
  
-@@ -2152,6 +2331,14 @@ private:
+@@ -2152,6 +2335,14 @@ private:
      batch.swap(m_pending);
      if (batch.empty())
        return;
@@ -403,7 +414,7 @@ index 9847dde..3690525 100644
  
      Gen gen;
      W code;  // code section body
-@@ -2277,7 +2464,7 @@ private:
+@@ -2277,7 +2468,7 @@ private:
        // probably no WebAssembly tail calls in this browser: translate again without chaining
        ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
        s_chain = false;
@@ -412,7 +423,7 @@ index 9847dde..3690525 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
-@@ -2290,6 +2477,8 @@ private:
+@@ -2290,6 +2481,8 @@ private:
        }
        blk->table_index = indices[i];
        blk->state = 2;
@@ -421,7 +432,7 @@ index 9847dde..3690525 100644
        if (regions[i].size() > 1)  // remember which blocks this function contains, for invalidation
        {
          m_members[blk] = regions[i];
-@@ -2299,6 +2488,7 @@ private:
+@@ -2299,6 +2492,7 @@ private:
      }
      if (ok)
      {
