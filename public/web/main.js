@@ -387,6 +387,7 @@ function load(file, name) {
   if (snapshotBusy) { notice('Wait for the snapshot to finish before opening a game.'); return; }
   current = { file, name };
   ubeAdv.setGame(name);
+  ubeTunePick(name);
   setTimeout(() => ubeOfferResume(name), 8000);
   ubeCompatApply(name);
   if (!started) { started = true; start(); }   // first game: start the emulator now (it boots `current`)
@@ -624,6 +625,48 @@ $('delete-state-submit').addEventListener('click', async () => {
 });
 $('save').addEventListener('click', () => saveState());
 
+
+// ---- Ube auto-tune: the translator's unit size is tried per game while you play, and the fastest kept ----
+// Each session with a game runs one variant (how many blocks go into one translated function: 4, 8, 16, 32);
+// its average speed in gameplay (after the first 45 s, screen on) is recorded; once each variant has 90 s of
+// gameplay the best one is used from then on. Nothing to do for the player; ?tune=off or an explicit jitoff
+// setting turns it off. Results travel in the reports (field tune).
+const UBE_TUNE_KEY = 'ube-tune1';
+const UBE_TUNE_VARIANTS = [{ id: 'r4', add: 0 }, { id: 'r8', add: 1024 }, { id: 'r16', add: 2048 }, { id: 'r32', add: 3072 }];
+const ubeTune = { game: null, variant: null, t0: 0, sum: 0, n: 0, saveT: 0 };
+function ubeTuneAll() { try { return JSON.parse(localStorage.getItem(UBE_TUNE_KEY) || '{}'); } catch { return {}; } }
+function ubeTuneSave(all) { try { localStorage.setItem(UBE_TUNE_KEY, JSON.stringify(all)); } catch {} }
+function ubeTuneActive() { return params.get('tune') === 'on' && !params.has('lab') && ubeParam('jitoff') == null; }   // opt-in (?tune=on): 4-block units measured fastest in Safari's engine
+function ubeTunePick(name) {
+  ubeTuneFlush();
+  ubeTune.game = name; ubeTune.variant = null; ubeTune.sum = 0; ubeTune.n = 0; ubeTune.t0 = performance.now();
+  if (!ubeTuneActive()) return;
+  const g = ubeTuneAll()[name] || {};
+  const untested = UBE_TUNE_VARIANTS.find((v) => !(g[v.id]?.n >= 90));
+  if (untested) ubeTune.variant = untested;
+  else ubeTune.variant = UBE_TUNE_VARIANTS.reduce((a, v) => (g[v.id].sum / g[v.id].n > g[a.id].sum / g[a.id].n ? v : a), UBE_TUNE_VARIANTS[0]);
+  ubeTune.explore = !!untested;
+}
+function ubeTuneJit(j) { return ubeTune.variant ? (j & ~3072) | ubeTune.variant.add : j; }
+function ubeTuneSample(s) {
+  if (!ubeTune.variant || !ubeTune.explore || s.state !== 'running' || document.visibilityState !== 'visible') return;
+  if (performance.now() - ubeTune.t0 < 45000 || !s.fps) return;
+  ubeTune.sum += s.speed; ubeTune.n++;
+  if (++ubeTune.saveT >= 15) ubeTuneFlush();
+}
+function ubeTuneFlush() {
+  ubeTune.saveT = 0;
+  if (!ubeTune.variant || !ubeTune.n || !ubeTune.game) return;
+  const all = ubeTuneAll(), g = (all[ubeTune.game] ||= {}), v = (g[ubeTune.variant.id] ||= { sum: 0, n: 0 });
+  v.sum += ubeTune.sum; v.n += ubeTune.n; ubeTune.sum = 0; ubeTune.n = 0;
+  ubeTuneSave(all);
+}
+addEventListener('pagehide', ubeTuneFlush);
+function ubeTuneReport() {
+  const g = ubeTune.game ? ubeTuneAll()[ubeTune.game] : null;
+  return { using: ubeTune.variant?.id || null, exploring: !!ubeTune.explore, results: g ? Object.fromEntries(Object.entries(g).map(([k, v]) => [k, { avg: Math.round(v.sum / v.n), secs: v.n }])) : null };
+}
+
 // ---- Ube: autosave and crash recovery ----
 // A phone can kill the tab (memory, a call, backgrounding) without warning. The game is saved to a hidden "auto"
 // slot when the page is hidden and every few minutes while playing (Advanced menu: autosave). If the last visit
@@ -797,7 +840,7 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 // work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
 // Ube Lab (web/lab.js) sets test settings here; otherwise they come from the address (?oc=…, ?jitoff=…).
 const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : ubeAdv.value('oc') ?? 100);
-const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : ubeAdv.jitoff(defaultJitOff()));
+const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : ubeTuneJit(ubeAdv.jitoff(defaultJitOff())));
 function ubeGameIni() {
   const lines = [];
   const oc = ubeOc();
@@ -852,7 +895,7 @@ window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
   const i0 = instances[0];
   const body = { run: ubeRun, kind, time: new Date().toISOString(), ua: navigator.userAgent, game: current?.name || null, config: ubeConfig(),
-    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, auto: ubeAuto, engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
+    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, auto: ubeAuto, tune: ubeTuneReport(), engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
     samples: ubeSamples.slice(ubeSampleSent), log: ubeLogQueue.splice(0).join('\n').slice(-20000), ...extra };
   ubeSampleSent = ubeSamples.length;
   const data = JSON.stringify(body);
@@ -884,6 +927,7 @@ setInterval(() => {
     busy: Math.round(100 * (busy - ubeBusy0) / (now - ubeT0)), gap: Math.round(ubeGap), speed: Math.round((i0?.speed || 0) * 100),
     fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
   ubeSamples.push(sample); if (ubeSamples.length > 600) ubeSamples.shift();
+  ubeTuneSample(sample);
   ubeHist.push(`${sample.busy}%/${sample.gap}ms/${sample.speed}%`);
   if (ubeHist.length > 10) ubeHist.shift();
   ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${ubeJitOff()}, oc ${ubeOc()}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;

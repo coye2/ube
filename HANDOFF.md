@@ -43,6 +43,14 @@ Goal order: freezes, speed, stutter, memory/crashes, other browsers. Reference d
    Headless: four homebrew programs run as before.
 10. `tools/install-core.sh`: one command to install a new core build.
 
+## Measured: translator unit size (headless WebKit = Safari's engine, Crafti uncapped, two rounds each)
+
+Blocks per translated function 4 / 16 / 32: 121+87 / 107+80 / 86+76 % speed. Bigger units are slower in JavaScriptCore,
+so 4 stays the default. Auto-tune per game exists (?tune=on) but is off by default.
+
+SpongeBob profile on iPhone (ube41): CPU thread 96-98% in translated code, graphics thread 99-100% idle, interpreter
+calls ~20k/s. The limit is the speed of the generated code itself.
+
 ## Next
 
 - Read SpongeBob's `interp:` lines and translate the busiest fallbacks in WasmJit.
