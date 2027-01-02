@@ -299,7 +299,12 @@ export class GpuRenderer {
     let key = prim + ':' + rs + ':' + ds + ':' + bs + ':' + (pixelDepth ? 1 : 0) + ':' + stride;
     for (let i = 0; i < 15; i++) key += ':' + u32[attrs + i];
     let pipeline = this.pipelines.get(key);
-    if (!pipeline) { pipeline = this.makePipeline(prim, cull, ds, bs, pixelDepth, stride, attrs); this.pipelines.set(key, pipeline); this.stats.pipelines++; }
+    if (!pipeline) {
+      const A = Array.from(u32.subarray(attrs, attrs + 15));
+      pipeline = this.device.createRenderPipeline(this.pipelineDesc(prim, cull, ds, bs, pixelDepth, stride, A));
+      this.pipelines.set(key, pipeline); this.stats.pipelines++; this.stats.pipeMiss = (this.stats.pipeMiss || 0) + 1;
+      this.onNewPipeline?.([prim, rs, ds, bs, pixelDepth ? 1 : 0, stride, ...A]);
+    }
 
     const pass = this.efbPass();
     // ---- uniforms
@@ -351,12 +356,30 @@ export class GpuRenderer {
     this.stats.draws++;
   }
 
-  makePipeline(prim, cull, ds, bs, pixelDepth, stride, attrs) {
-    const u32 = this.u32, dual = this.gpu.dualSrc;
+  // Ube: pipelines the game used before (per game, kept by the page) are made ahead of time, off the main path,
+  // so the first draw that needs one does not stall while Safari compiles it. e = [prim, rs, ds, bs, pixelDepth, stride, 15 attrs].
+  warmPipelines(list) {
+    let queued = 0;
+    for (const e of list) {
+      if (!Array.isArray(e) || e.length !== 21) continue;
+      const [prim, rs, ds, bs, pd, stride] = e, A = e.slice(6);
+      if ((rs & 3) === 3 || !stride) continue;
+      let key = prim + ':' + rs + ':' + ds + ':' + bs + ':' + pd + ':' + stride;
+      for (let i = 0; i < 15; i++) key += ':' + A[i];
+      if (this.pipelines.has(key)) continue;
+      queued++;
+      this.device.createRenderPipelineAsync(this.pipelineDesc(prim, rs & 3, ds, bs, !!pd, stride, A))
+        .then((pl) => { if (!this.pipelines.has(key)) { this.pipelines.set(key, pl); this.stats.pipeWarm = (this.stats.pipeWarm || 0) + 1; } })
+        .catch(() => {});
+    }
+    return queued;
+  }
+  pipelineDesc(prim, cull, ds, bs, pixelDepth, stride, A) {
+    const dual = this.gpu.dualSrc;
     // vertex layout: enabled attributes come from the emulator's vertex buffer, missing ones read zeros
     const a0 = [], a1 = [];
     for (let i = 0; i < 15; i++) {
-      const a = u32[attrs + i], enable = a & 1, integer = a & 2, type = (a >> 4) & 15, comps = (a >> 8) & 15, offset = a >>> 16;
+      const a = A[i], enable = a & 1, integer = a & 2, type = (a >> 4) & 15, comps = (a >> 8) & 15, offset = a >>> 16;
       const isInt = i === 1;   // location 1 (position matrix index) is the only integer input
       if (enable) {
         let format;
@@ -385,7 +408,7 @@ export class GpuRenderer {
     // laid a dark navy veil over every 3D scene. Those draws now output the real (TEV) alpha for the blend.
     const module = this.module(dual, pixelDepth, this.blendFix && !dual && !!useDual && !!blendEnable);
     const topology = TOPOLOGY[prim] || 'triangle-list';
-    return this.device.createRenderPipeline({
+    return ({
       layout: this.gxPipelineLayout,
       vertex: { module, entryPoint: 'vmain', buffers: [{ arrayStride: stride, attributes: a0 }, { arrayStride: 16, stepMode: 'instance', attributes: a1 }] },
       fragment: { module, entryPoint: 'fmain', targets: [target] },

@@ -369,7 +369,7 @@ async function start() {
   $('gpuinfo').textContent = g ? `WebGPU adapter: ${[g.gpuInfo.vendor, g.gpuInfo.architecture, g.gpuInfo.device, g.gpuInfo.description].filter(Boolean).join(' / ') || 'unnamed'}${g.gpuInfo.isFallbackAdapter ? ' (SOFTWARE FALLBACK)' : ' (hardware)'}` : '';
   $('info').textContent = current ? '' : 'Ready. Open a file or start the built-in test.';
   $('diffcanvas')?.parentElement.remove(); $('diff').textContent = ''; cmp.frames = 0; cmp.last = null;
-  for (const i of instances) { Atomics.store(i.u32, (i.shared + S.LOCKSTEP) >> 2, comparing() ? 1 : 0); i.writePad(); if (current) i.boot(current.file, current.name); }
+  for (const i of instances) { Atomics.store(i.u32, (i.shared + S.LOCKSTEP) >> 2, comparing() ? 1 : 0); i.writePad(); if (current) { pipeCache.attach(i, current.name); i.boot(current.file, current.name); } }
   if (current) $('drop').style.display = 'none';
 }
 function load(file, name) {
@@ -380,7 +380,7 @@ function load(file, name) {
   setTimeout(refreshSlots, 0);
   $('drop').style.display = 'none';
   $('info').textContent = 'Starting ' + name + '…';
-  for (const i of instances) if (i.ready) i.boot(file, name);
+  for (const i of instances) if (i.ready) { pipeCache.attach(i, name); i.boot(file, name); }
 }
 async function loadUrl(url) {
   const r = await fetch(url);
@@ -394,6 +394,39 @@ addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.re
 for (const id of ['renderer']) $(id).addEventListener('change', start);
 for (const id of ['cpu', 'dual', 'ir']) $(id).addEventListener('change', () => { if (current) load(current.file, current.name); });
 $('uncap').addEventListener('change', () => { for (const i of instances) i.cmd('set speed ' + ($('uncap').checked ? 0 : 1)); });
+
+// ---- Ube: graphics pipelines each game used, kept per game so the next session makes them ahead of time ----
+// (no first-use stall while Safari compiles a pipeline). ?pipes=0 skips this, ?pipes=reset forgets every game's list.
+const pipeCache = {
+  db: null, game: null, list: [], seen: new Set(), timer: 0,
+  open() {
+    return (this.db ||= new Promise((res, rej) => {
+      const r = indexedDB.open('ube-pipes', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('pipes');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+  },
+  async get(key) { const db = await this.open(); return new Promise((res) => { const q = db.transaction('pipes').objectStore('pipes').get(key); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); },
+  async put(key, v) { const db = await this.open(); return new Promise((res) => { const tx = db.transaction('pipes', 'readwrite'); tx.objectStore('pipes').put(v, key); tx.oncomplete = tx.onerror = () => res(); }); },
+  async attach(inst, name) {
+    const mode = new URLSearchParams(location.search).get('pipes');
+    if (!inst.gpu || mode === '0') return;
+    try {
+      if (mode === 'reset') { const db = await this.open(); db.transaction('pipes', 'readwrite').objectStore('pipes').clear(); }
+      this.game = name; this.list = []; this.seen = new Set();
+      const saved = (await this.get(name)) || [];
+      for (const e of saved) { const k = e.join(':'); if (!this.seen.has(k)) { this.seen.add(k); this.list.push(e); } }
+      const n = inst.gpu.warmPipelines(this.list);
+      ubePipeStats.saved = this.list.length; ubePipeStats.queued = n;
+      inst.gpu.onNewPipeline = (e) => {
+        const k = e.join(':'); if (this.seen.has(k) || this.game !== name) return;
+        this.seen.add(k); this.list.push(e);
+        clearTimeout(this.timer); this.timer = setTimeout(() => this.put(name, this.list.slice(-4000)), 3000);
+      };
+    } catch (err) { log('pipeline cache: ' + err); }
+  },
+};
+const ubePipeStats = { saved: 0, queued: 0 };
 
 // ---- save states: Dolphin's own snapshots, kept in this browser's IndexedDB per game and slot ----
 const saves = {
@@ -757,11 +790,18 @@ function ubeConfig() {
   return { renderer: $('renderer').value, cpu: $('cpu').value, dual: $('dual').checked ? 1 : 0, ir: $('ir').value, uncap: $('uncap').checked ? 1 : 0,
     oc: ubeOc(), jitoff: ubeJitOff(), ini: ubeParam('ini'), tune: ubeParam('tune'), core: ubeCore(), sound: params.get('sound') !== '0' ? 1 : 0, cores: navigator.hardwareConcurrency, cpu: $("cpu").value };
 }
+// which core build is running (the service worker's cache name), and memory as far as the browser tells
+let ubeEngine = null;
+caches?.keys?.().then((ks) => { ubeEngine = ks.find((k) => k.startsWith('ube-engine')) || null; }).catch(() => {});
+function ubeMemInfo() {
+  const i0 = instances[0], m = performance.memory;
+  return { wasm: i0?.heap?.byteLength || null, js: m ? Math.round(m.usedJSHeapSize / 1048576) : null, dev: navigator.deviceMemory || null };
+}
 window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
   const i0 = instances[0];
   const body = { run: ubeRun, kind, time: new Date().toISOString(), ua: navigator.userAgent, game: current?.name || null, config: ubeConfig(),
-    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
+    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
     samples: ubeSamples.slice(ubeSampleSent), log: ubeLogQueue.splice(0).join('\n').slice(-20000), ...extra };
   ubeSampleSent = ubeSamples.length;
   const data = JSON.stringify(body);
