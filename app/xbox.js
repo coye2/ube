@@ -23,15 +23,18 @@ globalThis.PopSteady = () => {
   return q;
 };
 /* with game controls on, Edge still sends part of it a second time: the D-pad as arrow keys, A as Enter or a click, the stick as the pointer */
+const popAlive = (real) => { let at = -1e9; const old = new Map(); return () => { const t = performance.now(); let l = []; try { l = [...(real?.() || [])]; } catch {} for (const p of l) { if (!p?.connected) continue; const was = old.get(p.index), on = p.buttons.some((b) => b.pressed || b.value > .04) || p.axes.some((a) => Math.abs(a) > .06); if (on || was !== undefined && was !== p.timestamp) at = t; old.set(p.index, p.timestamp); } return t - at < 1500; }; };
+/* the game's page and the page around it share one answer */
+const dadAlive = () => { try { return parent !== window && parent.popIsAlive || null; } catch { return null; } };
 const popEcho = (k, c) => c >= 195 && c <= 218 || /^(Arrow|Enter$|Tab$|Gamepad|Page|Home$|End$|Unidentified| $)/.test(k || '');
 /* careful mode: a console on which a flight never arrived gets the plain layer from before the bumpers and full screen were kept in; it asks the least of the browser */
 window.popOldPad = (() => { try { if (parent !== window) return !!parent.popOldPad; return localStorage.getItem('popFlight') === '1' || localStorage.getItem('popSafe') === '1'; } catch { return false; } })(); if (window.popOldPad && parent === window) try { localStorage.setItem('popSafe', '1'); localStorage.removeItem('popFlight'); } catch {}
 if (window.popOldPad) (() => {
   const now = () => performance.now(), inside = parent !== window, dad = (() => { try { return inside ? parent : null; } catch { return null; } })();
-  const real = navigator.getGamepads?.bind(navigator);
+  const real = navigator.getGamepads?.bind(navigator), alive = (dadAlive() || popAlive(real));
   function install(X) {
     try { if ('gamepadInputEmulation' in navigator) navigator.gamepadInputEmulation = 'gamepad'; } catch {}
-    try { Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => { const l = [...(real?.() || [])].filter(Boolean); X.seen(l); return X.raw || !X.on() ? l : [X.pad()]; } }); } catch {}
+    try { Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => { const l = [...(real?.() || [])].filter(Boolean); alive(); X.seen(l); return X.raw || !X.on() ? l : [X.pad()]; } }); } catch {}
     /* holding Menu opens the browser's own menu with "Use game controls" in it: nothing on the page may cancel that (the Flash player does) */
     addEventListener('contextmenu', (e) => { e.stopImmediatePropagation(); X.menu(); }, true);
     for (const t of ['keydown', 'keyup']) addEventListener(t, (e) => { if (X.key(e.key, e.keyCode, t === 'keydown', e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
@@ -50,14 +53,14 @@ if (window.popOldPad) (() => {
     X.seen = (l) => { const p = l.find((g) => g.connected && (g.buttons.some((b) => b.pressed) || g.axes.slice(0, 4).some((a) => Math.abs(a) > .5))); if (!p) return; rawAt = now(); if (!X.raw) { X.raw = true; free(); card(''); if (X.playing) { X.buzz(.5, 160); say('The whole controller works now.', 2600); } } };
     const free = () => { if (locked()) document.exitPointerLock(); for (let i = 0; i < 17; i++) set(i, false); down = -1; stick.until = pan.until = 0; };
     const grab = () => { if (X.raw || bad || !X.playing || locked() || !doc.requestPointerLock) return; try { Promise.resolve(doc.requestPointerLock()).catch((e) => { if (/NotSupported/.test(e?.name)) bad = true; }); } catch { bad = true; } };
-    X.click = () => { if (X.playing && now() - rawAt > 900) { if (X.raw && !locked()) X.raw = false; grab(); } };
+    X.click = () => { if (X.raw && alive()) return; if (X.playing && now() - rawAt > 900) { if (X.raw && !locked()) X.raw = false; grab(); } };
     X.menu = () => { if (locked()) free(); };                       /* the browser's menu needs its cursor back */
     const awake = () => { if (X.playing && !document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); }; document.addEventListener('visibilitychange', awake); X.start = () => { X.playing = true; awake(); grab(); setTimeout(() => { if (!X.raw) tips(); }, 900); }; X.stop = () => { X.playing = false; free(); card(''); };
     X.back = () => { if (!X.cursor()) return false; tap(place() === 'walk' ? 9 : 1); return true; };
     X.buzz = (k, ms) => { if (X.raw) for (const g of real?.() || []) g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k * .7 })?.catch?.(() => {}); };
     const ARROW = { ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 }, QUICK = { ArrowUp: 3, ArrowDown: 4, ArrowLeft: 8, ArrowRight: 9 }, CODE = { 195: 0, 196: 1, 197: 2, 198: 3, 199: 5, 200: 4, 201: 6, 202: 7, 203: 12, 204: 13, 205: 14, 206: 15, 207: 9, 208: 8, 209: 10, 210: 11 };
     X.key = (k, c, on, again) => {
-      if (X.raw) { X.seen([...(real?.() || [])].filter(Boolean)); return now() - rawAt < 600 && popEcho(k, c); } if (!X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
+      if (X.raw) return alive() && popEcho(k, c); if (!X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
       if (i === undefined) return false; if (CODE[c] !== undefined) away = now() + 4000; until.delete(i); set(i, on); return true;
     };
     /* the left stick: how fast the hidden cursor goes, and which way. It stops when no movement has come for a few pictures */
@@ -74,17 +77,17 @@ if (window.popOldPad) (() => {
     const say = card, MENU = '<small>For every button: hold <i>&#9776;</i> and choose Use game controls.</small>', tips = () => { if (X.raw || !X.playing) return; card(locked() ? 'Left stick walks <i>A</i> jump or use <i>B</i> menu<br>D-pad: map, items, wardrobe. Hold it to talk' + MENU : 'Press <i>A</i> once to start' + MENU, 9000); };
     /* View takes the controller away from the page in Edge, until the guide has been opened and closed */
     let lost = 0; setInterval(() => { if (X.playing && window.popAtHome) X.stop(); if (!X.playing || document.hidden) return; X.seen([...(real?.() || [])].filter(Boolean)); if (document.hasFocus()) { if (lost) card(''); lost = 0; } else if (++lost === 3) { try { window.focus(); G()?.focus(); } catch {} } else if (lost === 6) card('Press the Xbox button twice to get the controller back.'); }, 300);
-    window.popX = X; install(X); return X;
+    window.popIsAlive = alive; window.popX = X; install(X); return X;
   };
 })();
 /* everything else */
 (() => {
   if (window.popOldPad) return;
   const now = () => performance.now(), inside = parent !== window, dad = (() => { try { return inside ? parent : null; } catch { return null; } })();
-  const real = navigator.getGamepads?.bind(navigator);
+  const real = navigator.getGamepads?.bind(navigator), alive = (dadAlive() || popAlive(real));
   function install(X) {
     try { if ('gamepadInputEmulation' in navigator) navigator.gamepadInputEmulation = 'gamepad'; } catch {}
-    try { Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => { const l = [...(real?.() || [])].filter(Boolean); X.seen(l); return X.raw || !X.on() ? l : [X.pad()]; } }); } catch {}
+    try { Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => { const l = [...(real?.() || [])].filter(Boolean); alive(); X.seen(l); return X.raw || !X.on() ? l : [X.pad()]; } }); } catch {}
     /* holding Menu opens the browser's own menu with "Use game controls" in it: nothing on the page may cancel that (the Flash player does) */
     addEventListener('contextmenu', (e) => { e.stopImmediatePropagation(); X.menu(); }, true);
     for (const t of ['keydown', 'keyup']) addEventListener(t, (e) => { if (X.key(e.key, e.keyCode, t === 'keydown', e.repeat)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
@@ -108,9 +111,9 @@ if (window.popOldPad) (() => {
     const free = () => { if (locked()) document.exitPointerLock(); for (let i = 0; i < 17; i++) set(i, false); down = -1; stick.until = pan.until = 0; };
     const grab = () => { if (X.safe || X.raw || bad || !X.playing || locked() || !doc.requestPointerLock) return; try { Promise.resolve(doc.requestPointerLock()).catch((e) => { if (/NotSupported/.test(e?.name)) bad = true; }); } catch { bad = true; } };
     /* Edge took game controls away (Menu held, a menu of its own, the guide): carry on with the cursor's movements at once, without a word */
-    const fall = () => { if (!X.raw || now() - rawAt < 500) return; X.raw = false; grab(); }, full = () => { if (X.playing && !document.fullscreenElement && document.fullscreenEnabled) try { ours = now(); Promise.resolve(doc.requestFullscreen({ navigationUI: 'hide' })).then(keep, () => {}); } catch {} };
+    let strays = 0, strayAt = 0; const fall = (sure) => { if (!X.raw) return; if (alive()) { strays = 0; return; } const t = now(); if (t - strayAt > 400) strays = 0; if (!strays) X.since = t; strayAt = t; strays++; if (!sure && (strays < 8 || t - X.since < 450)) return; strays = 0; X.raw = false; }, full = () => { if (X.playing && !document.fullscreenElement && document.fullscreenEnabled) try { ours = now(); Promise.resolve(doc.requestFullscreen({ navigationUI: 'hide' })).then(keep, () => {}); } catch {} };
         const keep = () => {  }; let ours = -1e9, backAt = -1e9; document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) return keep(); if (X.cursor() && document.hasFocus() && now() - ours > 400 && now() - backAt > 400) X.back(); });
-    X.mouse = (t, e) => { if (X.raw) { X.seen([...(real?.() || [])].filter(Boolean)); if (now() - rawAt < 600) return true; /* the controller has already said it */ } if (!X.playing) return false; if (X.raw) { if (t === 'pointermove' || t === 'pointerdown') fall(); if (X.raw) return false; } if (e.button === 3 || e.button === 4) { if (t === 'pointerdown' || t === 'mousedown' && now() - backAt > 300) { backAt = now(); tap(e.button === 3 ? 4 : 5); } return true; } if (t === 'pointermove') move(e); else if (t === 'pointerdown') press(e); else if (t === 'pointerup' || t === 'pointercancel') { lift(e); grab(); full(); } else if (t === 'wheel') wheel(e); return true; };
+    X.mouse = (t, e) => { if (X.raw && alive()) return true;   /* the controller has already said it */ if (!X.playing) return false; if (X.raw) { if (t === 'pointermove' || t === 'pointerdown') fall(t === 'pointerdown'); if (X.raw) return false; } if (e.button === 3 || e.button === 4) { if (t === 'pointerdown' || t === 'mousedown' && now() - backAt > 300) { backAt = now(); tap(e.button === 3 ? 4 : 5); } return true; } if (t === 'pointermove') move(e); else if (t === 'pointerdown') press(e); else if (t === 'pointerup' || t === 'pointercancel') { lift(e); grab(); full(); } else if (t === 'wheel') wheel(e); return true; };
     /* the row of entries: always back to the middle */
     const MID = 8, st = () => history.state?.popRow; let homing = 0; const middle = () => { const s = st(); if (s !== undefined && s !== MID) { homing = now(); history.go(MID - s); } };
     X.row = () => { if (X.safe) return; try { if (st() === undefined) { for (let i = 0; i <= MID * 2; i++) history.pushState({ popRow: i }, ''); homing = now(); history.go(-MID); } else if (st() === MID && window.navigation && !navigation.canGoForward) { for (let i = MID + 1; i <= MID * 2; i++) history.pushState({ popRow: i }, ''); homing = now(); history.go(-MID); } } catch {} };
@@ -121,7 +124,7 @@ if (window.popOldPad) (() => {
     X.buzz = (k, ms) => { if (X.raw) for (const g of real?.() || []) g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k * .7 })?.catch?.(() => {}); };
     const ARROW = { ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 }, QUICK = { ArrowUp: 3, ArrowDown: 4, ArrowLeft: 8, ArrowRight: 9 }, CODE = { 195: 0, 196: 1, 197: 2, 198: 3, 199: 5, 200: 4, 201: 6, 202: 7, 203: 12, 204: 13, 205: 14, 206: 15, 207: 9, 208: 8, 209: 10, 210: 11 };
     X.key = (k, c, on, again) => {
-      if (X.raw) { X.seen([...(real?.() || [])].filter(Boolean)); if (now() - rawAt < 600 && popEcho(k, c)) return true; } if (!X.playing) return false; const esc = k === 'Escape' || c === 27 || k === 'GoBack', hist = c === 166 || k === 'BrowserBack' ? 4 : c === 167 || k === 'BrowserForward' ? 5 : 0; if (esc || hist) { if (on && !again && !X.raw) { backAt = now(); tap(hist || 1); } return true; } if (X.raw) { if (on && k in ARROW && now() - rawAt > 500) fall(); else return CODE[c] !== undefined; } let i = CODE[c]; if (i === undefined && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
+      if (X.raw && alive() && popEcho(k, c)) return true; if (!X.playing) return false; const esc = k === 'Escape' || c === 27 || k === 'GoBack', hist = c === 166 || k === 'BrowserBack' ? 4 : c === 167 || k === 'BrowserForward' ? 5 : 0; if (esc || hist) { if (on && !again && !X.raw) { backAt = now(); tap(hist || 1); } return true; } if (X.raw) { if (on && k in ARROW && now() - rawAt > 500) fall(); else return CODE[c] !== undefined; } let i = CODE[c]; if (i === undefined && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
       if (i === undefined) return false; until.delete(i); set(i, on); return true;
     };
     /* the left stick: how fast the hidden cursor goes, and which way. It stops when no movement has come for a few pictures */
@@ -137,6 +140,6 @@ if (window.popOldPad) (() => {
     const say = card, MENU = '<small>For every button: hold <i>&#9776;</i> and choose Use game controls. After that, do not hold it again.</small>', tips = () => { if (X.raw || !X.playing) return; card('Left stick walks <i>A</i> jump or use <i>B</i> menu<br>D-pad: map, items, wardrobe. Hold it to talk' + MENU, 9000); };
     /* View takes the controller away from the page in Edge, until the guide has been opened and closed */
     let lost = 0; setInterval(() => { if (X.playing && window.popAtHome) X.stop(); if (!X.playing || document.hidden) return; if (place() === 'walk') X.row(); X.seen([...(real?.() || [])].filter(Boolean)); if (document.hasFocus()) { if (lost) card(''); lost = 0; } else if (++lost === 3) { try { window.focus(); if (!X.raw) G()?.focus(); } catch {} } else if (lost === 6) card('Press the Xbox button twice to get the controller back.'); }, 300);
-    window.popX = X; install(X); return X;
+    window.popIsAlive = alive; window.popX = X; install(X); return X;
   };
 })();
