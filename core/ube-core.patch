@@ -1,5 +1,5 @@
 diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
-index 9847dde..4aa7054 100644
+index 9847dde..ebd3b59 100644
 --- a/src/WasmJit.cpp
 +++ b/src/WasmJit.cpp
 @@ -23,6 +23,9 @@
@@ -138,7 +138,35 @@ index 9847dde..4aa7054 100644
  EMSCRIPTEN_KEEPALIVE double gcw_j_frsqrte(double v) { return Common::ApproximateReciprocalSquareRoot(v); }
  EMSCRIPTEN_KEEPALIVE double gcw_j_fres(double v) { return Common::ApproximateReciprocal(v); }
  // dcbf with the data cache not emulated: Dolphin only drops translated code on that cache line
-@@ -1757,6 +1828,12 @@ public:
+@@ -1231,6 +1302,27 @@ public:
+     auto dst = [&]() { setG(rd, T0); if (rc) CR0(T0); return true; };
+     switch (sub)
+     {
++    case 19:  // mfcr (and mfocrf): build the 32-bit CR from Dolphin's per-field format (Ube)
++    {
++      if (!s_cache_cr) return false;
++      I32(0);
++      for (u32 bit = 0; bit < 32; bit++) { CRBit(bit); I32(31 - bit); op(0x74); op(0x72); }
++      set(T0); setG(rd, T0);
++      return true;
++    }
++    case 144:  // mtcrf (and mtocrf): each selected 4-bit field through Dolphin's lookup table (Ube)
++    {
++      if (!s_cache_cr) return false;
++      const u32 crm = (inst >> 12) & 0xFF;
++      for (u32 f = 0; f < 8; f++)
++      {
++        if (!(crm & (0x80u >> f))) continue;
++        G(rs); I32(28 - 4 * f); op(0x76); I32(15); op(0x71);
++        I32(3); op(0x74); I32(addr(PowerPC::ConditionRegister::s_crTable.data())); op(0x6A); ld64();
++        setCR(f);
++      }
++      return true;
++    }
+     case 86:  // dcbf: with the data cache not emulated Dolphin only invalidates translated code
+       if (s_ppc->m_enable_dcache) return false;
+       EA_X(inst); get(T0); call(FN_DCBF); return true;
+@@ -1757,6 +1849,12 @@ public:
      s_lazy_regs = !(gcw::g_shared.jit_off & 16);
      s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
      s_direct_abi = !(gcw::g_shared.jit_off & 64);
@@ -151,7 +179,7 @@ index 9847dde..4aa7054 100644
    }
  
    bool Init() override
-@@ -1771,6 +1848,7 @@ public:
+@@ -1771,6 +1869,7 @@ public:
      analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
      if (!m_block_cache.Init())
        return false;
@@ -159,7 +187,7 @@ index 9847dde..4aa7054 100644
      code_block.m_stats = &js.st;
      code_block.m_gpa = &js.gpa;
      code_block.m_fpa = &js.fpa;
-@@ -1855,6 +1933,13 @@ public:
+@@ -1855,6 +1954,13 @@ public:
      b->normalEntry = b->near_begin = b->near_end = reinterpret_cast<u8*>(blk);
      b->far_begin = b->far_end = nullptr;
      m_block_cache.FinalizeBlock(*b, jo.enableBlocklink, code_block, m_code_buffer);
@@ -173,7 +201,7 @@ index 9847dde..4aa7054 100644
    }
  
    void EraseSingleBlock(const JitBlock& block) override { m_block_cache.EraseSingleBlock(block); }
-@@ -2141,6 +2226,11 @@ private:
+@@ -2141,6 +2247,11 @@ private:
      blk->perfmon = (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) != 0;
      blk->state = has_hle ? 3 : 0;
      std::memcpy(blk->ops, ops.data(), sizeof(Op) * ops.size());
@@ -185,7 +213,7 @@ index 9847dde..4aa7054 100644
      return blk;
    }
  
-@@ -2152,6 +2242,14 @@ private:
+@@ -2152,6 +2263,14 @@ private:
      batch.swap(m_pending);
      if (batch.empty())
        return;
@@ -200,7 +228,7 @@ index 9847dde..4aa7054 100644
  
      Gen gen;
      W code;  // code section body
-@@ -2277,7 +2375,7 @@ private:
+@@ -2277,7 +2396,7 @@ private:
        // probably no WebAssembly tail calls in this browser: translate again without chaining
        ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
        s_chain = false;
@@ -209,7 +237,7 @@ index 9847dde..4aa7054 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
-@@ -2290,6 +2388,8 @@ private:
+@@ -2290,6 +2409,8 @@ private:
        }
        blk->table_index = indices[i];
        blk->state = 2;
@@ -218,7 +246,7 @@ index 9847dde..4aa7054 100644
        if (regions[i].size() > 1)  // remember which blocks this function contains, for invalidation
        {
          m_members[blk] = regions[i];
-@@ -2299,6 +2399,7 @@ private:
+@@ -2299,6 +2420,7 @@ private:
      }
      if (ok)
      {

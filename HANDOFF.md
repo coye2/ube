@@ -36,7 +36,9 @@ Goal order: freezes, speed, stutter, memory/crashes, other browsers. Reference d
 6. **Interpreter fallback report**: busiest instructions still going through Dolphin's interpreter, every 30 s
    (`interp:` log line).
 7. Reports now carry `engine` (core build), `mem` (wasm heap, JS heap, device memory), `pipes`, `auto`.
-8. `tools/install-core.sh`: one command to install a new core build.
+8. **mfcr / mtcrf translated** (were interpreter fallbacks; common in compiled game code). Headless: Crafti and
+   Methane run as before, both gone from the `interp:` list.
+9. `tools/install-core.sh`: one command to install a new core build.
 
 ## Next
 
