@@ -26,6 +26,9 @@ export const OPTIONS = [
   { id: 'defercopy', label: 'Defer picture copies', kind: 'bool', def: true, ini: ['Video_Hacks', 'DeferEFBCopies', 'True', 'False'], note: 'Faster; turn off if something flickers.' },
   { id: 'formatchg', label: 'Picture format changes', kind: 'bool', def: false, ini: ['Video_Hacks', 'EFBEmulateFormatChanges', 'True', 'False'], note: 'Needed by a few games for correct colours or fades.' },
   { id: 'bbox', label: 'Bounding box', kind: 'bool', def: false, ini: ['Video_Settings', 'BBoxEnable', 'True', 'False'], note: 'Needed by Paper Mario and a few others. Slower.' },
+  { group: 'Saving' },
+  { id: 'autosave', label: 'Autosave', kind: 'bool', def: true, note: 'Saves to a hidden slot when you leave Ube and every few minutes, so a crash or a killed tab can resume.' },
+  { id: 'autosaveMin', label: 'Autosave every', kind: 'range', min: 2, max: 15, step: 1, def: 5, unit: ' min', note: 'Each autosave pauses the game for a moment.' },
   { group: 'System' },
   { id: 'mmu', label: 'Full memory management', kind: 'bool', def: false, ini: ['Core', 'MMU', 'True', 'False'], note: 'Needed by a few games (e.g. Star Wars Rogue Squadron). Much slower.' },
   { id: 'progressive', label: 'Progressive scan', kind: 'bool', def: false, ini: ['Display', 'ProgressiveScan', 'True', 'False'], note: 'Sharper picture in games that support 480p.' },
@@ -85,7 +88,7 @@ function row(o, e) {
   }
   const val = v ?? o.def;
   return `<label class="adv-row adv-range"><span><b>${h(o.label)} <output>${val}${o.unit || ''}</output></b><small>${h(o.note)}</small></span>
-    <input type="range" data-id="${o.id}" min="${o.min}" max="${o.max}" step="${o.step}" value="${val}"></label>`;
+    <input type="range" data-id="${o.id}" data-unit="${o.unit || ''}" min="${o.min}" max="${o.max}" step="${o.step}" value="${val}"></label>`;
 }
 
 function render() {
@@ -132,7 +135,7 @@ export function mountAdvanced(container) {
     if (o.kind !== 'bool' ? v === o.def && !scopeGame : (o.def !== null && v === o.def && !scopeGame)) delete b[id]; else b[id] = v;
     changed();
   });
-  root.addEventListener('input', (ev) => { const t = ev.target; if (t.type === 'range') t.closest('label').querySelector('output').textContent = t.value + '%'; });
+  root.addEventListener('input', (ev) => { const t = ev.target; if (t.type === 'range') t.closest('label').querySelector('output').textContent = t.value + (t.dataset.unit || ''); });
   root.addEventListener('click', async (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.scope) { scopeGame = b.dataset.scope === 'game' && !!game; render(); return; }

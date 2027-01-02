@@ -387,6 +387,7 @@ function load(file, name) {
   if (snapshotBusy) { notice('Wait for the snapshot to finish before opening a game.'); return; }
   current = { file, name };
   ubeAdv.setGame(name);
+  setTimeout(() => ubeOfferResume(name), 8000);
   ubeCompatApply(name);
   if (!started) { started = true; start(); }   // first game: start the emulator now (it boots `current`)
   setTimeout(refreshSlots, 0);
@@ -510,12 +511,13 @@ function setSnapshotBusy(on) {
   $('eject').disabled = on;
   if (!on) refreshSlots();
 }
-async function saveState() {
+async function saveState(slotArg, quiet = false) {
   const i = gameInstance();
   if (!i?.ready || i.state() !== 2 || !current || snapshotBusy) return;
-  const slot = $('slot').value, key = saves.key(slot), game = current.name;
+  const slot = typeof slotArg === 'string' ? slotArg : $('slot').value, key = saves.key(slot), game = current.name;
   const file = makeStateFile();
-  setSnapshotBusy(true); say(`Saving to slot ${slot}…`);
+  const sayQ = quiet ? () => {} : say;
+  setSnapshotBusy(true); sayQ(`Saving to slot ${slot}…`);
   let committed = false;
   try {
     await withStateSlot(key, async () => {
@@ -526,19 +528,19 @@ async function saveState() {
         try { await removeSlotFile(previous.file); } catch { /* the new save is already committed */ }
       }
       slotEvents?.postMessage('changed');
-      say(`Saved to slot ${slot} (${(result.size / 1048576).toFixed(1)} MB, kept in this browser).`);
+      sayQ(`Saved to slot ${slot} (${(result.size / 1048576).toFixed(1)} MB, kept in this browser).`);
     });
   } catch (e) {
-    say('Could not save: ' + e.message);
+    sayQ('Could not save: ' + e.message);
   } finally {
     if (!committed) i.removeDiskState(file);
     setSnapshotBusy(false);
   }
 }
-async function loadState() {
+async function loadState(slotArg) {
   const i = gameInstance();
   if (!i?.ready || i.state() !== 2 || !current || snapshotBusy) return;
-  const slot = $('slot').value, key = saves.key(slot);
+  const slot = typeof slotArg === 'string' ? slotArg : $('slot').value, key = saves.key(slot);
   setSnapshotBusy(true);
   try {
     await withStateSlot(key, async () => {
@@ -620,8 +622,42 @@ $('delete-state-submit').addEventListener('click', async () => {
     setSnapshotBusy(false);
   }
 });
-$('save').addEventListener('click', saveState);
-$('loadst').addEventListener('click', loadState);
+$('save').addEventListener('click', () => saveState());
+
+// ---- Ube: autosave and crash recovery ----
+// A phone can kill the tab (memory, a call, backgrounding) without warning. The game is saved to a hidden "auto"
+// slot when the page is hidden and every few minutes while playing (Advanced menu: autosave). If the last visit
+// ended without a clean exit, the next start of that game offers to resume from the autosave.
+const ubeAuto = { last: 0, lastRun: 0 };
+function ubeAutosaveOn() { return ubeAdv.value('autosave') !== false && !params.has('lab'); }
+async function ubeAutosave(reason) {
+  if (!ubeAutosaveOn() || !current || snapshotBusy) return;
+  const i = gameInstance(); if (!i?.ready || i.state() !== 2) return;
+  const t0 = performance.now();
+  await saveState('auto', true);
+  ubeAuto.last = Date.now(); ubeAuto.ms = Math.round(performance.now() - t0); ubeAuto.reason = reason;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) ubeAutosave('hidden'); });
+setInterval(() => {
+  const i = gameInstance();
+  if (i?.ready && i.state() === 2 && document.visibilityState === 'visible') ubeAuto.lastRun += 15;
+  const every = (ubeAdv.value('autosaveMin') ?? 5) * 60;
+  if (ubeAuto.lastRun >= every) { ubeAuto.lastRun = 0; ubeAutosave('timer'); }
+}, 15000);
+const ubeCrashed = (() => { try { const l = JSON.parse(localStorage.getItem('gcw-last') || 'null'); return l && !l.clean && l.game ? l : null; } catch { return null; } })();
+async function ubeOfferResume(name) {
+  if (!ubeCrashed || ubeCrashed.game !== name || !ubeAutosaveOn()) return;
+  let v = null; try { v = await saves.op('readonly', (st) => st.get(saves.key('auto'))); } catch {}
+  if (!v) return;
+  const b = document.createElement('button');
+  const mins = Math.max(1, Math.round((Date.now() - v.time) / 60000));
+  b.textContent = `Ube closed unexpectedly. Resume from ${mins} min ago`;
+  b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 90px);z-index:9999;padding:12px 16px;border-radius:14px;font:600 15px system-ui;background:#7c4dff;color:#fff;border:0;box-shadow:0 8px 30px #0008;max-width:90vw';
+  b.onclick = () => { b.remove(); loadState('auto'); };
+  document.body.appendChild(b); setTimeout(() => b.remove(), 30000);
+}
+
+$('loadst').addEventListener('click', () => loadState());
 $('slot').addEventListener('change', () => { clearDeleteConfirmation(); refreshSlots(); });
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -814,7 +850,7 @@ window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
   const i0 = instances[0];
   const body = { run: ubeRun, kind, time: new Date().toISOString(), ua: navigator.userAgent, game: current?.name || null, config: ubeConfig(),
-    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
+    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, auto: ubeAuto, engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
     samples: ubeSamples.slice(ubeSampleSent), log: ubeLogQueue.splice(0).join('\n').slice(-20000), ...extra };
   ubeSampleSent = ubeSamples.length;
   const data = JSON.stringify(body);
@@ -978,3 +1014,4 @@ mountAdvanced($('adv'));
 ubeAdv.setChainDefault(!(defaultJitOff() & 2));
 ubeAdv.onRestart(() => { if (current) load(current.file, current.name); });
 if (ubeChainCrash) setTimeout(() => window.ubeReport?.('chain-crash', { last: ubeChainCrash }), 3000);
+window.ubeAutosave = ubeAutosave;   // for the automated tests
