@@ -4,6 +4,26 @@
    B and the bumpers are the browser's too: B leaves full screen or goes a page back, LB goes back, RB forward. The page keeps a row of entries of its own in the history and always stands in the middle of it,
    so that a step either way stays here and says which button it was. Holding Menu turns game controls off, and so does loading the page again: the game asks for neither.
    This runs in the outer page, which stays while scenes come and go; the game's page inside borrows the same pad. */
+/* Steady hands, the same in every menu and in the game.
+   dir: one direction at a time, and it stays that way until the stick is let go, so rolling the thumb is not a second move; what was held when a page opened does not count on that page.
+   held: the triggers count from a third of the way in until they are nearly let go, and View and Menu together are a slip of the browser.
+   push: a stick that is let go swings past the middle, and that is not turning round */
+globalThis.PopSteady = () => {
+  const q = { x: 0, y: 0, stick: '', wait: false, page: null, side: 0, at: -1e9, t: [0, 0], runs: 0, next: 0, was: '' };
+  q.dir = (g, page) => {
+    const b = (k) => !!g?.buttons[k]?.pressed, x = g?.axes[0] || 0, y = g?.axes[1] || 0, ax = Math.abs(x), ay = Math.abs(y); if (page !== q.page) { q.page = page; if (q.x || q.y || Math.max(ax, ay) > .45 || b(12) || b(13) || b(14) || b(15)) q.wait = true; }
+    let dx = (b(15) ? 1 : 0) - (b(14) ? 1 : 0), dy = (b(13) ? 1 : 0) - (b(12) ? 1 : 0); if (dx && dy) { if (q.x) dy = 0; else dx = 0; }
+    if (!dx && !dy) { const on = q.stick; if (on === 'x' && ax > .34 && ay < ax + .3) dx = Math.sign(x); else if (on === 'y' && ay > .34 && ax < ay + .3) dy = Math.sign(y); else if (Math.max(ax, ay) > .56 && Math.abs(ax - ay) > .14) { if (ax > ay) { dx = Math.sign(x); q.stick = 'x'; } else { dy = Math.sign(y); q.stick = 'y'; } } else q.stick = ''; }
+    if (q.wait) { if (!dx && !dy && Math.max(ax, ay) < .4) q.wait = false; dx = dy = 0; } q.x = dx; q.y = dy; return [dx, dy];
+  };
+  /* true when a held direction moves on: once, a pause, then faster */
+  q.go = (dx, dy, t) => { const k = dx + ',' + dy; if (!dx && !dy) { q.was = ''; return false; } if (k === q.was && t < q.next) return false; q.runs = k === q.was ? q.runs + 1 : 0; q.was = k; q.next = t + (!q.runs ? 360 : q.runs > 7 ? 80 : 130); return true; };
+  q.held = (g) => { if (!g) return []; const l = g.buttons.map((b, k) => { if (k !== 6 && k !== 7) return b.pressed; const v = b.value || (b.pressed ? 1 : 0), on = v > (q.t[k - 6] ? .17 : .32); q.t[k - 6] = on ? 1 : 0; return on; }); if (l[8] && l[9]) l[8] = l[9] = false; return l; };
+  q.push = (x, t) => { if (Math.abs(x) > .55) { q.side = Math.sign(x); q.at = t; } else if (x && Math.sign(x) !== q.side && t - q.at < 110) return 0; return x; };
+  return q;
+};
+/* with game controls on, Edge still sends part of it a second time: the D-pad as arrow keys, A as Enter or a click, the stick as the pointer */
+const popEcho = (k, c) => c >= 195 && c <= 218 || /^(Arrow|Enter$|Tab$|Gamepad|Page|Home$|End$|Unidentified| $)/.test(k || '');
 /* careful mode: a console on which a flight never arrived gets the plain layer from before the bumpers and full screen were kept in; it asks the least of the browser */
 window.popOldPad = (() => { try { if (parent !== window) return !!parent.popOldPad; return localStorage.getItem('popFlight') === '1' || localStorage.getItem('popSafe') === '1'; } catch { return false; } })(); if (window.popOldPad && parent === window) try { localStorage.setItem('popSafe', '1'); localStorage.removeItem('popFlight'); } catch {}
 if (window.popOldPad) (() => {
@@ -37,7 +57,7 @@ if (window.popOldPad) (() => {
     X.buzz = (k, ms) => { if (X.raw) for (const g of real?.() || []) g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k * .7 })?.catch?.(() => {}); };
     const ARROW = { ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 }, QUICK = { ArrowUp: 3, ArrowDown: 4, ArrowLeft: 8, ArrowRight: 9 }, CODE = { 195: 0, 196: 1, 197: 2, 198: 3, 199: 5, 200: 4, 201: 6, 202: 7, 203: 12, 204: 13, 205: 14, 206: 15, 207: 9, 208: 8, 209: 10, 210: 11 };
     X.key = (k, c, on, again) => {
-      if (X.raw || !X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
+      if (X.raw) { X.seen([...(real?.() || [])].filter(Boolean)); return now() - rawAt < 600 && popEcho(k, c); } if (!X.playing) return false; let i = CODE[c]; if (i === undefined && locked() && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
       if (i === undefined) return false; if (CODE[c] !== undefined) away = now() + 4000; until.delete(i); set(i, on); return true;
     };
     /* the left stick: how fast the hidden cursor goes, and which way. It stops when no movement has come for a few pictures */
@@ -90,7 +110,7 @@ if (window.popOldPad) (() => {
     /* Edge took game controls away (Menu held, a menu of its own, the guide): carry on with the cursor's movements at once, without a word */
     const fall = () => { if (!X.raw || now() - rawAt < 500) return; X.raw = false; grab(); }, full = () => { if (X.playing && !document.fullscreenElement && document.fullscreenEnabled) try { ours = now(); Promise.resolve(doc.requestFullscreen({ navigationUI: 'hide' })).then(keep, () => {}); } catch {} };
         const keep = () => {  }; let ours = -1e9, backAt = -1e9; document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) return keep(); if (X.cursor() && document.hasFocus() && now() - ours > 400 && now() - backAt > 400) X.back(); });
-    X.mouse = (t, e) => { if (!X.playing) return false; if (X.raw) { if (t === 'pointermove' || t === 'pointerdown') fall(); if (X.raw) return false; } if (e.button === 3 || e.button === 4) { if (t === 'pointerdown' || t === 'mousedown' && now() - backAt > 300) { backAt = now(); tap(e.button === 3 ? 4 : 5); } return true; } if (t === 'pointermove') move(e); else if (t === 'pointerdown') press(e); else if (t === 'pointerup' || t === 'pointercancel') { lift(e); grab(); full(); } else if (t === 'wheel') wheel(e); return true; };
+    X.mouse = (t, e) => { if (X.raw) { X.seen([...(real?.() || [])].filter(Boolean)); if (now() - rawAt < 600) return true; /* the controller has already said it */ } if (!X.playing) return false; if (X.raw) { if (t === 'pointermove' || t === 'pointerdown') fall(); if (X.raw) return false; } if (e.button === 3 || e.button === 4) { if (t === 'pointerdown' || t === 'mousedown' && now() - backAt > 300) { backAt = now(); tap(e.button === 3 ? 4 : 5); } return true; } if (t === 'pointermove') move(e); else if (t === 'pointerdown') press(e); else if (t === 'pointerup' || t === 'pointercancel') { lift(e); grab(); full(); } else if (t === 'wheel') wheel(e); return true; };
     /* the row of entries: always back to the middle */
     const MID = 8, st = () => history.state?.popRow; let homing = 0; const middle = () => { const s = st(); if (s !== undefined && s !== MID) { homing = now(); history.go(MID - s); } };
     X.row = () => { if (X.safe) return; try { if (st() === undefined) { for (let i = 0; i <= MID * 2; i++) history.pushState({ popRow: i }, ''); homing = now(); history.go(-MID); } else if (st() === MID && window.navigation && !navigation.canGoForward) { for (let i = MID + 1; i <= MID * 2; i++) history.pushState({ popRow: i }, ''); homing = now(); history.go(-MID); } } catch {} };
@@ -101,7 +121,7 @@ if (window.popOldPad) (() => {
     X.buzz = (k, ms) => { if (X.raw) for (const g of real?.() || []) g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: k, weakMagnitude: k * .7 })?.catch?.(() => {}); };
     const ARROW = { ArrowUp: 12, ArrowDown: 13, ArrowLeft: 14, ArrowRight: 15 }, QUICK = { ArrowUp: 3, ArrowDown: 4, ArrowLeft: 8, ArrowRight: 9 }, CODE = { 195: 0, 196: 1, 197: 2, 198: 3, 199: 5, 200: 4, 201: 6, 202: 7, 203: 12, 204: 13, 205: 14, 206: 15, 207: 9, 208: 8, 209: 10, 210: 11 };
     X.key = (k, c, on, again) => {
-      if (!X.playing) return false; const esc = k === 'Escape' || c === 27 || k === 'GoBack', hist = c === 166 || k === 'BrowserBack' ? 4 : c === 167 || k === 'BrowserForward' ? 5 : 0; if (esc || hist) { if (on && !again && !X.raw) { backAt = now(); tap(hist || 1); } return true; } if (X.raw) { if (on && k in ARROW && now() - rawAt > 500) fall(); else return CODE[c] !== undefined; } let i = CODE[c]; if (i === undefined && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
+      if (X.raw) { X.seen([...(real?.() || [])].filter(Boolean)); if (now() - rawAt < 600 && popEcho(k, c)) return true; } if (!X.playing) return false; const esc = k === 'Escape' || c === 27 || k === 'GoBack', hist = c === 166 || k === 'BrowserBack' ? 4 : c === 167 || k === 'BrowserForward' ? 5 : 0; if (esc || hist) { if (on && !again && !X.raw) { backAt = now(); tap(hist || 1); } return true; } if (X.raw) { if (on && k in ARROW && now() - rawAt > 500) fall(); else return CODE[c] !== undefined; } let i = CODE[c]; if (i === undefined && k in ARROW) { if (place() === 'walk' || held) { if (on && !again) { clearTimeout(held); heldAt = now(); held = setTimeout(() => { held = 0; tap(6); }, 420); } else if (!on && held) { clearTimeout(held); held = 0; tap(now() - heldAt > 420 ? 6 : QUICK[k]); } return true; } i = ARROW[k]; }
       if (i === undefined) return false; until.delete(i); set(i, on); return true;
     };
     /* the left stick: how fast the hidden cursor goes, and which way. It stops when no movement has come for a few pictures */

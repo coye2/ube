@@ -2,7 +2,7 @@
    button is drawn above it. In conversations, menus and maps the stick goes from choice to choice. The right stick moves the pointer for anything else. Mouse and touch stay as they were:
    whichever was used last counts. Edge on Xbox gives a page the controller only in its "game controls" mode; without it the right stick (it arrives as scrolling) and the D-pad (arrow keys) walk too. */
 (() => {
-  const XBOX = (/Xbox/i.test(navigator.userAgent) || localStorage.getItem('popXbox') === '1'), W = { x: 0, y: 0, left: 0, wide: 640, at: -1e9, busy: false }, cur = { x: 400, y: 240, at: -1e9 }; let held = false, was = [], walk = { x: 0, y: 0, until: 0 }, keys = new Set(), last = 0, busy = false;
+  const XBOX = (/Xbox/i.test(navigator.userAgent) || localStorage.getItem('popXbox') === '1'), W = { x: 0, y: 0, left: 0, wide: 640, at: -1e9, busy: false }, cur = { x: 400, y: 240, at: -1e9 }; let held = false, was = [], walk = { x: 0, y: 0, until: 0 }, keys = new Set(), last = 0, busy = false, real = -1e9; const HAND = PopSteady();
   const S = { on: false, x: 0, y: 0, a: 0, use: 0, near: '', list: [], ui: 0, pick: -1, next: 0, kind: 'xbox', seen: 0, hint: '' };
   window.popAt = (x, y, left, wide, popup, paused) => { if (typeof x !== 'number' || x !== x) return; W.x = x; W.y = y; W.left = left || 0; W.wide = wide || 640; W.busy = !!popup || !!paused; W.at = performance.now(); };
   window.popPadIn = () => { if (!S.on) return ''; const s = [Math.round(S.x * 100), Math.round(S.y * 100), S.a ? 1 : 0, S.use ? 1 : 0, performance.now() - cur.at < 2500 ? 1 : 0].join(','); S.use = 0; return s; };
@@ -48,36 +48,36 @@
   for (const t of ['pointerdown', 'pointermove', 'touchstart']) addEventListener(t, (e) => { if (e.isTrusted && (t !== 'pointermove' || Math.abs(e.movementX) + Math.abs(e.movementY) > 3) && performance.now() - S.seen > 700) use(false); }, { capture: true, passive: true });
   addEventListener('gamepadconnected', (e) => { S.kind = kindOf(e.gamepad.id); });
   if (XBOX) {
-    addEventListener('wheel', (e) => { const n = Math.hypot(e.deltaX, e.deltaY) || 1; walk = { x: e.deltaX / n, y: e.deltaY / n, until: performance.now() + 170 }; }, { capture: true, passive: true });
-    for (const t of ['keydown', 'keyup']) addEventListener(t, (e) => { if (!/^Arrow/.test(e.key)) return; t === 'keydown' ? keys.add(e.key) : keys.delete(e.key); e.preventDefault(); e.stopImmediatePropagation(); }, true); addEventListener('blur', () => keys.clear());
+    addEventListener('wheel', (e) => { if (performance.now() - real < 600) return; const n = Math.hypot(e.deltaX, e.deltaY) || 1; walk = { x: e.deltaX / n, y: e.deltaY / n, until: performance.now() + 170 }; }, { capture: true, passive: true });
+    for (const t of ['keydown', 'keyup']) addEventListener(t, (e) => { if (!/^Arrow/.test(e.key)) return; if (performance.now() - real < 600) keys.clear(); else t === 'keydown' ? keys.add(e.key) : keys.delete(e.key); e.preventDefault(); e.stopImmediatePropagation(); }, true); addEventListener('blur', () => keys.clear());
   }
   const near0 = () => { if (S.near || S.hint) { S.near = ''; S.hint = 0; draw(); } };
   function step(t) {
     requestAnimationFrame(step); const dt = Math.min(3, (t - last) / 16.7); last = t; let g = null; for (const p of navigator.getGamepads?.() || []) if (p && p.connected && p.buttons.length > 9 && (!g || p.timestamp > g.timestamp)) g = p;
-    const b = (i) => !!g?.buttons[i]?.pressed, hit = (i) => b(i) && !was[i], stick = (i) => { const x = g?.axes[i] || 0, y = g?.axes[i + 1] || 0, q = Math.hypot(x, y); if (q < .2) return [0, 0]; const m = Math.min(1, (q - .2) / .7) / q; return [x * m, y * m]; };
-    let [lx, ly] = stick(0); const [rx, ry] = stick(2); if (b(14)) lx = -1; if (b(15)) lx = 1; if (b(12)) ly = -1; if (b(13)) ly = 1; if (t < walk.until) { lx = walk.x; ly = walk.y; } if (keys.has('ArrowLeft')) lx = -1; if (keys.has('ArrowRight')) lx = 1; if (keys.has('ArrowUp')) ly = -1; if (keys.has('ArrowDown')) ly = 1;
-    if (lx || ly || rx || ry || g?.buttons.some((x) => x.pressed)) { S.seen = t; if (g) S.kind = kindOf(g.id); use(true); if (parent !== window) parent.padSeen?.(); } if (!S.on) { was = g ? g.buttons.map((x) => x.pressed) : []; return; }
-    if (document.querySelector('.closet,.sheet')) { S.x = S.y = S.a = 0; was = g ? g.buttons.map((x) => x.pressed) : []; return; }
-    if (window.popFighting?.()) { S.x = lx; S.y = 0; S.a = b(0) || ly < -.75; S.use = 0; near0(); const n = S.kind === 'nin'; if (hit(n ? 3 : 2)) popFightHit('p'); if (hit(n ? 2 : 3)) popFightHit('k'); if (hit(1)) popFightHit('x'); popFightBlock('pad', b(4) || b(5) || b(6) || b(7)); if (hit(9) || XBOX && hit(11)) window.popMenu?.(); was = g ? g.buttons.map((x) => x.pressed) : []; return; } window.popFightBlock?.('pad', 0);
+    const down = HAND.held(g); if (g && g.id !== 'Xbox cursor' && (down.some(Boolean) || g.axes.some((a) => Math.abs(a) > .25))) { real = t; keys.clear(); } const b = (i) => !!down[i], hit = (i) => b(i) && !was[i], stick = (i) => { const x = g?.axes[i] || 0, y = g?.axes[i + 1] || 0, q = Math.hypot(x, y); if (q < .2) return [0, 0]; const m = Math.min(1, (q - .2) / .7) / q; return [x * m, y * m]; };
+    let [lx, ly] = stick(0); lx = HAND.push(lx, t); const [rx, ry] = stick(2); if (b(14)) lx = -1; if (b(15)) lx = 1; if (b(12)) ly = -1; if (b(13)) ly = 1; if (t < walk.until) { lx = walk.x; ly = walk.y; } if (keys.has('ArrowLeft')) lx = -1; if (keys.has('ArrowRight')) lx = 1; if (keys.has('ArrowUp')) ly = -1; if (keys.has('ArrowDown')) ly = 1;
+    if (lx || ly || rx || ry || down.some(Boolean)) { S.seen = t; if (g) S.kind = kindOf(g.id); use(true); if (parent !== window) parent.padSeen?.(); } if (!S.on) { was = down; return; }
+    if (document.querySelector('.closet,.sheet')) { S.x = S.y = S.a = 0; was = down; return; }
+    if (window.popFighting?.()) { S.x = lx; S.y = 0; S.a = b(0) || ly < -.75; S.use = 0; near0(); const n = S.kind === 'nin'; if (hit(n ? 3 : 2)) popFightHit('p'); if (hit(n ? 2 : 3)) popFightHit('k'); if (hit(1)) popFightHit('x'); popFightBlock('pad', b(4) || b(5) || b(6) || b(7)); if (hit(9) || XBOX && hit(11)) window.popMenu?.(); was = down; return; } window.popFightBlock?.('pad', 0);
     const aim = (x, y) => { cur.at = t; const f = (v) => v * (4 + 12 * Math.abs(v)) * dt; send('pointermove', cur.x + f(x), cur.y + f(y)); }, aimed = t - cur.at < 2500, right = W.left + W.wide - 640;
     if (!busy) {
       if (rx || ry) aim(rx, ry);
       if (S.ui || W.busy || t - W.at > 700) {                       /* something to choose from, or a screen without the character */
         S.x = S.y = S.a = 0; const l = S.list, q = l[S.pick];
         if (l.length && !aimed) {
-          const dx = Math.abs(lx) > .5 ? Math.sign(lx) : 0, dy = Math.abs(ly) > .5 ? Math.sign(ly) : 0; if (!dx && !dy) S.next = 0;
-          if (q && (dx || dy) && t > S.next) { S.next = t + (S.next ? 170 : 330); let best = -1, bd = 1e9; l.forEach((e, i) => { if (i === S.pick) return; const ax = e.cx - q.cx, ay = e.cy - q.cy, along = dx && Math.abs(lx) >= Math.abs(ly) ? ax * dx : ay * dy, off = dx && Math.abs(lx) >= Math.abs(ly) ? Math.abs(ay) : Math.abs(ax); if (along < 6) return; const d = along + off * 2.2; if (d < bd) { bd = d; best = i; } }); if (best >= 0) { S.pick = best; draw(); } }
+          let [dx, dy] = HAND.dir(g, 'choose'); if (!dx && !dy && !HAND.wait && (keys.size || t < walk.until)) { if (Math.abs(lx) > Math.abs(ly)) dx = Math.sign(lx); else dy = Math.sign(ly); } const go = HAND.go(dx, dy, t);
+          if (q && go) { let best = -1, bd = 1e9; l.forEach((e, i) => { if (i === S.pick) return; const ax = e.cx - q.cx, ay = e.cy - q.cy, along = dx ? ax * dx : ay * dy, off = dx ? Math.abs(ay) : Math.abs(ax); if (along < 6) return; const d = along + off * 2.2; if (d < bd) { bd = d; best = i; } }); if (best >= 0) { S.pick = best; draw(); } }
           if (hit(yes()) && q) click(q.cx, q.cy);
         } else { if ((lx || ly) && !l.length) aim(lx, ly); if (hit(yes()) || hit(7)) click(cur.x, cur.y); }
         if ((hit(8) || XBOX && hit(10)) && !S.ui && !W.busy) window.popWear?.(); if (hit(no())) { if (W.busy) popB(); else if (S.ui) S.use = 0, click(W.x, W.y + 18); } if (hit(9) && W.busy) click(W.left + W.wide / 2, 240);
-      } else if (window.popSkating?.() || window.popFighting?.()) { S.x = window.popSkating?.() ? 0 : lx; S.y = 0; S.a = window.popSkating?.() ? 0 : b(0); S.use = 0; if ((hit(8) || XBOX && hit(10)) && !window.popFighting?.()) window.popBoards?.(); if (hit(9) || XBOX && hit(11)) window.popMenu?.();   /* on the board or in a fight the other buttons have their own work */
+      } else if (HAND.page = 'walk', window.popSkating?.() || window.popFighting?.()) { S.x = window.popSkating?.() ? 0 : lx; S.y = 0; S.a = window.popSkating?.() ? 0 : b(0); S.use = 0; if ((hit(8) || XBOX && hit(10)) && !window.popFighting?.()) window.popBoards?.(); if (hit(9) || XBOX && hit(11)) window.popMenu?.();   /* on the board or in a fight the other buttons have their own work */
       } else {
         S.x = lx; S.y = Math.abs(ly) > .55 ? ly : 0; S.a = b(0); if (aimed && (hit(7) || hit(2))) click(cur.x, cur.y); else if (hit(2) || (S.kind === 'nin' && hit(1))) S.use = 1;
         if (hit(4)) click(right + 516, 22); if (hit(5)) click(right + 562, 22); if (hit(3)) window.popMap ? window.popMap() : click(right + 612, 24); if (hit(8) || XBOX && hit(10)) window.popWear?.(); if (hit(9) || XBOX && (hit(11) || hit(1))) window.popMenu?.();
       }
     }
     if (S.hint && t > S.hint) { S.hint = 0; draw(); }
-    if (g) was = g.buttons.map((x) => x.pressed); else was = [];
+    was = down;
   }
   requestAnimationFrame(step);
 })();
