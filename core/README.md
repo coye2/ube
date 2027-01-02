@@ -23,6 +23,10 @@ What `ube-core.patch` changes:
 - A `debug` command logs a snapshot (program counter, disc drive registers, interrupt state, scheduled events); the
   page asks for it when a running game shows no new pictures for 10 s, so freeze reports say what the game waits for.
 
+- Batched graphics FIFO writes are handed over before every hardware register read or write, so a game that
+  reads the FIFO write pointer (GXGetFifoPtrs) sees every command it wrote. SpongeBob set its frame-pacing FIFO
+  breakpoint from a stale pointer and the GPU stopped in front of that frame's own draw token.
+
 ## Hot code memory (from the GC Recomp work)
 
 GC Recomp (the `recomp` branch) translates a game's code ahead of time. Ube's translator now does the cheap half

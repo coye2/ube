@@ -1,5 +1,5 @@
 diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
-index 9847dde..e151784 100644
+index 9847dde..aaa6a1a 100644
 --- a/src/WasmJit.cpp
 +++ b/src/WasmJit.cpp
 @@ -23,6 +23,9 @@
@@ -69,7 +69,54 @@ index 9847dde..e151784 100644
  size_t MAX_REGION = 4;    // blocks per region function    // ... or when the oldest has waited this many time slices
  
  PowerPC::PowerPCState* s_ppc;
-@@ -1757,6 +1801,12 @@ public:
+@@ -143,6 +187,11 @@ bool s_fast_ram = true, s_fast_psq = true, s_cache_cr = true, s_lazy_regs = true
+ 
+ // ---- helpers the generated WebAssembly imports (plain C names, kept alive for the page) ----------
+ extern "C" {
++// Ube: batched graphics FIFO writes are handed over first, so a register read (the FIFO write pointer a
++// game reads with GXGetFifoPtrs, say) sees every command the game already wrote, as on the console.
++// Without this a small frame could sit in the gather pipe while the game set a FIFO breakpoint at a
++// stale write pointer: the GPU then stopped in front of the frame's own draw token (SpongeBob froze).
++static inline void UbeGpSync() { s_system->GetGPFifo().FastCheckGatherPipe(); }
+ EMSCRIPTEN_KEEPALIVE void gcw_j_interp(InterpFn fn, u32 inst)
+ {
+   gcw::g_shared.jit_cnt[2]++;
+@@ -150,13 +199,13 @@ EMSCRIPTEN_KEEPALIVE void gcw_j_interp(InterpFn fn, u32 inst)
+   fn(*s_interp, UGeckoInstruction(inst));
+   gcw::g_shared.ph_cpu = 1;
+ }
+-EMSCRIPTEN_KEEPALIVE u32 gcw_j_r8(u32 a) { gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u32 v = s_mmu->Read<u8>(a); gcw::g_shared.ph_cpu = 1; return v; }
+-EMSCRIPTEN_KEEPALIVE u32 gcw_j_r16(u32 a) { gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u32 v = s_mmu->Read<u16>(a); gcw::g_shared.ph_cpu = 1; return v; }
+-EMSCRIPTEN_KEEPALIVE u32 gcw_j_r32(u32 a) { gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u32 v = s_mmu->Read<u32>(a); gcw::g_shared.ph_cpu = 1; return v; }
++EMSCRIPTEN_KEEPALIVE u32 gcw_j_r8(u32 a) { if ((a & 0xFFFF0000u) == 0xCC000000u) UbeGpSync(); gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u32 v = s_mmu->Read<u8>(a); gcw::g_shared.ph_cpu = 1; return v; }
++EMSCRIPTEN_KEEPALIVE u32 gcw_j_r16(u32 a) { if ((a & 0xFFFF0000u) == 0xCC000000u) UbeGpSync(); gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u32 v = s_mmu->Read<u16>(a); gcw::g_shared.ph_cpu = 1; return v; }
++EMSCRIPTEN_KEEPALIVE u32 gcw_j_r32(u32 a) { if ((a & 0xFFFF0000u) == 0xCC000000u) UbeGpSync(); gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u32 v = s_mmu->Read<u32>(a); gcw::g_shared.ph_cpu = 1; return v; }
+ EMSCRIPTEN_KEEPALIVE u64 gcw_j_r64(u32 a) { gcw::g_shared.jit_cnt[0]++; gcw::g_shared.ph_cpu = 5; const u64 v = s_mmu->Read<u64>(a); gcw::g_shared.ph_cpu = 1; return v; }
+-EMSCRIPTEN_KEEPALIVE void gcw_j_w8(u32 v, u32 a) { gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u8>(v & 0xFF, a); gcw::g_shared.ph_cpu = 1; }
+-EMSCRIPTEN_KEEPALIVE void gcw_j_w16(u32 v, u32 a) { gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u16>(v & 0xFFFF, a); gcw::g_shared.ph_cpu = 1; }
+-EMSCRIPTEN_KEEPALIVE void gcw_j_w32(u32 v, u32 a) { gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u32>(v, a); gcw::g_shared.ph_cpu = 1; }
++EMSCRIPTEN_KEEPALIVE void gcw_j_w8(u32 v, u32 a) { if ((a & 0xFFFF0000u) == 0xCC000000u && (a & 0xFFFFF000u) != 0xCC008000u) UbeGpSync(); gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u8>(v & 0xFF, a); gcw::g_shared.ph_cpu = 1; }
++EMSCRIPTEN_KEEPALIVE void gcw_j_w16(u32 v, u32 a) { if ((a & 0xFFFF0000u) == 0xCC000000u && (a & 0xFFFFF000u) != 0xCC008000u) UbeGpSync(); gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u16>(v & 0xFFFF, a); gcw::g_shared.ph_cpu = 1; }
++EMSCRIPTEN_KEEPALIVE void gcw_j_w32(u32 v, u32 a) { if ((a & 0xFFFF0000u) == 0xCC000000u && (a & 0xFFFFF000u) != 0xCC008000u) UbeGpSync(); gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u32>(v, a); gcw::g_shared.ph_cpu = 1; }
+ EMSCRIPTEN_KEEPALIVE void gcw_j_w64(u64 v, u32 a) { gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u64>(v, a); gcw::g_shared.ph_cpu = 1; }
+ // writes to the graphics FIFO ("gather pipe" at 0xCC008000) without the general MMU path
+ EMSCRIPTEN_KEEPALIVE void gcw_j_gp8(u32 v) { s_system->GetGPFifo().Write8(static_cast<u8>(v)); }
+@@ -164,10 +213,10 @@ EMSCRIPTEN_KEEPALIVE void gcw_j_gp16(u32 v) { s_system->GetGPFifo().Write16(stat
+ EMSCRIPTEN_KEEPALIVE void gcw_j_gp32(u32 v) { s_system->GetGPFifo().Write32(v); }
+ EMSCRIPTEN_KEEPALIVE void gcw_j_gp64(u64 v) { s_system->GetGPFifo().Write64(v); }
+ // hardware registers (0xCC00xxxx with the standard mapping) straight to Dolphin's MMIO handlers
+-EMSCRIPTEN_KEEPALIVE u32 gcw_j_io_r16(u32 a) { gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; return s_system->GetMemory().GetMMIOMapping()->Read<u16>(*s_system, a & 0x0FFFFFFF); }
+-EMSCRIPTEN_KEEPALIVE u32 gcw_j_io_r32(u32 a) { gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; return s_system->GetMemory().GetMMIOMapping()->Read<u32>(*s_system, a & 0x0FFFFFFF); }
+-EMSCRIPTEN_KEEPALIVE void gcw_j_io_w16(u32 v, u32 a) { gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; s_system->GetMemory().GetMMIOMapping()->Write<u16>(*s_system, a & 0x0FFFFFFF, static_cast<u16>(v)); }
+-EMSCRIPTEN_KEEPALIVE void gcw_j_io_w32(u32 v, u32 a) { gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; s_system->GetMemory().GetMMIOMapping()->Write<u32>(*s_system, a & 0x0FFFFFFF, v); }
++EMSCRIPTEN_KEEPALIVE u32 gcw_j_io_r16(u32 a) { UbeGpSync(); gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; return s_system->GetMemory().GetMMIOMapping()->Read<u16>(*s_system, a & 0x0FFFFFFF); }
++EMSCRIPTEN_KEEPALIVE u32 gcw_j_io_r32(u32 a) { UbeGpSync(); gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; return s_system->GetMemory().GetMMIOMapping()->Read<u32>(*s_system, a & 0x0FFFFFFF); }
++EMSCRIPTEN_KEEPALIVE void gcw_j_io_w16(u32 v, u32 a) { UbeGpSync(); gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; s_system->GetMemory().GetMMIOMapping()->Write<u16>(*s_system, a & 0x0FFFFFFF, static_cast<u16>(v)); }
++EMSCRIPTEN_KEEPALIVE void gcw_j_io_w32(u32 v, u32 a) { UbeGpSync(); gcw::g_shared.ph_cpu = 5; struct B { ~B() { gcw::g_shared.ph_cpu = 1; } } b; s_system->GetMemory().GetMMIOMapping()->Write<u32>(*s_system, a & 0x0FFFFFFF, v); }
+ EMSCRIPTEN_KEEPALIVE double gcw_j_frsqrte(double v) { return Common::ApproximateReciprocalSquareRoot(v); }
+ EMSCRIPTEN_KEEPALIVE double gcw_j_fres(double v) { return Common::ApproximateReciprocal(v); }
+ // dcbf with the data cache not emulated: Dolphin only drops translated code on that cache line
+@@ -1757,6 +1806,12 @@ public:
      s_lazy_regs = !(gcw::g_shared.jit_off & 16);
      s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
      s_direct_abi = !(gcw::g_shared.jit_off & 64);
@@ -82,7 +129,7 @@ index 9847dde..e151784 100644
    }
  
    bool Init() override
-@@ -1771,6 +1821,7 @@ public:
+@@ -1771,6 +1826,7 @@ public:
      analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
      if (!m_block_cache.Init())
        return false;
@@ -90,7 +137,7 @@ index 9847dde..e151784 100644
      code_block.m_stats = &js.st;
      code_block.m_gpa = &js.gpa;
      code_block.m_fpa = &js.fpa;
-@@ -1855,6 +1906,13 @@ public:
+@@ -1855,6 +1911,13 @@ public:
      b->normalEntry = b->near_begin = b->near_end = reinterpret_cast<u8*>(blk);
      b->far_begin = b->far_end = nullptr;
      m_block_cache.FinalizeBlock(*b, jo.enableBlocklink, code_block, m_code_buffer);
@@ -104,7 +151,7 @@ index 9847dde..e151784 100644
    }
  
    void EraseSingleBlock(const JitBlock& block) override { m_block_cache.EraseSingleBlock(block); }
-@@ -2141,6 +2199,11 @@ private:
+@@ -2141,6 +2204,11 @@ private:
      blk->perfmon = (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) != 0;
      blk->state = has_hle ? 3 : 0;
      std::memcpy(blk->ops, ops.data(), sizeof(Op) * ops.size());
@@ -116,7 +163,7 @@ index 9847dde..e151784 100644
      return blk;
    }
  
-@@ -2152,6 +2215,14 @@ private:
+@@ -2152,6 +2220,14 @@ private:
      batch.swap(m_pending);
      if (batch.empty())
        return;
@@ -131,7 +178,7 @@ index 9847dde..e151784 100644
  
      Gen gen;
      W code;  // code section body
-@@ -2277,7 +2348,7 @@ private:
+@@ -2277,7 +2353,7 @@ private:
        // probably no WebAssembly tail calls in this browser: translate again without chaining
        ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
        s_chain = false;
@@ -140,7 +187,7 @@ index 9847dde..e151784 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
-@@ -2290,6 +2361,8 @@ private:
+@@ -2290,6 +2366,8 @@ private:
        }
        blk->table_index = indices[i];
        blk->state = 2;
@@ -149,7 +196,7 @@ index 9847dde..e151784 100644
        if (regions[i].size() > 1)  // remember which blocks this function contains, for invalidation
        {
          m_members[blk] = regions[i];
-@@ -2299,6 +2372,7 @@ private:
+@@ -2299,6 +2377,7 @@ private:
      }
      if (ok)
      {
