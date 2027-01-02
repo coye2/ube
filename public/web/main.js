@@ -7,6 +7,7 @@ import { removeSlotFile, removeSlotRecord, slotIdentity, slotLockAvailable, with
 import { emulatorMemoryBudget } from './memory-budget.js';
 import { attachAudio, detachAudio, audioStatus } from '../audio/audio.js';
 import { initGPU, GpuRenderer } from './gpu.js';
+import { ubeAdv, mountAdvanced } from './advanced.js';
 import './analytics.js';
 const track = (e, p) => window.gcwTrack?.(e, { game: window.gcwGameLabel || 'own game', ...p });
 
@@ -291,10 +292,20 @@ class Instance {
   destroy() { if (this.heap) detachAudio(this.heap); if (this.gpu) this.gpu.destroy(); this.worker.terminate(); this.view.remove(); }
 }
 
-// iPhone and iPad browsers (all of them run Safari's engine) crash on the translator's block chaining
-// (WebAssembly tail calls), so it is off there; ?jitoff=N overrides. Measured on iOS 27.2.
+// iPhone and iPad browsers (all of them run Safari's engine) crashed on the translator's block chaining
+// (WebAssembly tail calls) in 2026; see below for the automatic retry. ?jitoff=N overrides.
 function isIOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
-function defaultJitOff() { return isIOS() ? 2 : 0; }
+// Ube: block linking is now tried on iPhone too (Safari has changed a lot since it crashed). If a session that had
+// it on ends without a clean exit (the tab was killed), it is switched off on this device and the event reported.
+const UBE_CHAIN_KEY = 'ube-ios-chain';
+let ubeChainCrash = null;
+try {
+  const last = JSON.parse(localStorage.getItem('gcw-last') || 'null');
+  if (last && !last.clean && last.game && isIOS() && (Number(last.jitoff) & 2) === 0 && localStorage.getItem(UBE_CHAIN_KEY) !== 'crashed') {
+    localStorage.setItem(UBE_CHAIN_KEY, 'crashed'); ubeChainCrash = { game: last.game, time: last.time, stats: last.stats, memMiB: last.memMiB };
+  }
+} catch {}
+function defaultJitOff() { try { return isIOS() && localStorage.getItem(UBE_CHAIN_KEY) === 'crashed' ? 2 : 0; } catch { return isIOS() ? 2 : 0; } }
 
 // Emulator memory: 640 MiB on computers, 384 MiB (fixed) on phones and tablets (whose browsers kill tabs that
 // take too much); ?mem=N overrides.
@@ -375,6 +386,7 @@ async function start() {
 function load(file, name) {
   if (snapshotBusy) { notice('Wait for the snapshot to finish before opening a game.'); return; }
   current = { file, name };
+  ubeAdv.setGame(name);
   ubeCompatApply(name);
   if (!started) { started = true; start(); }   // first game: start the emulator now (it boots `current`)
   setTimeout(refreshSlots, 0);
@@ -410,7 +422,7 @@ const pipeCache = {
   async put(key, v) { const db = await this.open(); return new Promise((res) => { const tx = db.transaction('pipes', 'readwrite'); tx.objectStore('pipes').put(v, key); tx.oncomplete = tx.onerror = () => res(); }); },
   async attach(inst, name) {
     const mode = new URLSearchParams(location.search).get('pipes');
-    if (!inst.gpu || mode === '0') return;
+    if (!inst.gpu || mode === '0' || ubeAdv.value('pipes') === false) return;
     try {
       if (mode === 'reset') { const db = await this.open(); db.transaction('pipes', 'readwrite').objectStore('pipes').clear(); }
       this.game = name; this.list = []; this.seen = new Set();
@@ -732,7 +744,7 @@ function crashReport() {
   const g = instances.find((i) => i.gpu), j = instances.find((i) => i.ready);
   const r = (o) => j ? Atomics.load(j.u32, (j.shared + o) >> 2) : 0;
   return {
-    time: Date.now(), clean: false, query: location.search, jitoff: params.has('jitoff') ? params.get('jitoff') : defaultJitOff(), game: current?.name || '', renderer: $('renderer').value, cpu: $('cpu').value,
+    time: Date.now(), clean: false, query: location.search, jitoff: ubeJitOff(), game: current?.name || '', renderer: $('renderer').value, cpu: $('cpu').value,
     memMiB: j ? j.heap.byteLength / 1048576 : 0, stats: $('stats').textContent, info: $('info').textContent,
     gpu: g ? JSON.stringify(g.gpu.stats) + ' ' + JSON.stringify(g.gpuInfo || {}) : '',
     jit: j ? `${r(S.JIT_BLOCKS)} blocks, ${r(S.JIT_MODULES)} modules` : '',
@@ -748,12 +760,13 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 // Ube change: Dolphin settings written as a game INI before boot. ?oc=75 runs the emulated CPU at 75% clock (less
 // work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
 // Ube Lab (web/lab.js) sets test settings here; otherwise they come from the address (?oc=…, ?jitoff=…).
-const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : 100);
-const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : defaultJitOff());
+const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : ubeAdv.value('oc') ?? 100);
+const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : ubeAdv.jitoff(defaultJitOff()));
 function ubeGameIni() {
   const lines = [];
   const oc = ubeOc();
   if (oc >= 10 && oc <= 400 && oc !== 100) lines.push('[Core]', 'OverclockEnable = True', `Overclock = ${(oc / 100).toFixed(2)}`);
+  lines.push(...ubeAdv.ini());   // the Advanced menu's settings (web/advanced.js)
   const extra = ubeParam('ini');   // Ube Lab: raw INI lines, '|' between lines, e.g. [Video_Hacks]|EFBAccessEnable = False
   if (extra) lines.push(...extra.split('|'));
   if (ubeCompatIni) lines.push(...ubeCompatIni.split('|'));   // the compatibility fallback's current setting
@@ -959,3 +972,9 @@ window.gcw = { instances, S, load, loadUrl, cmp, setTouch, fallBack };   // for 
 // The console screen is the only way in: the emulator (and its memory) starts when a game is loaded,
 // so phones never hold both the 3D scene and the emulator.
 let started = false;
+
+// Ube: Advanced settings menu (hacks and toggles) in the Settings panel
+mountAdvanced($('adv'));
+ubeAdv.setChainDefault(!(defaultJitOff() & 2));
+ubeAdv.onRestart(() => { if (current) load(current.file, current.name); });
+if (ubeChainCrash) setTimeout(() => window.ubeReport?.('chain-crash', { last: ubeChainCrash }), 3000);

@@ -55,6 +55,22 @@
     border:1px solid var(--dock-border); border-radius:var(--dock-radius);
     background:var(--dock-surface); color:var(--dock-fg); box-shadow:0 24px 72px #0009;
   }
+  /* Ube: Advanced menu */
+  .adv-scope { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin:4px 0 8px; }
+  .adv-scope button.on { background:var(--dock-accent); color:var(--dock-accent-fg); border-color:var(--dock-accent-line); }
+  .adv-group { font-size:12px; font-weight:650; color:var(--dock-muted); margin:14px 0 4px; }
+  .adv-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--dock-rule); }
+  .adv-row > span { min-width:0; }
+  .adv-row b { display:block; font-size:14px; font-weight:600; }
+  .adv-row small { display:block; font-size:12px; color:var(--dock-muted); line-height:1.35; margin-top:2px; }
+  .adv-row small em { color:var(--dock-fg); font-style:normal; }
+  .adv-row input[type=checkbox] { flex:none; width:44px; height:26px; accent-color:var(--dock-accent); }
+  .adv-row select { flex:none; max-width:55%; font-size:16px; }
+  .adv-range { flex-direction:column; align-items:stretch; }
+  .adv-range input { width:100%; accent-color:var(--dock-accent); }
+  .adv-buttons { display:grid; gap:6px; }
+  .adv-apply { position:sticky; bottom:0; margin:10px 0 0; padding:8px; border-radius:var(--dock-inner); background:#17191f; border:1px solid var(--dock-border); display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px; }
+  .adv-apply[hidden] { display:none; }
   #settings-panel::backdrop { background:#090b10ad; }
   body:has(#settings-panel[open]) { touch-action:pan-y; }
   .settings-shell { padding:16px; }
@@ -416,6 +432,10 @@
     <details class="settings-details">
       <summary>Controller inputs<span class="settings-disclosure" aria-hidden="true"><span class="when-closed">Show</span><span class="when-open">Hide</span><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></span></summary>
       <div class="settings-detail-content"><div id="pad"></div></div>
+    </details>
+    <details class="settings-details">
+      <summary>Advanced: all options &amp; hacks<span class="settings-disclosure" aria-hidden="true"><span class="when-closed">Show</span><span class="when-open">Hide</span><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></span></summary>
+      <div class="settings-detail-content"><div id="adv"></div></div>
     </details>
     <details class="settings-details">
       <summary>Diagnostics<span class="settings-disclosure" aria-hidden="true"><span class="when-closed">Show</span><span class="when-open">Hide</span><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></span></summary>
