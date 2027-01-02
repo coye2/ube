@@ -11,7 +11,7 @@ Goal order: freezes, speed, stutter, memory/crashes, other browsers. Reference d
 | Area | State | Evidence |
 |---|---|---|
 | SpongeBob freeze after the logos | Fixed (ube36) | iPhone report 09:17 UTC: 390 draws/frame, 3,840 frames |
-| SpongeBob speed | 29-42% | same report; jitoff 2 (no block linking), 1.47M C++ dispatches/s, 732k interpreter calls/s |
+| SpongeBob speed | 29-42% (ube36), 22-46% (ube37) | ube36: no block linking, 1.47M C++ dispatches/s, 732k interp calls/s. ube37 (linking on, no crash): dispatches 16k/s, interp 0.75-1.2M/s, all paired-single: psq_lu 129k, ps_cmpo1 129k, psq_lux/stux 8x81k, ps_cmpo0 47k |
 | Mario Kart: Double Dash speed | about 45-50% (Dec 2026) | older reports, CPU bound |
 | Wind Waker | not measured this round | |
 | Pipeline stutter | pipeline memory shipped (ube37 page) | headless: 2nd boot made every pipeline ahead of time |
@@ -38,7 +38,10 @@ Goal order: freezes, speed, stutter, memory/crashes, other browsers. Reference d
 7. Reports now carry `engine` (core build), `mem` (wasm heap, JS heap, device memory), `pipes`, `auto`.
 8. **mfcr / mtcrf translated** (were interpreter fallbacks; common in compiled game code). Headless: Crafti and
    Methane run as before, both gone from the `interp:` list.
-9. `tools/install-core.sh`: one command to install a new core build.
+9. **Paired singles** (ube39): psq_l/st with a GQR format other than the one seen at translation now run a
+   run-time-format path instead of the interpreter; psq_lx/stx/lux/stux and ps_cmpu0/o0/u1/o1 translated.
+   Headless: four homebrew programs run as before.
+10. `tools/install-core.sh`: one command to install a new core build.
 
 ## Next
 

@@ -1,5 +1,5 @@
 diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
-index 9847dde..ebd3b59 100644
+index 9847dde..76c59b4 100644
 --- a/src/WasmJit.cpp
 +++ b/src/WasmJit.cpp
 @@ -23,6 +23,9 @@
@@ -138,7 +138,171 @@ index 9847dde..ebd3b59 100644
  EMSCRIPTEN_KEEPALIVE double gcw_j_frsqrte(double v) { return Common::ApproximateReciprocalSquareRoot(v); }
  EMSCRIPTEN_KEEPALIVE double gcw_j_fres(double v) { return Common::ApproximateReciprocal(v); }
  // dcbf with the data cache not emulated: Dolphin only drops translated code on that cache line
-@@ -1231,6 +1302,27 @@ public:
+@@ -784,31 +855,39 @@ public:
+     else if (type == 7) op(0xC1);  // i32.extend16_s
+     op(0xB2); F32(scale); op(0x94); op(0xBB);
+   }
+-  bool Psq(const Op& o, bool store, bool update)
++  // Ube: 2^-scale / 2^scale for every 6-bit GQR scale, so code can scale with the GQR value it finds at run time
++  static const float* QTable(bool store)
++  {
++    static float ld[64], st[64]; static bool init = false;
++    if (!init) { for (u32 k = 0; k < 64; k++) { ld[k] = QScale(k, false); st[k] = QScale(k, true); } init = true; }
++    return store ? st : ld;
++  }
++  // pushes the f32 scale for GQR i as it is now (run time)
++  void RScale(u32 i, bool store)
++  {
++    A(spr(SPR_GQR0 + i)); ld32(); I32(store ? 8 : 24); op(0x76); I32(0x3F); op(0x71);
++    I32(2); op(0x74); I32(addr(QTable(store))); op(0x6A); mem(0x2A, 0);
++  }
++  // the body of a psq load/store for one quantization type; scale < 0: read the scale from the GQR at run time
++  void PsqBody(const Op& o, bool store, u32 rd, bool w, u32 i, u32 type, float q, bool runtime)
+   {
+-    const u32 inst = o.inst;
+-    const u32 rd = (inst >> 21) & 31, ra = (inst >> 16) & 31;
+-    const bool w = (inst >> 15) & 1;
+-    const u32 i = (inst >> 12) & 7;
+-    const u32 d = static_cast<u32>(static_cast<s32>(inst << 20) >> 20);
+-    const u32 gqr = s_ppc->spr[SPR_GQR0 + i];
+-    const u32 type = store ? (gqr & 7) : ((gqr >> 16) & 7);
+-    const u32 scale = store ? ((gqr >> 8) & 0x3F) : ((gqr >> 24) & 0x3F);
+-    if (type >= 1 && type <= 3)
+-      return false;
+-    const u32 mask = store ? 0x3F07u : 0x3F070000u;
+-    const float q = QScale(scale, store);
+     const int size = type == 0 ? 4 : (type == 4 || type == 6) ? 1 : 2;  // bytes per value
+-    if (ra) { G(ra); I32(d); op(0x6A); } else I32(d);
+-    tee(T0); set(T3);
+-    direct = s_direct_abi && (ra == 1 || ra == 2 || ra == 13);
+-    A(spr(SPR_GQR0 + i)); ld32(); I32(mask); op(0x71); I32(gqr & mask); op(0x46);
+-    If();
++    auto deq = [&]() {
++      if (type == 6) op(0xC0); else if (type == 7) op(0xC1);
++      op(0xB2); if (runtime) RScale(i, false); else F32(q); op(0x94); op(0xBB);
++    };
++    auto quant = [&]() {
++      static const float lo[8] = {0, 0, 0, 0, 0, 0, -128, -32768}, hi[8] = {0, 0, 0, 0, 255, 65535, 127, 32767};
++      op(0xB6); if (runtime) RScale(i, true); else F32(q); op(0x94); F32(hi[type]); op(0x96); F32(lo[type]); op(0x97);
++      op(0xFC); c.uleb(0);
++      I32(type == 4 || type == 6 ? 0xFF : 0xFFFF); op(0x71);
++    };
++    get(T3); set(T0);
+     if (!store)
+     {
+-      auto one = [&](int dst) {  // value at T0 -> f64 local dst
++      auto one = [&](int dst) {
+         if (type == 0) { Read(3); op(0xBE); op(0xBB); }
+-        else { Read(size == 1 ? 0 : 1); Dequantize(type, q); }
++        else { Read(size == 1 ? 0 : 1); deq(); }
+         set(dst);
+       };
+       one(D0);
+@@ -820,27 +899,64 @@ public:
+     }
+     else
+     {
+-      auto conv = [&](u32 off) {  // ps slot -> i32 bits to store
+-        F(rd, off);
+-        if (type == 0) { op(0xB6); op(0xBC); }
+-        else Quantize(type, q);
+-      };
++      auto conv = [&](u32 off) { F(rd, off); if (type == 0) { op(0xB6); op(0xBC); } else quant(); };
+       const int kind = size == 1 ? 0 : size == 2 ? 1 : 3;
+       if (w) { conv(0); set(M1); Write(kind, M1); }
+       else if (size == 4) { conv(0); set(M1); Write(3, M1); get(T3); I32(4); op(0x6A); set(T0); conv(8); set(M1); Write(3, M1); }
+-      else
+-      {
+-        // a pair of 8/16-bit values is one 16/32-bit access, as on the console
+-        conv(0); I32(size * 8); op(0x74); conv(8); op(0x72); set(M1);
+-        Write(size == 1 ? 1 : 3, M1);
+-      }
++      else { conv(0); I32(size * 8); op(0x74); conv(8); op(0x72); set(M1); Write(size == 1 ? 1 : 3, M1); }
+       CheckExc(o);
+     }
+-    if (update) setG(ra, T3);
++  }
++  bool Psq(const Op& o, bool store, bool update)
++  {
++    const u32 inst = o.inst;
++    const u32 ra = (inst >> 16) & 31;
++    const u32 d = static_cast<u32>(static_cast<s32>(inst << 20) >> 20);
++    return PsqCore(o, store, update, (inst >> 15) & 1, (inst >> 12) & 7, [&] { if (ra) { G(ra); I32(d); op(0x6A); } else I32(d); });
++  }
++  // psq_lx / psq_stx / psq_lux / psq_stux: address (rA|0) + rB, W and I in other bits (Ube)
++  bool PsqX(const Op& o, bool store, bool update)
++  {
++    const u32 inst = o.inst;
++    const u32 ra = (inst >> 16) & 31, rb = (inst >> 11) & 31;
++    return PsqCore(o, store, update, (inst >> 10) & 1, (inst >> 7) & 7, [&] { if (ra) { G(ra); G(rb); op(0x6A); } else G(rb); });
++  }
++  template <typename EA>
++  bool PsqCore(const Op& o, bool store, bool update, bool w, u32 i, EA&& ea)
++  {
++    const u32 inst = o.inst;
++    const u32 rd = (inst >> 21) & 31, ra = (inst >> 16) & 31;
++    const u32 gqr = s_ppc->spr[SPR_GQR0 + i];
++    const u32 type = store ? (gqr & 7) : ((gqr >> 16) & 7);
++    const u32 scale = store ? ((gqr >> 8) & 0x3F) : ((gqr >> 24) & 0x3F);
++    if (type >= 1 && type <= 3)
++      return false;
++    const u32 mask = store ? 0x3F07u : 0x3F070000u;
++    ea();
++    set(T3);
++    direct = s_direct_abi && (ra == 1 || ra == 2 || ra == 13);
++    // the format seen at translation time, inline; any other format (the game changed this GQR) by the type it
++    // has at run time, with the scale read from the GQR (Ube: these went to the interpreter before)
++    A(spr(SPR_GQR0 + i)); ld32(); I32(mask); op(0x71); I32(gqr & mask); op(0x46);
++    If();
++    PsqBody(o, store, rd, w, i, type, QScale(scale, store), false);
+     Else();
+-    Fallback(o);
+-    fallback_ops--;  // counted as translated: the expected format runs inline
++    static const u32 types[5] = {0, 4, 5, 6, 7};
++    for (u32 t : types)
++    {
++      if (t == type) continue;
++      A(spr(SPR_GQR0 + i)); ld32(); if (!store) { I32(16); op(0x76); } I32(7); op(0x71); I32(t); op(0x46);
++      If(); PsqBody(o, store, rd, w, i, t, 0, true); Else();
++    }
++    // same type, other scale: the runtime-scale body for that type
++    A(spr(SPR_GQR0 + i)); ld32(); if (!store) { I32(16); op(0x76); } I32(7); op(0x71); I32(type); op(0x46);
++    If(); PsqBody(o, store, rd, w, i, type, 0, true); Else();
++    Fallback(o);  // types 1-3 (not defined on the console)
++    fallback_ops--;
++    End();
++    for (u32 t : types) if (t != type) End();
+     End();
++    if (update) setG(ra, T3);
+     return true;
+   }
+ 
+@@ -1145,9 +1261,24 @@ public:
+     }
+     case 4:  // paired singles
+     {
++      {
++        const u32 sub6 = (inst >> 1) & 63;  // psq_lx 6, psq_stx 7, psq_lux 38, psq_stux 39 (Ube)
++        if (sub6 == 6 || sub6 == 7 || sub6 == 38 || sub6 == 39)
++          return PsqX(o, sub6 & 1, sub6 >= 38);
++      }
+       if (rc || (o.flags & F_CHECK_EXC))
+         return false;
+       const u32 sub5 = (inst >> 1) & 31, sub10 = (inst >> 1) & 0x3FF;
++      if (sub10 == 0 || sub10 == 32 || sub10 == 64 || sub10 == 96)  // ps_cmpu0 / ps_cmpo0 / ps_cmpu1 / ps_cmpo1 (Ube), like fcmpu
++      {
++        const u32 off = sub10 >= 64 ? 8 : 0;
++        I64(0xC000000100000001ULL); I64(0x0000000100000001ULL); I64(0x8000000100000000ULL); I64(0x8800000100000001ULL);
++        F(ra, off); F(rb, off); op(0x61); op(0x1B);
++        F(ra, off); F(rb, off); op(0x64); op(0x1B);
++        F(ra, off); F(rb, off); op(0x63); op(0x1B);
++        setCR(rd >> 2);
++        return true;
++      }
+       if (IsFpArith(sub5))
+       {
+         const u32 fc = (inst >> 6) & 31;
+@@ -1231,6 +1362,27 @@ public:
      auto dst = [&]() { setG(rd, T0); if (rc) CR0(T0); return true; };
      switch (sub)
      {
@@ -166,7 +330,7 @@ index 9847dde..ebd3b59 100644
      case 86:  // dcbf: with the data cache not emulated Dolphin only invalidates translated code
        if (s_ppc->m_enable_dcache) return false;
        EA_X(inst); get(T0); call(FN_DCBF); return true;
-@@ -1757,6 +1849,12 @@ public:
+@@ -1757,6 +1909,12 @@ public:
      s_lazy_regs = !(gcw::g_shared.jit_off & 16);
      s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
      s_direct_abi = !(gcw::g_shared.jit_off & 64);
@@ -179,7 +343,7 @@ index 9847dde..ebd3b59 100644
    }
  
    bool Init() override
-@@ -1771,6 +1869,7 @@ public:
+@@ -1771,6 +1929,7 @@ public:
      analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
      if (!m_block_cache.Init())
        return false;
@@ -187,7 +351,7 @@ index 9847dde..ebd3b59 100644
      code_block.m_stats = &js.st;
      code_block.m_gpa = &js.gpa;
      code_block.m_fpa = &js.fpa;
-@@ -1855,6 +1954,13 @@ public:
+@@ -1855,6 +2014,13 @@ public:
      b->normalEntry = b->near_begin = b->near_end = reinterpret_cast<u8*>(blk);
      b->far_begin = b->far_end = nullptr;
      m_block_cache.FinalizeBlock(*b, jo.enableBlocklink, code_block, m_code_buffer);
@@ -201,7 +365,7 @@ index 9847dde..ebd3b59 100644
    }
  
    void EraseSingleBlock(const JitBlock& block) override { m_block_cache.EraseSingleBlock(block); }
-@@ -2141,6 +2247,11 @@ private:
+@@ -2141,6 +2307,11 @@ private:
      blk->perfmon = (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) != 0;
      blk->state = has_hle ? 3 : 0;
      std::memcpy(blk->ops, ops.data(), sizeof(Op) * ops.size());
@@ -213,7 +377,7 @@ index 9847dde..ebd3b59 100644
      return blk;
    }
  
-@@ -2152,6 +2263,14 @@ private:
+@@ -2152,6 +2323,14 @@ private:
      batch.swap(m_pending);
      if (batch.empty())
        return;
@@ -228,7 +392,7 @@ index 9847dde..ebd3b59 100644
  
      Gen gen;
      W code;  // code section body
-@@ -2277,7 +2396,7 @@ private:
+@@ -2277,7 +2456,7 @@ private:
        // probably no WebAssembly tail calls in this browser: translate again without chaining
        ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
        s_chain = false;
@@ -237,7 +401,7 @@ index 9847dde..ebd3b59 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
-@@ -2290,6 +2409,8 @@ private:
+@@ -2290,6 +2469,8 @@ private:
        }
        blk->table_index = indices[i];
        blk->state = 2;
@@ -246,7 +410,7 @@ index 9847dde..ebd3b59 100644
        if (regions[i].size() > 1)  // remember which blocks this function contains, for invalidation
        {
          m_members[blk] = regions[i];
-@@ -2299,6 +2420,7 @@ private:
+@@ -2299,6 +2480,7 @@ private:
      }
      if (ok)
      {
