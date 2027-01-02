@@ -51,6 +51,11 @@ so 4 stays the default. Auto-tune per game exists (?tune=on) but is off by defau
 SpongeBob profile on iPhone (ube41): CPU thread 96-98% in translated code, graphics thread 99-100% idle, interpreter
 calls ~20k/s. The limit is the speed of the generated code itself.
 
+## Automatic CPU clock (ube-shell-v30)
+
+A game that averages under 85% speed over 60 s of gameplay starts next time with the emulated CPU clocked lower
+(-15 to -30 points, floor 50%); reports field `clock`. Advanced menu: on/off, explicit clock wins.
+
 ## Next
 
 - Read SpongeBob's `interp:` lines and translate the busiest fallbacks in WasmJit.

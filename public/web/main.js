@@ -387,6 +387,7 @@ function load(file, name) {
   if (snapshotBusy) { notice('Wait for the snapshot to finish before opening a game.'); return; }
   current = { file, name };
   ubeAdv.setGame(name);
+ubeAutoOcStart(name);
   ubeTunePick(name);
   setTimeout(() => ubeOfferResume(name), 8000);
   ubeCompatApply(name);
@@ -667,6 +668,39 @@ function ubeTuneReport() {
   return { using: ubeTune.variant?.id || null, exploring: !!ubeTune.explore, results: g ? Object.fromEntries(Object.entries(g).map(([k, v]) => [k, { avg: Math.round(v.sum / v.n), secs: v.n }])) : null };
 }
 
+
+// ---- Ube automatic CPU clock ----
+// When a game can't keep full speed, the emulated GameCube CPU is clocked lower for that game on its next start
+// (Dolphin's CPU clock override; players on Android commonly run 50-80%). Many games never use the whole CPU,
+// so they keep their frame rate and the emulator catches up. After a session with 60 s or more of gameplay:
+// average speed under 85% lowers the clock by 15-30 points (not below 50%); a game that ran at full speed at a
+// lowered clock keeps it. An explicit CPU clock in the Advanced menu (or ?oc=) wins; the menu can turn this off.
+const UBE_AUTOOC_KEY = 'ube-autooc1';
+const ubeAutoOcRun = { game: null, sum: 0, n: 0, t0: 0, oc: 100 };
+function ubeAutoOcAll() { try { return JSON.parse(localStorage.getItem(UBE_AUTOOC_KEY) || '{}'); } catch { return {}; } }
+function ubeAutoOcOn() { return ubeAdv.value('autoclock') !== false && !params.has('lab'); }
+function ubeAutoOc() { if (!ubeAutoOcOn() || !current) return 100; return ubeAutoOcAll()[current.name]?.oc ?? 100; }
+function ubeAutoOcStart(name) { ubeAutoOcEnd(); Object.assign(ubeAutoOcRun, { game: name, sum: 0, n: 0, t0: performance.now(), oc: ubeAutoOcAll()[name]?.oc ?? 100 }); }
+function ubeAutoOcSample(s) {
+  if (!ubeAutoOcRun.game || s.state !== 'running' || !s.fps || document.visibilityState !== 'visible') return;
+  if (performance.now() - ubeAutoOcRun.t0 < 30000) return;
+  ubeAutoOcRun.sum += Math.min(s.speed, 110); ubeAutoOcRun.n++;
+  if (ubeAutoOcRun.n % 20 === 0) ubeAutoOcEnd(true);
+}
+function ubeAutoOcEnd(keep = false) {
+  const r = ubeAutoOcRun;
+  if (!r.game || r.n < 60 || !ubeAutoOcOn()) return;
+  const avg = r.sum / r.n, all = ubeAutoOcAll(), e = (all[r.game] ||= { oc: 100 });
+  e.lastAvg = Math.round(avg); e.at = Date.now();
+  if (avg < 85 && r.oc > 50) e.next = Math.max(50, r.oc - (avg < 50 ? 30 : avg < 70 ? 20 : 15));   // bigger steps when far behind
+  else delete e.next;
+  if (!keep && e.next) { e.oc = e.next; delete e.next; }
+  try { localStorage.setItem(UBE_AUTOOC_KEY, JSON.stringify(all)); } catch {}
+  if (!keep) r.game = null;
+}
+addEventListener('pagehide', () => ubeAutoOcEnd());
+function ubeAutoOcReport() { return { using: ubeOc(), saved: current ? ubeAutoOcAll()[current.name] || null : null }; }
+
 // ---- Ube: autosave and crash recovery ----
 // A phone can kill the tab (memory, a call, backgrounding) without warning. The game is saved to a hidden "auto"
 // slot when the page is hidden and every few minutes while playing (Advanced menu: autosave). If the last visit
@@ -839,7 +873,7 @@ addEventListener('pagehide', () => { try { const l = JSON.parse(localStorage.get
 // Ube change: Dolphin settings written as a game INI before boot. ?oc=75 runs the emulated CPU at 75% clock (less
 // work per emulated second; many games tolerate it), the standard speed-up for Dolphin on phones.
 // Ube Lab (web/lab.js) sets test settings here; otherwise they come from the address (?oc=…, ?jitoff=…).
-const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : ubeAdv.value('oc') ?? 100);
+const ubeOc = () => (ubeParam('oc') != null ? Number(ubeParam('oc')) : ubeAdv.value('oc') ?? ubeAutoOc());
 const ubeJitOff = () => (ubeParam('jitoff') != null ? Number(ubeParam('jitoff')) : ubeTuneJit(ubeAdv.jitoff(defaultJitOff())));
 function ubeGameIni() {
   const lines = [];
@@ -895,7 +929,7 @@ window.ubeReport = (kind, extra = {}) => {
   if (params.has('noreport')) return Promise.resolve();
   const i0 = instances[0];
   const body = { run: ubeRun, kind, time: new Date().toISOString(), ua: navigator.userAgent, game: current?.name || null, config: ubeConfig(),
-    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, auto: ubeAuto, tune: ubeTuneReport(), engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
+    gpu: instances.find((i) => i.gpu)?.gpu?.stats || null, pipes: ubePipeStats, auto: ubeAuto, tune: ubeTuneReport(), clock: ubeAutoOcReport(), engine: ubeEngine, mem: ubeMemInfo(), sound: audioStatus(), state: i0?.ready ? STATE[i0.state()] : 'loading',
     samples: ubeSamples.slice(ubeSampleSent), log: ubeLogQueue.splice(0).join('\n').slice(-20000), ...extra };
   ubeSampleSent = ubeSamples.length;
   const data = JSON.stringify(body);
@@ -928,6 +962,7 @@ setInterval(() => {
     fps: Math.round(i0?.fps || 0), state: i0?.ready ? STATE[i0.state()] : 'loading' };
   ubeSamples.push(sample); if (ubeSamples.length > 600) ubeSamples.shift();
   ubeTuneSample(sample);
+  ubeAutoOcSample(sample);
   ubeHist.push(`${sample.busy}%/${sample.gap}ms/${sample.speed}%`);
   if (ubeHist.length > 10) ubeHist.shift();
   ubeLoad = 'replay busy / longest frame gap / speed, last 10 s: ' + ubeHist.join(' ') + ` | jitoff ${ubeJitOff()}, oc ${ubeOc()}, dual ${$("dual").checked ? 1 : 0}, cores ${navigator.hardwareConcurrency}`;
