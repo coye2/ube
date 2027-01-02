@@ -1,5 +1,5 @@
 diff --git a/src/WasmJit.cpp b/src/WasmJit.cpp
-index 9847dde..aaa6a1a 100644
+index 9847dde..4aa7054 100644
 --- a/src/WasmJit.cpp
 +++ b/src/WasmJit.cpp
 @@ -23,6 +23,9 @@
@@ -12,7 +12,7 @@ index 9847dde..aaa6a1a 100644
  #include <algorithm>
  #include <cmath>
  #include <iterator>
-@@ -102,12 +105,53 @@ struct Block
+@@ -102,12 +105,74 @@ struct Block
    s32 table_index;  // -1 while interpreted
    u8 perfmon;       // performance monitor was on when built (part of Dolphin's block key)
    u8 state;         // 0 cold, 1 queued, 2 translated, 3 never translate
@@ -63,13 +63,34 @@ index 9847dde..aaa6a1a 100644
 +  const std::string info = fmt::format("{} blocks known, {} translated early this run", s_hot_known.size(), s_hot_hits);
 +  gcw_notify("hotinfo", info.c_str());
 +}
++// Ube: which instructions still go through Dolphin's interpreter (one C++ call each), so the translator can learn
++// the busy ones. Keyed by primary opcode (6 bits) and extended opcode (10 bits); every 30 s the top 12 are posted
++// to the page ("interp" note, lands in the reports) and the counts restart.
++u32 s_interp_hist[65536];
++u64 s_interp_at = 0;
++inline void InterpCount(u32 inst) { s_interp_hist[((inst >> 26) << 10) | ((inst >> 1) & 0x3FF)]++; }
++void InterpReport()
++{
++  const u64 now = Common::Timer::NowMs();
++  if (now - s_interp_at < 30000) return;
++  const double secs = s_interp_at ? (now - s_interp_at) / 1000.0 : 30.0;
++  s_interp_at = now;
++  std::vector<std::pair<u32, u32>> top;
++  for (u32 k = 0; k < 65536; k++) if (s_interp_hist[k]) top.push_back({s_interp_hist[k], k});
++  std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return a.first > b.first; });
++  std::string t = "per second by opcode/extended:";
++  for (size_t i = 0; i < top.size() && i < 12; i++)
++    t += fmt::format(" {}/{}={}", top[i].second >> 10, top[i].second & 0x3FF, u32(top[i].first / secs));
++  if (!top.empty()) gcw_notify("interp", t.c_str());
++  std::memset(s_interp_hist, 0, sizeof(s_interp_hist));
++}
 +size_t BATCH_BLOCKS = 32; // translate at once when this many are waiting
 +u32 BATCH_SLICES = 12;
 +size_t BATCH_MAX = 0;     // most blocks translated in one go (0: all waiting); the rest wait for the next slice
  size_t MAX_REGION = 4;    // blocks per region function    // ... or when the oldest has waited this many time slices
  
  PowerPC::PowerPCState* s_ppc;
-@@ -143,6 +187,11 @@ bool s_fast_ram = true, s_fast_psq = true, s_cache_cr = true, s_lazy_regs = true
+@@ -143,20 +208,26 @@ bool s_fast_ram = true, s_fast_psq = true, s_cache_cr = true, s_lazy_regs = true
  
  // ---- helpers the generated WebAssembly imports (plain C names, kept alive for the page) ----------
  extern "C" {
@@ -81,7 +102,8 @@ index 9847dde..aaa6a1a 100644
  EMSCRIPTEN_KEEPALIVE void gcw_j_interp(InterpFn fn, u32 inst)
  {
    gcw::g_shared.jit_cnt[2]++;
-@@ -150,13 +199,13 @@ EMSCRIPTEN_KEEPALIVE void gcw_j_interp(InterpFn fn, u32 inst)
++  InterpCount(inst);
+   gcw::g_shared.ph_cpu = 4;
    fn(*s_interp, UGeckoInstruction(inst));
    gcw::g_shared.ph_cpu = 1;
  }
@@ -101,7 +123,7 @@ index 9847dde..aaa6a1a 100644
  EMSCRIPTEN_KEEPALIVE void gcw_j_w64(u64 v, u32 a) { gcw::g_shared.jit_cnt[1]++; gcw::g_shared.ph_cpu = 5; s_mmu->Write<u64>(v, a); gcw::g_shared.ph_cpu = 1; }
  // writes to the graphics FIFO ("gather pipe" at 0xCC008000) without the general MMU path
  EMSCRIPTEN_KEEPALIVE void gcw_j_gp8(u32 v) { s_system->GetGPFifo().Write8(static_cast<u8>(v)); }
-@@ -164,10 +213,10 @@ EMSCRIPTEN_KEEPALIVE void gcw_j_gp16(u32 v) { s_system->GetGPFifo().Write16(stat
+@@ -164,10 +235,10 @@ EMSCRIPTEN_KEEPALIVE void gcw_j_gp16(u32 v) { s_system->GetGPFifo().Write16(stat
  EMSCRIPTEN_KEEPALIVE void gcw_j_gp32(u32 v) { s_system->GetGPFifo().Write32(v); }
  EMSCRIPTEN_KEEPALIVE void gcw_j_gp64(u64 v) { s_system->GetGPFifo().Write64(v); }
  // hardware registers (0xCC00xxxx with the standard mapping) straight to Dolphin's MMIO handlers
@@ -116,7 +138,7 @@ index 9847dde..aaa6a1a 100644
  EMSCRIPTEN_KEEPALIVE double gcw_j_frsqrte(double v) { return Common::ApproximateReciprocalSquareRoot(v); }
  EMSCRIPTEN_KEEPALIVE double gcw_j_fres(double v) { return Common::ApproximateReciprocal(v); }
  // dcbf with the data cache not emulated: Dolphin only drops translated code on that cache line
-@@ -1757,6 +1806,12 @@ public:
+@@ -1757,6 +1828,12 @@ public:
      s_lazy_regs = !(gcw::g_shared.jit_off & 16);
      s_regions = !(gcw::g_shared.jit_off & 32);  // regions: several blocks per function (?jitoff=32 turns them off)
      s_direct_abi = !(gcw::g_shared.jit_off & 64);
@@ -129,7 +151,7 @@ index 9847dde..aaa6a1a 100644
    }
  
    bool Init() override
-@@ -1771,6 +1826,7 @@ public:
+@@ -1771,6 +1848,7 @@ public:
      analyzer.SetOption(PPCAnalyst::PPCAnalyzer::OPTION_CONDITIONAL_CONTINUE);
      if (!m_block_cache.Init())
        return false;
@@ -137,7 +159,7 @@ index 9847dde..aaa6a1a 100644
      code_block.m_stats = &js.st;
      code_block.m_gpa = &js.gpa;
      code_block.m_fpa = &js.fpa;
-@@ -1855,6 +1911,13 @@ public:
+@@ -1855,6 +1933,13 @@ public:
      b->normalEntry = b->near_begin = b->near_end = reinterpret_cast<u8*>(blk);
      b->far_begin = b->far_end = nullptr;
      m_block_cache.FinalizeBlock(*b, jo.enableBlocklink, code_block, m_code_buffer);
@@ -151,7 +173,7 @@ index 9847dde..aaa6a1a 100644
    }
  
    void EraseSingleBlock(const JitBlock& block) override { m_block_cache.EraseSingleBlock(block); }
-@@ -2141,6 +2204,11 @@ private:
+@@ -2141,6 +2226,11 @@ private:
      blk->perfmon = (m_ppc_state.feature_flags & FEATURE_FLAG_PERFMON) != 0;
      blk->state = has_hle ? 3 : 0;
      std::memcpy(blk->ops, ops.data(), sizeof(Op) * ops.size());
@@ -163,7 +185,7 @@ index 9847dde..aaa6a1a 100644
      return blk;
    }
  
-@@ -2152,6 +2220,14 @@ private:
+@@ -2152,6 +2242,14 @@ private:
      batch.swap(m_pending);
      if (batch.empty())
        return;
@@ -178,7 +200,7 @@ index 9847dde..aaa6a1a 100644
  
      Gen gen;
      W code;  // code section body
-@@ -2277,7 +2353,7 @@ private:
+@@ -2277,7 +2375,7 @@ private:
        // probably no WebAssembly tail calls in this browser: translate again without chaining
        ERROR_LOG_FMT(DYNA_REC, "gc-webgpu translator: module rejected, retrying without block chaining");
        s_chain = false;
@@ -187,7 +209,7 @@ index 9847dde..aaa6a1a 100644
        return;
      }
      for (size_t i = 0; i < batch.size(); i++)
-@@ -2290,6 +2366,8 @@ private:
+@@ -2290,6 +2388,8 @@ private:
        }
        blk->table_index = indices[i];
        blk->state = 2;
@@ -196,11 +218,11 @@ index 9847dde..aaa6a1a 100644
        if (regions[i].size() > 1)  // remember which blocks this function contains, for invalidation
        {
          m_members[blk] = regions[i];
-@@ -2299,6 +2377,7 @@ private:
+@@ -2299,6 +2399,7 @@ private:
      }
      if (ok)
      {
-+      HotFlush(false);
++      HotFlush(false); InterpReport();
        gcw::g_shared.jit_blocks += static_cast<u32>(batch.size());
        gcw::g_shared.jit_modules += 1;
        gcw::g_shared.jit_inline_ops += gen.inline_ops;

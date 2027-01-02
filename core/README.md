@@ -27,6 +27,9 @@ What `ube-core.patch` changes:
   reads the FIFO write pointer (GXGetFifoPtrs) sees every command it wrote. SpongeBob set its frame-pacing FIFO
   breakpoint from a stale pointer and the GPU stopped in front of that frame's own draw token.
 
+- Instructions that still run through Dolphin's interpreter are counted by opcode; every 30 s the busiest 12 are
+  posted to the page (an `interp:` log line in the reports), so the translator can learn the ones that matter.
+
 ## Hot code memory (from the GC Recomp work)
 
 GC Recomp (the `recomp` branch) translates a game's code ahead of time. Ube's translator now does the cheap half
