@@ -672,7 +672,7 @@ function ubeTuneReport() {
 // ---- Ube automatic CPU clock ----
 // When a game can't keep full speed, the emulated GameCube CPU is clocked lower for that game on its next start
 // (Dolphin's CPU clock override; players on Android commonly run 50-80%). Many games never use the whole CPU,
-// so they keep their frame rate and the emulator catches up. After a session with 60 s or more of gameplay:
+// so they keep their frame rate and the emulator catches up. After 25 s or more of gameplay (from 15 s in):
 // average speed under 85% lowers the clock by 15-30 points (not below 50%); a game that ran at full speed at a
 // lowered clock keeps it. An explicit CPU clock in the Advanced menu (or ?oc=) wins; the menu can turn this off.
 const UBE_AUTOOC_KEY = 'ube-autooc1';
@@ -683,13 +683,13 @@ function ubeAutoOc() { if (!ubeAutoOcOn() || !current) return 100; return ubeAut
 function ubeAutoOcStart(name) { ubeAutoOcEnd(); Object.assign(ubeAutoOcRun, { game: name, sum: 0, n: 0, t0: performance.now(), oc: ubeAutoOcAll()[name]?.oc ?? 100 }); }
 function ubeAutoOcSample(s) {
   if (!ubeAutoOcRun.game || s.state !== 'running' || !s.fps || document.visibilityState !== 'visible') return;
-  if (performance.now() - ubeAutoOcRun.t0 < 30000) return;
+  if (performance.now() - ubeAutoOcRun.t0 < 15000) return;
   ubeAutoOcRun.sum += Math.min(s.speed, 110); ubeAutoOcRun.n++;
-  if (ubeAutoOcRun.n % 20 === 0) ubeAutoOcEnd(true);
+  if (ubeAutoOcRun.n % 5 === 0) ubeAutoOcEnd(true);
 }
 function ubeAutoOcEnd(keep = false) {
   const r = ubeAutoOcRun;
-  if (!r.game || r.n < 60 || !ubeAutoOcOn()) return;
+  if (!r.game || r.n < 25 || !ubeAutoOcOn()) return;
   const avg = r.sum / r.n, all = ubeAutoOcAll(), e = (all[r.game] ||= { oc: 100 });
   e.lastAvg = Math.round(avg); e.at = Date.now();
   if (avg < 85 && r.oc > 50) e.next = Math.max(50, r.oc - (avg < 50 ? 30 : avg < 70 ? 20 : 15));   // bigger steps when far behind
